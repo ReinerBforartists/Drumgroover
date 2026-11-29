@@ -263,6 +263,35 @@ inline double Dot(const double* a, const double* b, int n)   // SSE2 dot product
 #else
 inline double Dot(const double* a, const double* b, int n) { double r = 0.0; for (int k = 0; k < n; ++k) r += a[k] * b[k]; return r; }
 #endif
+// s = sum of the columns base + k * N (N values each) over the set bits k of mask
+template <int N> inline void SumCols(const double* base, uint32_t mask, double* s)
+{
+#ifdef PCMFAST_DOT_AVX2
+  constexpr int Full = N / 4, CT = N & 3, NC = (N + 3) / 4;
+  const __m256i tail = _mm256_setr_epi64x(-1, CT > 1 ? -1 : 0, CT > 2 ? -1 : 0, 0);
+  __m256d a[NC]; for (int c = 0; c < NC; ++c) a[c] = _mm256_setzero_pd();
+  for (uint32_t m = mask; m; m &= m - 1)
+  {
+    unsigned long k; _BitScanForward(&k, m); const double* col = base + static_cast<size_t>(k) * N;
+    for (int c = 0; c < Full; ++c) a[c] = _mm256_add_pd(a[c], _mm256_loadu_pd(col + 4 * c));
+    if constexpr (CT != 0) a[Full] = _mm256_add_pd(a[Full], _mm256_maskload_pd(col + 4 * Full, tail));
+  }
+  for (int c = 0; c < Full; ++c) _mm256_storeu_pd(s + 4 * c, a[c]);
+  if constexpr (CT != 0) _mm256_maskstore_pd(s + 4 * Full, tail, a[Full]);
+  _mm256_zeroupper();
+#else
+  for (int i = 0; i < N; ++i) s[i] = 0.0;
+  for (uint32_t m = mask; m; m &= m - 1)
+  {
+#ifdef _MSC_VER
+    unsigned long k; _BitScanForward(&k, m);
+#else
+    const int k = __builtin_ctz(m);
+#endif
+    const double* col = base + static_cast<size_t>(k) * N; for (int i = 0; i < N; ++i) s[i] += col[i];
+  }
+#endif
+}
 // The matrix-vector products of Step() (row-major, constant dimensions). The AVX2 build runs them over blocks of rows (MatVecAdd), the baseline build row by row.
 #if defined(_MSC_VER) && !defined(PCMFAST_DOT_AVX2)
 #define PCMFAST_ROWFN __forceinline   // baseline: the row loops belong inside Step() (MSVC leaves them out of line otherwise, about 2 % slower)
@@ -305,7 +334,7 @@ inline int Ctz(uint32_t m)
 #endif
 }
 
-// LU with partial pivoting kept for reuse: A is overwritten by the multipliers (below the diagonal) and U, piv holds the row exchanges
+// LU with partial pivoting kept for reuse: A is overwritten by the multipliers (below the diagonal) and U with the reciprocal pivots on the diagonal, piv holds the row exchanges
 template <int N> inline bool LuFactor(double (&A)[N][N], int (&piv)[N])
 {
   for (int c = 0; c < N; ++c)
@@ -317,6 +346,7 @@ template <int N> inline bool LuFactor(double (&A)[N][N], int (&piv)[N])
     if (pr != c) for (int j = 0; j < N; ++j) { const double t = A[c][j]; A[c][j] = A[pr][j]; A[pr][j] = t; }
     const double inv = 1.0 / A[c][c];
     for (int i = c + 1; i < N; ++i) { const double f = A[i][c] * inv; A[i][c] = f; if (f == 0.0) continue; for (int j = c + 1; j < N; ++j) A[i][j] -= f * A[c][j]; }
+    A[c][c] = inv;
   }
   return true;
 }
@@ -327,6 +357,7 @@ template <int N> inline bool LuFactorNoPivot(double (&A)[N][N])
     const double d = A[c][c]; if (!(std::fabs(d) > 1e-3)) return false;
     const double inv = 1.0 / d;
     for (int i = c + 1; i < N; ++i) { const double f = A[i][c] * inv; A[i][c] = f; for (int j = c + 1; j < N; ++j) A[i][j] -= f * A[c][j]; }
+    A[c][c] = inv;
   }
   return true;
 }
@@ -334,7 +365,7 @@ template <int N> inline void LuSolve(const double (&A)[N][N], const int (&piv)[N
 {
   for (int c = 0; c < N; ++c) if (piv[c] != c) { const double t = b[c]; b[c] = b[piv[c]]; b[piv[c]] = t; }   // the factorization exchanged whole rows: apply all exchanges first
   for (int c = 0; c < N; ++c) for (int i = c + 1; i < N; ++i) b[i] -= A[i][c] * b[c];
-  for (int i = N - 1; i >= 0; --i) { double sum = b[i]; for (int j = i + 1; j < N; ++j) sum -= A[i][j] * b[j]; b[i] = sum / A[i][i]; }
+  for (int i = N - 1; i >= 0; --i) { double sum = b[i]; for (int j = i + 1; j < N; ++j) sum -= A[i][j] * b[j]; b[i] = sum * A[i][i]; }
 }
 
 template <class M> struct Voice
@@ -352,6 +383,7 @@ template <class M> struct Voice
   double bp[NB][16];   // BJT parameters with precomputed reciprocals (BjtEval)
   int period = 0, stepIdx = 0, layout = 0; uint32_t bitsNow = 0, bitsPrev = 0;   // stepIdx counts within the layout of the current period
   double acLow = 0.0, acEnv = 0.0, acPeak = 0.0; long quietPeriods = 0; bool finished = false;   // audio end: 20 Hz high-passed output envelope below the end level for kAcEndPeriods periods after its peak (acEndRel > 0: only after the PCM sequence, level = min(acEndLevel, acEndRel * peak))
+  double bitSum[R], portSum[NP], outSum = 0.0; int bitSumClass = -1;   // input contributions of the bits of the present PCM period: state (hold steps of class bitSumClass), ports, output
   double lastOut = 0.0, lastH = 0.0, outDc = 0.0, env = 0.0, peak = 1e-12;   // last step length, DC output, level envelope and its maximum (layout choice)
   long long periodsByLayout[4] = {0, 0, 0, 0}; double tailRel = kTailRel, newtonTol = kNewtonTol, acEndLevel = kAcEndLevel, acEndRel = 0.0; int noSolve = 0;   // noSolve: timing probe only (no nonlinear solve); tailRel: switch to the cheaper layout below this fraction of the loudest envelope
   double prof[6] = {0, 0, 0, 0, 0, 0};
@@ -580,24 +612,29 @@ template <class M> struct Voice
   {
     period = 0; stepIdx = 0; layout = 0; finished = false; env = 0.0; peak = 1e-12; acLow = lastOut; acEnv = 0.0; acPeak = 0.0; quietPeriods = 0;
   }
+  static constexpr int NIse() { int n = 0; for (int k = 0; k < NB; ++k) if (M::kBjt[9 * k + 8] != 0.0) ++n; return n; }   // devices with a leakage branch (ISE)
   // currents f (and the block Jacobians when jf != nullptr) at the port voltages q
   void EvalF(const double* q, double* f, double (*jf)[4]) const
   {
 #if defined(PCMFAST_DOT_AVX2) && !defined(PCMFAST_EXACT_BJT)
-    constexpr int NX = (3 * NB + 3) / 4 * 4;   // the three exponentials of all devices at once (those a device does not need are computed and ignored)
-    double xa[NX] = {}, xe[NX];
+    constexpr int NX = (2 * NB + NIse() + 3) / 4 * 4;   // the exponentials of all devices at once: vbe and vbc of every device (vbc is read above 0.1 V only), the leakage exponential of the devices that have one
+    double xa[NX] = {}, xe[NX]; int nl = 2 * NB;
     for (int k = 0; k < NB; ++k)
     {
       const double vbe = q[M::kPortBe[k]], vbc = M::kPortBc[k] >= 0 ? q[M::kPortBc[k]] : vbcFix[k];
-      xa[3 * k] = vbe * bp[k][9]; xa[3 * k + 1] = vbe * bp[k][10]; xa[3 * k + 2] = vbc * (1.0 / kVtPcm);
+      xa[2 * k] = vbe * bp[k][9]; xa[2 * k + 1] = vbc * (1.0 / kVtPcm);
+      if (M::kBjt[9 * k + 8] != 0.0) xa[nl++] = vbe * bp[k][10];
     }
     ExpBatch(xa, xe);
+    nl = 2 * NB;
 #endif
     for (int k = 0; k < NB; ++k)
     {
       const double vbe = q[M::kPortBe[k]], vbc = M::kPortBc[k] >= 0 ? q[M::kPortBc[k]] : vbcFix[k];
 #if defined(PCMFAST_DOT_AVX2) && !defined(PCMFAST_EXACT_BJT)
-      const BjtOut o = BjtFromExp(bp[k], vbe, vbc, xa[3 * k] < -36.0 ? 0.0 : xe[3 * k], xa[3 * k + 1] < -36.0 ? 0.0 : xe[3 * k + 1], xe[3 * k + 2]);   // deep cutoff as in BjtEvalFast
+      double eE = xa[2 * k] < -36.0 ? 0.0 : xe[2 * k], eL = 0.0;   // deep cutoff as in BjtEvalFast
+      if (M::kBjt[9 * k + 8] != 0.0) { eL = xa[nl] < -36.0 ? 0.0 : xe[nl]; ++nl; }
+      const BjtOut o = BjtFromExp(bp[k], vbe, vbc, eE, eL, xe[2 * k + 1]);
 #elif defined(PCMFAST_EXACT_BJT)
       const BjtOut o = BjtEval(bp[k], vbe, vbc, kVtPcm);
 #else
@@ -659,15 +696,23 @@ template <class M> struct Voice
     AddProduct2<R, R, NF>(Cone, Phi, z, GaF, f0, zk);
     if (stepIdx == 0)   // ramp: old bits ramp to the new bits
     {
-      for (uint32_t m = bitsPrev; m; m &= m - 1) { const int k = Ctz(m); const double* c = &st.gaUc[(static_cast<size_t>(j) * NU + k) * R]; for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * c[i]; }
-      for (uint32_t m = bitsNow; m; m &= m - 1) { const int k = Ctz(m); const double* c = &st.gbUc[(static_cast<size_t>(j) * NU + k) * R]; for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * c[i]; }
+      double sa[R], sb[R]; SumCols<R>(&st.gaUc[static_cast<size_t>(j) * NU * R], bitsPrev, sa); SumCols<R>(&st.gbUc[static_cast<size_t>(j) * NU * R], bitsNow, sb);
+      for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * (sa[i] + sb[i]);
+      // contributions of the new bits that hold for the whole period
+      bitSumClass = -1;
+      SumCols<NP>(M::kPDuc, bitsNow, portSum); for (int i = 0; i < NP; ++i) portSum[i] *= M::kVhigh;
+      outSum = 0.0; for (uint32_t m = bitsNow; m; m &= m - 1) outSum += M::kDou[Ctz(m)]; outSum *= M::kVhigh;
     }
-    else          // hold: constant bits
-      for (uint32_t m = bitsNow; m; m &= m - 1) { const int k = Ctz(m); const double* c = &st.gsUc[(static_cast<size_t>(j) * NU + k) * R]; for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * c[i]; }
+    else          // hold: constant bits, the same sum for all steps of one class
+    {
+      const int c = st.holdClass[j];
+      if (c != bitSumClass) { bitSumClass = c; SumCols<R>(&st.gsUc[static_cast<size_t>(j) * NU * R], bitsNow, bitSum); for (int i = 0; i < R; ++i) bitSum[i] *= M::kVhigh; }
+      for (int i = 0; i < R; ++i) zk[i] += bitSum[i];
+    }
     PF_LAP(0);
     double pk[NP];
     AddProduct<NP, R>(pd1Eff, M::kPXz, zk, pk);
-    for (uint32_t m = bitsNow; m; m &= m - 1) { const int k = Ctz(m); const double* c = &M::kPDuc[k * NP]; for (int i = 0; i < NP; ++i) pk[i] += M::kVhigh * c[i]; }
+    for (int i = 0; i < NP; ++i) pk[i] += portSum[i];
     PF_LAP(1);
     double f1[NF]; const long long itsBefore = newtonIts; bool fCurrent = false, reuse = false; JCache& jcj = jc[j];
     if (!noSolve)
@@ -752,6 +797,7 @@ template <class M> struct Voice
       const double sc = (mx > 0.5 ? 0.5 / mx : 1.0) * (attempt ? 0.3 : 1.0);
       for (int i = 0; i < NP; ++i) F[i] *= sc;
       bool limited = false;   // junction voltage limiting (SPICE pnjlim): a forward step of a junction beyond its critical voltage grows only logarithmically, so a junction does not run onto the exponential branch
+      if (!(mx * sc < 1.9 * kVtPcm))   // a junction is limited only by a correction above 2 Vt
       for (int k = 0; k < NB; ++k)
         for (int pt = 0; pt < 2; ++pt)
         {
@@ -808,10 +854,7 @@ template <class M> struct Voice
       }
     }
     AddProduct<R, NF>(zk, GbF, f1, z);
-    double out = accOut;
-    for (int k = 0; k < R; ++k) out += M::kXo[k] * z[k];
-    for (uint32_t m = bitsNow; m; m &= m - 1) out += M::kVhigh * M::kDou[Ctz(m)];
-    for (int k = 0; k < NF; ++k) out += M::kDof[k] * f1[k];
+    const double out = accOut + Dot(M::kXo, z, R) + outSum + Dot(M::kDof, f1, NF);
     for (int k = 0; k < NF; ++k) f0[k] = f1[k];
     bitsPrev = bitsNow; lastOut = out;
     PF_LAP(3);

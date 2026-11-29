@@ -86,6 +86,7 @@ template <class M> struct PcmSteps
 {
   static constexpr int R = M::kR, NU = M::kU, NP = M::kPorts, NF = M::kCur, NSn = M::kNS, NG = M::kNg, NST = M::kSteps;
   double T = 0.0;
+  int holdClass[M::kSteps] = {};   // first step type with the same hold input columns (gsUc)
   std::vector<double> h, phi, gaF, gbF, cone, zp, gaUc, gbUc, gsUc;
   void Build(double period)
   {
@@ -138,6 +139,8 @@ template <class M> struct PcmSteps
       {
         const size_t o = (static_cast<size_t>(j) * NU + k) * R + i; gaUc[o] = Qo[static_cast<size_t>(i) * NU + k]; gbUc[o] = Qn[static_cast<size_t>(i) * NU + k]; gsUc[o] = gaUc[o] + gbUc[o];
       }
+      const size_t block = static_cast<size_t>(NU) * R; holdClass[j] = j;
+      for (int q = 0; q < j; ++q) if (std::equal(gsUc.begin() + q * block, gsUc.begin() + (q + 1) * block, gsUc.begin() + j * block)) { holdClass[j] = q; break; }
     }
   }
 };
