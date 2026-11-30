@@ -133,6 +133,10 @@ inline void QCharge(const double* P, double v, double& dq, double& dc)
 // Cubic Hermite table of the excess-charge channels (HH-K10): per channel dq(v) and its slope dc(v) on a uniform grid; dc is the derivative of the interpolating polynomial. Outside the grid the exact function is used.
 template<class M, class = void> struct GateMask { static constexpr uint32_t value = 0; };   // the period in which the mute gate switches runs the full layout
 template<class M> struct GateMask<M, std::void_t<decltype(M::kGateBit)>> { static constexpr uint32_t value = 1u << M::kGateBit; };
+template<class M, class = void> struct RampCount { static constexpr int value = 1; };   // integration steps over the input ramp of a PCM period
+template<class M> struct RampCount<M, std::void_t<decltype(M::kRampSteps)>> { static constexpr int value = M::kRampSteps; };
+template<class M, class = void> struct LayoutRamp { static int Of(int) { return RampCount<M>::value; } };   // ramp steps per layout
+template<class M> struct LayoutRamp<M, std::void_t<decltype(M::kLayoutRamp)>> { static int Of(int l) { return M::kLayoutRamp[l]; } };
 template <class M> struct QTable
 {
   static constexpr double kV0 = -20.0, kV1 = 1.2, kH = 0.005; static constexpr int kN = static_cast<int>((kV1 - kV0) / kH + 0.5) + 1;
@@ -612,6 +616,7 @@ template <class M> struct Voice
   {
     period = 0; stepIdx = 0; layout = 0; finished = false; env = 0.0; peak = 1e-12; acLow = lastOut; acEnv = 0.0; acPeak = 0.0; quietPeriods = 0;
   }
+  bool InRamp() const { return stepIdx > 0 && stepIdx < LayoutRamp<M>::Of(layout); }   // between two steps of the input ramp: the circuit has seen a mix of two PCM words
   static constexpr int NIse() { int n = 0; for (int k = 0; k < NB; ++k) if (M::kBjt[9 * k + 8] != 0.0) ++n; return n; }   // devices with a leakage branch (ISE)
   // currents f (and the block Jacobians when jf != nullptr) at the port voltages q
   void EvalF(const double* q, double* f, double (*jf)[4]) const
@@ -640,7 +645,7 @@ template <class M> struct Voice
 #else
       const BjtOut o = BjtEvalFast(bp[k], vbe, vbc);
 #endif
-      if (M::kHasLinPart)   // semi-linear devices: the linear part about the DC point is in the linear model, only the remainder is nonlinear
+      if (M::kHasLinPart)   // semi-linear devices: the linear part about their linearization point is in the linear model, only the remainder is nonlinear
       {
         const double* L = &M::kLinPart[8 * k]; const double dvbe = vbe - L[0], dvbc = vbc - L[1];
         f[2 * k] = o.ic - (L[2] + L[4] * dvbe + L[5] * dvbc); f[2 * k + 1] = o.ib - (L[3] + L[6] * dvbe + L[7] * dvbc);
@@ -694,14 +699,26 @@ template <class M> struct Voice
     const double* GaF = &st.gaF[static_cast<size_t>(j) * R * NF]; const double* GbF = &st.gbF[static_cast<size_t>(j) * R * NF]; const double* Cone = &coneEff[j * R]; const double* Zp = &st.zp[static_cast<size_t>(j) * NP * NF];
     double zk[R];
     AddProduct2<R, R, NF>(Cone, Phi, z, GaF, f0, zk);
-    if (stepIdx == 0)   // ramp: old bits ramp to the new bits
+    constexpr bool kSplit = RampCount<M>::value > 1; const int rampSteps = LayoutRamp<M>::Of(layout);
+    const bool ramp = stepIdx < rampSteps;
+    const double a0 = ramp ? double(stepIdx) / rampSteps : 1.0, a1 = ramp ? double(stepIdx + 1) / rampSteps : 1.0;   // share of the new bits at the start / end of the step
+    if (stepIdx == 0)
     {
-      double sa[R], sb[R]; SumCols<R>(&st.gaUc[static_cast<size_t>(j) * NU * R], bitsPrev, sa); SumCols<R>(&st.gbUc[static_cast<size_t>(j) * NU * R], bitsNow, sb);
-      for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * (sa[i] + sb[i]);
       // contributions of the new bits that hold for the whole period
       bitSumClass = -1;
       SumCols<NP>(M::kPDuc, bitsNow, portSum); for (int i = 0; i < NP; ++i) portSum[i] *= M::kVhigh;
       outSum = 0.0; for (uint32_t m = bitsNow; m; m &= m - 1) outSum += M::kDou[Ctz(m)]; outSum *= M::kVhigh;
+    }
+    if (ramp)   // ramp: old bits ramp to the new bits, linear over the ramp steps; every step runs from the share a0 to the share a1
+    {
+      const double* ga = &st.gaUc[static_cast<size_t>(j) * NU * R]; const double* gb = &st.gbUc[static_cast<size_t>(j) * NU * R];
+      double sa[R], sb[R]; SumCols<R>(ga, bitsPrev, sa); SumCols<R>(gb, bitsNow, sb);
+      if (!kSplit || rampSteps == 1) { for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * (sa[i] + sb[i]); }
+      else
+      {
+        double ta[R], tb[R]; SumCols<R>(ga, bitsNow, ta); SumCols<R>(gb, bitsPrev, tb);   // ta: new bits at the start of the step, tb: old bits at its end
+        for (int i = 0; i < R; ++i) zk[i] += M::kVhigh * ((1.0 - a0) * sa[i] + a0 * ta[i] + (1.0 - a1) * tb[i] + a1 * sb[i]);
+      }
     }
     else          // hold: constant bits, the same sum for all steps of one class
     {
@@ -713,6 +730,16 @@ template <class M> struct Voice
     double pk[NP];
     AddProduct<NP, R>(pd1Eff, M::kPXz, zk, pk);
     for (int i = 0; i < NP; ++i) pk[i] += portSum[i];
+    double outRamp = 0.0;   // feedthrough of the inputs inside the ramp: the part of the old bits that is still there at the end of the step
+    if constexpr (kSplit)
+    {
+      if (a1 < 1.0)
+      {
+        double old[NP]; SumCols<NP>(M::kPDuc, bitsPrev, old); for (int i = 0; i < NP; ++i) pk[i] += (1.0 - a1) * (M::kVhigh * old[i] - portSum[i]);
+        double o = 0.0; for (uint32_t m = bitsPrev; m; m &= m - 1) o += M::kDou[Ctz(m)];
+        outRamp = (1.0 - a1) * (M::kVhigh * o - outSum);
+      }
+    }
     PF_LAP(1);
     double f1[NF]; const long long itsBefore = newtonIts; bool fCurrent = false, reuse = false; JCache& jcj = jc[j];
     if (!noSolve)
@@ -854,9 +881,9 @@ template <class M> struct Voice
       }
     }
     AddProduct<R, NF>(zk, GbF, f1, z);
-    const double out = accOut + Dot(M::kXo, z, R) + outSum + Dot(M::kDof, f1, NF);
+    const double out = accOut + Dot(M::kXo, z, R) + outSum + outRamp + Dot(M::kDof, f1, NF);
     for (int k = 0; k < NF; ++k) f0[k] = f1[k];
-    bitsPrev = bitsNow; lastOut = out;
+    if (stepIdx >= rampSteps - 1) bitsPrev = bitsNow; lastOut = out;
     PF_LAP(3);
     ++stepsDone;
     if (++stepIdx == M::kLayoutN[layout])

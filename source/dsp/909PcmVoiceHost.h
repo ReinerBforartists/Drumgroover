@@ -23,6 +23,7 @@ public:
   bool Active() const { return state != Idle; }
   void Trigger()
   {
+    while (state == Playing && voice.InRamp()) Advance();   // a restart acts at a step end with whole PCM words: a ramp in progress is finished first
     if (state == Playing || state == Fading)   // retrigger: digital restart, analog state continues
     {
       voice.EndTrack(); voice.acc = accent; voice.RefreshAccent(); voice.Retrigger(); state = Playing; tBase = tLast; return;   // the accent of the new hit is applied, the analog state continues
