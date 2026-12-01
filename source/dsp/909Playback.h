@@ -116,6 +116,7 @@ public:
   void SetNoisePath(NoisePath909 p) { mNoise = p; }
 
   ~CachedVoice909() override { EndHit(); }
+  void SetSampleRate(double sr) override { DrumVoice::SetSampleRate(sr); if (IsPcmVoice909(mVoice)) mLiveBuf.reserve(static_cast<size_t>(sr * (HitSeconds909(mVoice) + 0.05))); }   // the buffer of a live hit is allocated here (not on the audio thread at the first hit)
   void Trigger(double velocity01) override
   {
     std::vector<float> carry; if (mBankSrc && mPos < mLiveBuf.size()) carry.assign(mLiveBuf.begin() + static_cast<std::ptrdiff_t>(mPos), mLiveBuf.end());   // samples this voice had computed but not played: a retrigger of the same voice keeps them
