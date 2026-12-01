@@ -10,6 +10,10 @@
 
 namespace dgg { namespace pcmfast {
 
+// Newton correction limit of a hi-hat model outside quiet tails: kNewtonTolHat unless the generated model names its own (kHatNewtonTol).
+template <class M, class = void> struct HatNewtonTol { static constexpr double value = kNewtonTolHat; };
+template <class M> struct HatNewtonTol<M, std::void_t<decltype(M::kHatNewtonTol)>> { static constexpr double value = M::kHatNewtonTol; };
+
 template <class M> class PcmVoiceHost
 {
 public:
@@ -18,7 +22,7 @@ public:
   void SetPeriod(double period) { voice.SetPeriod(period); RecomputeCum(); }
   void SetAccent(double a) { accent = a; }                     // volts at the accent input, applied at the next Trigger
   // Hi-hat voices: the circuit is simulated down to a much lower level before the voice ends, and no synthetic relaxation of the output offset follows (kRelaxTau was measured on Crash and Ride only).
-  void SetHatMode(bool hat) { voice.acEndLevel = hat ? kAcEndLevelHat : kAcEndLevel; voice.acEndRel = hat ? 0.0 : kAcEndRelCym; voice.newtonTol = hat ? kNewtonTolHat : kNewtonTolCym; voice.tailRel = hat ? kTailRel : kTailRelCym; voice.blockRel = hat ? kBlockRelHat : 0.0; voice.jReuse = hat ? kJReuseHat : 0; voice.qTable = true; voice.dioMemoThr = hat ? kDioMemoHat : 0.0; voice.quietLevel = hat ? kQuietLevelHat : 0.0; voice.quietTol = kNewtonTolHatQuiet; relaxTau = hat ? 0.0 : kRelaxTau; voice.PrepareBlocks(); }
+  void SetHatMode(bool hat) { voice.acEndLevel = hat ? kAcEndLevelHat : kAcEndLevel; voice.acEndRel = hat ? 0.0 : kAcEndRelCym; voice.newtonTol = hat ? HatNewtonTol<M>::value : kNewtonTolCym; voice.tailRel = hat ? kTailRel : kTailRelCym; voice.blockRel = hat ? kBlockRelHat : 0.0; voice.jReuse = hat ? kJReuseHat : 0; voice.qTable = true; voice.dioMemoThr = hat ? kDioMemoHat : 0.0; voice.quietLevel = hat ? kQuietLevelHat : 0.0; voice.quietTol = kNewtonTolHatQuiet; relaxTau = hat ? 0.0 : kRelaxTau; voice.PrepareBlocks(); }
   void SetLevel(double lv) { level = lv < 0.001 ? 0.001 : (lv > 1.0 ? 1.0 : lv); }
   bool Active() const { return state != Idle; }
   void Trigger()

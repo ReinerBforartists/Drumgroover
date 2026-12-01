@@ -29,6 +29,7 @@ constexpr double kChordMaxCorr = 0.2;   // volts: above this correction the next
 // iterations (or fails) is solved again from its start with the dense Jacobian, and so are the following kBlkDenseSteps steps. Not in the first kBlkStartSteps steps of a hit from rest (about 10 ms).
 constexpr int kBlkSwitchIt = 30, kBlkDenseSteps = 200; constexpr long kBlkStartSteps = 2000;
 // Hi-hats: while the output envelope is below kQuietLevelHat the correction limit is kNewtonTolHatQuiet instead of kNewtonTolHat. With the loose limit alone the quiet tails of hits retriggered on a ringing voice deviate.
+// A model without the ports that make the iteration continue where needed names a tighter limit for the loud part as well (909PcmVoiceHost.h).
 constexpr double kQuietLevelHat = 0.05, kNewtonTolHatQuiet = 3e-3;   // volts of the envelope; volts on the port voltages
 constexpr double kVtPcm = 0.025864917;   // thermal voltage of the PCM voices: the NGSpice reference at its 27 degC (300.15 K)
 constexpr double kVt = 0.025852, kGmin = 1e-12, kNewtonTol = 1e-3, kNewtonTolCym = 3e-3, kNewtonTolHat = 3e-2, kBlockRelHat = 1e-4, kJReuseHat = 100, kDioMemoHat = 1e-9, kTailRel = 0.0, kTailRelCym = 1e-2, kMidRelCym = 0.12, kEnvDecay = 0.975, kAcAlpha = 0.0031, kAcEndLevel = 1e-3, kAcEndRelCym = 1e-3, kAcEndLevelHat = 2e-7; constexpr int kAcEndPeriods = 400;   // volts on the port voltages; the correction is applied before the test, so the error left is of the order of the square
