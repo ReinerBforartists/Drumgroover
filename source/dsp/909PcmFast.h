@@ -758,6 +758,64 @@ template <class M> struct Voice
       if constexpr (NQ > 0) std::memcpy(qG, jcj.qG, sizeof qG);
       luOk = true; denseLu = false; reuse = true; ++jcj.age; ++jReuseUsed;
     }
+    if constexpr (ND == 1 && NP > 1)   // one clamp diode, last port, deep in reverse bias: its port leaves the Newton system and follows from the solved currents (falls back to the full system otherwise)
+    {
+      constexpr int N = NP - 1; constexpr double kOff = -1.0;
+      if (!blockMode && M::kPortD[0] == N && p[N] < kOff)
+      {
+        double Js[N][N]; int ps[N]; for (int i = 0; i < N; ++i) ps[i] = i; bool ok = false; double last = 0.0;
+        for (int it = 0; it < 40; ++it)
+        {
+          double F[N];
+          if (it == 0 || last > kChordMaxCorr)
+          {
+            EvalF(p, f1, jf); ++newtonIts;
+            for (int i = 0; i < N; ++i)
+            {
+              const double* zr = Zp + i * NF;
+              for (int c = 0; c < N; ++c) Js[i][c] = (i == c ? 1.0 : 0.0);
+              for (int k = 0; k < NB; ++k)
+              {
+                Js[i][M::kPortBe[k]] -= zr[2 * k] * jf[k][0] + zr[2 * k + 1] * jf[k][2];
+                if (M::kPortBc[k] >= 0) Js[i][M::kPortBc[k]] -= zr[2 * k] * jf[k][1] + zr[2 * k + 1] * jf[k][3];
+              }
+            }
+            Residual<N, NF>(p, pk, Zp, f1, F);
+            ok = LuFactorNoPivot<N>(Js); if (!ok) break;
+          }
+          else { EvalF(p, f1, nullptr); ++newtonIts; Residual<N, NF>(p, pk, Zp, f1, F); }
+          LuSolve<N>(Js, ps, F);
+          double mx = 0.0; for (int i = 0; i < N; ++i) mx = std::fmax(mx, std::fabs(F[i]));
+          last = mx; const double sc = mx > 0.5 ? 0.5 / mx : 1.0; for (int i = 0; i < N; ++i) F[i] *= sc;
+          bool limited = false;
+          if (!(mx * sc < 1.9 * kVtPcm))
+            for (int k = 0; k < NB; ++k)
+              for (int pt = 0; pt < 2; ++pt)
+              {
+                const int idx = pt == 0 ? M::kPortBe[k] : M::kPortBc[k]; if (idx < 0) continue;
+                const double vold = p[idx], vnew = vold + F[idx];
+                if (vnew > bp[k][15] && std::fabs(vnew - vold) > 2.0 * kVtPcm)
+                {
+                  double vl; if (vold > 0.0) { const double arg = 1.0 + (vnew - vold) / kVtPcm; vl = arg > 0.0 ? vold + kVtPcm * std::log(arg) : bp[k][15]; } else vl = kVtPcm * std::log(vnew / kVtPcm);
+                  F[idx] = vl - vold; limited = true;
+                }
+              }
+          for (int i = 0; i < N; ++i) p[i] += F[i];
+          if (mx < tol && !limited)
+          {
+            for (int k = 0; k < NB; ++k)
+            {
+              const double d0 = F[M::kPortBe[k]], d1 = M::kPortBc[k] >= 0 ? F[M::kPortBc[k]] : 0.0;
+              f1[2 * k] += jf[k][0] * d0 + jf[k][1] * d1; f1[2 * k + 1] += jf[k][2] * d0 + jf[k][3] * d1;
+            }
+            double vd = pk[N]; for (int c = 0; c < NF; ++c) vd += Zp[N * NF + c] * f1[c];
+            if (vd < kOff) { p[N] = vd; fCurrent = true; }
+            break;
+          }
+        }
+        if (!fCurrent) for (int i = 0; i < NP; ++i) p[i] = pStart[i];
+      }
+    }
     for (int attempt = 0; attempt < 2 && !fCurrent; ++attempt)   // second attempt after a failed Newton iteration: restart from the ports of the step start with damped corrections and more iterations
     {
     if (attempt == 1) { for (int i = 0; i < NP; ++i) p[i] = pStart[i]; luOk = false; lastMx = 0.0; ++newtonFallbacks; reuse = false; jcj.valid = false; }
