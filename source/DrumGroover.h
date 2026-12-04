@@ -349,9 +349,9 @@ private:
   std::atomic<double> mLoopEndBeat{ -1.0 };
 
 #if IPLUG_DSP
-  // One pool per kick instance (dsp/808InstrumentTable.h, family "kick": High Stack, Open); max polyphony 4, runtime polyphony
-  // adjustable via HandleSetPolyphony. Pool index = poolSlot = paramIndex.
-  std::array<dgg::VoicePool<dgg::KickVoice808, 4>, dgg::CountInstruments("kick")> mKickPools;
+  // One pool per kick instance (dsp/808InstrumentTable.h, family "kick": High Stack, Open), monophonic: one voice is one circuit, a hit on a ringing kick continues it.
+  // Pool index = poolSlot = paramIndex.
+  std::array<dgg::VoicePool<dgg::KickVoice808, 1>, dgg::CountInstruments("kick")> mKickPools;
   // Calls f(instrumentRow, pool) for every kick instance, in table order.
   template <typename F> void ForEachKickPool(F&& f);
   template <typename F> void ForEachKickPool(F&& f) const;
@@ -391,7 +391,7 @@ private:
   std::array<dgg::VoicePool<dgg::TomVoice808, 6>, dgg::kNumCustomInstruments> mCustomPools;      // the instruments of kind Tom
   std::array<dgg::VoicePool<dgg::RmVoice808, 6>, dgg::kNumCustomInstruments> mCustomRmPools;     // the instruments of kind RmClaves (RM sheet); the pool of the other kind stays idle
   std::array<dgg::VoicePool<dgg::HcVoice808, 6>, dgg::kNumCustomInstruments> mCustomHcPools;     // the instruments of kind HcClap / HcMaracas (HC sheet); the pools of the other kinds stay idle
-  std::array<dgg::VoicePool<dgg::Pc2Voice808, 6>, dgg::kNumCustomInstruments> mCustomPc2Pools;   // the instrument of kind Pc2 (PC-2 sheet); the pools of the other kinds stay idle
+  std::array<dgg::VoicePool<dgg::Pc2Voice808, 1>, dgg::kNumCustomInstruments> mCustomPc2Pools;   // the instrument of kind Pc2 (PC-2 sheet, one circuit: a hit retriggers it); the pools of the other kinds stay idle
   std::array<dgg::VoicePool<dgg::CbVoice808, 6>, dgg::kNumCustomInstruments> mCustomCbPools;     // the instrument of kind Cowbell (CB sheet); the pools of the other kinds stay idle
   std::array<dgg::VoicePool<dgg::CachedVoice909, 4>, dgg::kNumCustomInstruments> m909CustomPools;   // the instruments of kind Kit909 (909 voice from the baked sets); the pools of the other kinds stay idle
   std::atomic<int> mCustomNote[dgg::kNumCustomInstruments];   // GM note of the assigned track, -1: none

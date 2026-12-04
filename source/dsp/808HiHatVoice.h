@@ -9,6 +9,9 @@
 // a plugin voice (cacheOnly) additionally reports the miss so the key gets baked. That is also the path the baker (DrumGroover.cpp::EnqueueHiHatSet) renders with, and what the diagnostic tools hear.
 //
 // Velocity is a linear gain on the (full-accent) render, as in the cache files.
+//
+// One circuit per family: the plugin retires the sounding hits of a family when it is triggered again. In the circuit the new trigger takes the envelope over (NGSpice: from 0.5 ms after the second trigger the
+// double hit equals the second hit alone within 0.2 % of its peak), so the old hit must not ring on beside the new one. The 0.5 ms fade of the old hit is a digital measure against a click, not circuit behaviour.
 // =========================================
 
 #include "DrumVoice.h"
@@ -110,7 +113,7 @@ public:
   static int FamilyKey(CircuitFamily f) { return f == CircuitFamily::Open ? 0 : 1; }
 
   // Allocates the fast-model chains (about 100 kB) so the first live hit does no allocation on the audio thread; call from the init thread after SetSampleRate().
-  void PrepareLive() { EnsureChains(); }
+  void PrepareLive() { EnsureChains(); OpenEnvelopes(); }
 
   void SetSampleRate(double sr) override
   {
@@ -131,6 +134,7 @@ public:
     mVelocity = velocity01;
     mActive = true;
     mArt = art;
+    mRetireSteps = -1;
 
     if (art == Articulation::Pedal)
     {
@@ -140,11 +144,11 @@ public:
       return;
     }
 
-    mQuietStreakSamples = 0; mPeakSinceTrigger = 0.0;
+    mQuietStreakSamples = 0; mPeakSinceTrigger = 0.0; mElapsed = 0.0;
     mCachePlayback.reset();
     mCachePlaybackPos = 0.0;
     mCachePlaybackIsPrePitched = false;
-    mSynthesising = false; mChoking = false; mChokeGain = 1.0;
+    mSynthesising = false; mChoking = false;
     // Variant pool first: each variant is baked at its own real pitch, so no resampling at playback.
     const int accentStep = dgg::QuantizeAccentStep(mAccent);   // 0 = a normal hit
     if (diagUseVariantPool)
@@ -191,8 +195,12 @@ public:
         acOut = s0 + frac * (s1 - s0);
         if (mChoking)
         {
-          if (mChokeHoldSamples > 0) --mChokeHoldSamples; else { mChokeGain *= mChokeStep; if (mChokeGain < kChokeFloor) { mActive = false; break; } }
-          acOut *= mChokeGain;
+          const double ms = 1000.0 * (double)mChokeSamples++ / mSampleRate;
+          while (mChokeSegment + 2 < kChokePoints && ms > kChokeCurve[mChokeSegment + 1][0]) ++mChokeSegment;
+          const double* a = kChokeCurve[mChokeSegment]; const double* b = kChokeCurve[mChokeSegment + 1];
+          const double db = a[1] + (b[1] - a[1]) * (ms - a[0]) / (b[0] - a[0]);   // beyond the last point the last slope goes on
+          if (db < kChokeFloorDb) { mActive = false; break; }
+          acOut *= std::pow(10.0, db / 20.0);
         }
         mCachePlaybackPos += mCachePlaybackIsPrePitched ? 1.0 : pitchRatio;
       }
@@ -203,7 +211,13 @@ public:
         if (tapVariantBake) tapVariantBake->push_back((float)acOut);
       }
 
-      out[i] += acOut * kVoltToSample * mVelocity;
+      double g = mVelocity;
+      if (mRetireSteps >= 0)
+      {
+        if (mRetireSteps == 0) { mActive = false; break; }
+        g *= (double)mRetireSteps-- / (double)(mRetireLength + 1);
+      }
+      out[i] += acOut * kVoltToSample * g;
       mElapsed += dt;
 
       if (!SilenceEarlyExitCheck(acOut)) continue;
@@ -213,18 +227,75 @@ public:
 
   bool IsActive() const override { return mActive; }
 
-  // Cross-voice choke (VoicePool::ChokeAll(), a closed-hat note triggers). A hit that is synthesised right now takes it into the envelope network. A ringing cache buffer is faded out: the fast model
-  // (OH hit, CH hit on top) gives a level that falls like exp(-t / 115 ms) after a delay of about 3 ms (gain 0.89 at 15 ms, 0.65 at 50 ms, 0.46 at 90 ms, 0.21 at 175 ms), independent of the decay pot.
+  // Envelope of the open hat (model values) over accent, decay and time, so that the question costs nothing on the audio thread. Built once (some 100 ms) by PrepareLive() on the init thread.
+  struct OpenEnvTable
+  {
+    static constexpr int kAcc = 11, kDec = 9, kT = 48;
+    static constexpr double kFirstSec = 6e-3, kLastSec = 3.0;
+    float v[kAcc][kDec][kT], peak[kAcc][kDec];
+    static double Time(int i) { return kFirstSec * std::pow(kLastSec / kFirstSec, (double)i / (kT - 1)); }
+    OpenEnvTable()
+    {
+      for (int a = 0; a < kAcc; ++a)
+        for (int d = 0; d < kDec; ++d)
+        {
+          const double volt = hhenv::Env::AccentVolt((double)a / (kAcc - 1)), decay = (double)d / (kDec - 1);
+          hhenv::Env p; p.Trigger(hhenv::Env::Open, volt, decay);
+          double m = 0.0; for (double t : {0.5e-3, 1e-3, 2e-3, 2.5e-3, 3e-3, 4e-3, 6e-3}) m = std::max(m, p.Value(t));
+          peak[a][d] = (float)m;
+          hhenv::Env e; e.Trigger(hhenv::Env::Open, volt, decay);
+          for (int i = 0; i < kT; ++i) v[a][d][i] = (float)e.Value(Time(i));
+        }
+    }
+    static void Cell(double x01, int n, int& i, double& w) { const double u = std::clamp(x01, 0.0, 1.0) * (n - 1); i = std::min((int)u, n - 2); w = u - i; }
+    double Peak(double acc01, double dec01) const
+    {
+      int a, d; double wa, wd; Cell(acc01, kAcc, a, wa); Cell(dec01, kDec, d, wd);
+      return (1 - wa) * ((1 - wd) * peak[a][d] + wd * peak[a][d + 1]) + wa * ((1 - wd) * peak[a + 1][d] + wd * peak[a + 1][d + 1]);
+    }
+    double At(double acc01, double dec01, double sec) const
+    {
+      if (sec >= kLastSec) return 0.0;
+      int a, d, i; double wa, wd, wt; Cell(acc01, kAcc, a, wa); Cell(dec01, kDec, d, wd); Cell(std::log(sec / kFirstSec) / std::log(kLastSec / kFirstSec), kT, i, wt);
+      auto at = [&](int x, int y) { return (1 - wt) * v[x][y][i] + wt * v[x][y][i + 1]; };
+      return (1 - wa) * ((1 - wd) * at(a, d) + wd * at(a, d + 1)) + wa * ((1 - wd) * at(a + 1, d) + wd * at(a + 1, d + 1));
+    }
+  };
+  static const OpenEnvTable& OpenEnvelopes() { static const OpenEnvTable t; return t; }
+
+  // Open hat: a hit with less accent than the one sounding does nothing in the circuit while the envelope capacitor still stands higher than that hit would charge it (NGSpice, 14 V then 4.09 V after 50 ms:
+  // the double hit equals the first hit alone within 0.02 %). Asked before the new hit is triggered; the envelope voltages come from the envelope model.
+  bool Outlasts(double newAccent01) const
+  {
+    if (!mActive || mChoking || mRetireSteps >= 0 || mArt != Articulation::Metal || circuitFamily != CircuitFamily::Open || std::clamp(newAccent01, 0.0, 1.0) >= mAccent - 1e-9) return false;
+    const double decay = std::clamp(decayKnob01, 0.0, 1.0);
+    const OpenEnvTable& tab = OpenEnvelopes();
+    return tab.At(mAccent, decay, std::max(mElapsed, OpenEnvTable::kFirstSec)) >= tab.Peak(newAccent01, decay);
+  }
+
+  // The same circuit is triggered again (this hit is taken over by a newer one of its family): fade out within kRetireSec and end (0.5 ms: level of the first half millisecond within +1.2 / -0.3 dB of NGSpice; 1 ms was up to +2.5 dB, none -2.3 dB). Pedal hits are not part of the HH sheet and ring on.
+  void Retire()
+  {
+    if (!mActive || mArt != Articulation::Metal || mRetireSteps >= 0) return;
+    mRetireLength = std::max(1L, (long)std::llround(kRetireSec * mSampleRate)); mRetireSteps = mRetireLength;
+  }
+
+  // Cross-voice choke (VoicePool::ChokeAll(), a closed-hat note triggers). A hit that is synthesised right now takes it into the envelope network. A ringing cache buffer gets the level course of the choked
+  // circuit: NGSpice, open hat with a closed hit 50 ms later re the open hat alone (kChokeCurve; the live envelope model agrees within 0.2 dB up to 80 ms).
   void Choke()
   {
     if (circuitFamily != CircuitFamily::Open || mArt != Articulation::Metal || !mActive) return;
     if (mSynthesising) { if (mOpen) mOpen->Choke(hhenv::Env::AccentVolt(0.0)); return; }
     if (mChoking) return;
-    mChoking = true; mChokeHoldSamples = (long)std::llround(kChokeDelaySec * mSampleRate); mChokeGain = 1.0; mChokeStep = std::exp(-1.0 / (kChokeTauSec * mSampleRate));
+    mChoking = true; mChokeSamples = 0; mChokeSegment = 0;
   }
 
 private:
-  static constexpr double kChokeTauSec = 0.115, kChokeDelaySec = 0.003, kChokeFloor = 0.003;   // fade of a choked cache buffer; below kChokeFloor (-50 dB) the voice ends
+  static constexpr int kChokePoints = 10;
+  // {ms after the closed hit, level of the choked open hat re the unchoked one in dB}; below kChokeFloorDb the voice ends
+  static constexpr double kChokeCurve[kChokePoints][2] = {{0.0, 0.0}, {1.5, -0.15}, {6.5, -0.98}, {15.0, -2.33}, {30.0, -4.86}, {60.0, -11.17}, {115.0, -19.99}, {200.0, -24.30}, {325.0, -34.81}, {400.0, -41.1}};
+  static constexpr double kChokeFloorDb = -50.0;
+  static constexpr double kRetireSec = 0.0005;
   static constexpr double kPrerollSec = 0.4;                       // the BP2 runs this long from rest before the hit
   static constexpr double kDcBlockR = 0.9995;                       // DC blocker (the rectified signal shifts the coupling capacitors), ~4 Hz corner
   static constexpr double kSilenceFloorRel = 1.0e-4;
@@ -276,7 +347,8 @@ private:
   double mCachePlaybackPos = 0.0;
   bool mCachePlaybackIsPrePitched = false;
   bool mSynthesising = false;
-  bool mChoking = false; long mChokeHoldSamples = 0; double mChokeGain = 1.0, mChokeStep = 1.0;
+  long mRetireSteps = -1, mRetireLength = 48;
+  bool mChoking = false; long mChokeSamples = 0; int mChokeSegment = 0;
 
   std::unique_ptr<hhfast::HhChain<true>> mOpen;
   std::unique_ptr<hhfast::HhChain<false>> mClosed;

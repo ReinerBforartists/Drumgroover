@@ -6,9 +6,10 @@
 // sample rate.
 //
 // The knobs are the pots of the sheet: VR1 level, VR2 LFO rate, VR3 LFO depth, VR18 pitch, VR19 decay, VR20 sweep (bipolar, centre 0.5 with the trimmer TM5 at its factory position), and
-// the switches SW2 (LFO waveform) and SW3 (VCO waveform). The velocity is the accent voltage the sequencer's DAC puts on ACCENT_PC2 (MIDI velocity 0..127 -> 0..4.09 V).
+// the switches SW2 (LFO waveform) and SW3 (VCO waveform). A hit while the voice is still sounding retriggers the same running circuit (one voice per instrument): oscillators, envelope and
+// capacitors keep their state. The velocity is the accent voltage the sequencer's DAC puts on ACCENT_PC2 (MIDI velocity 0..127 -> 0..4.09 V).
 //
-// The VCO and the LFO of the circuit run freely, so the sound depends on their phases at the trigger: every hit draws random phases. The output passes the one-pole 10.6 Hz coupling
+// The VCO and the LFO of the circuit run freely, so the sound depends on their phases at the trigger: a hit on a silent voice draws random phases. The output passes the one-pole 10.6 Hz coupling
 // of Block 11 of the deck (15 uF, 1 kOhm), which removes the DC offset of the circuit (inside the model).
 
 #include "DrumVoice.h"
@@ -54,14 +55,19 @@ public:
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
   void Trigger(double velocity01) override
   {
-    mActive = false;
     const int vel = Velocity127(velocity01);
-    if (vel <= 0 || mSampleRate <= 0.0) return;
-    mVelGain = (double)vel / 127.0;
+    if (vel <= 0 || mSampleRate <= 0.0) { mActive = false; return; }
+    const double gain = (double)vel / 127.0;
     pc2fast::Pc2Fast808::Knobs k;
     k.vr1 = std::clamp(levelKnob, 0.0, 1.0); k.vr2 = std::clamp(lfoRateKnob, 0.0, 1.0); k.vr3 = std::clamp(lfoDepthKnob, 0.0, 1.0); k.vr18 = std::clamp(pitchKnob, 0.0, 1.0);
     k.vr19 = std::clamp(decayKnob, 0.0, 1.0); k.vr20 = std::clamp(sweepKnob, 0.0, 1.0); k.tm5 = kTrimmerTm5; k.sw2 = lfoWaveKnob > 0.5 ? 1 : 0; k.sw3 = vcoWaveKnob > 0.5 ? 1 : 0;
     mModel.SetKnobs(k);
+    if (mActive && mModel.Retrigger(mAccent > 0.0 ? 4.09 + mAccent * (14.0 - 4.09) : 4.09))
+    {   // the new velocity gain applies to the whole circuit, faded in over 1 ms
+      mGainSteps = std::max(1L, (long)(kGainFadeSec * mSampleRate)); mGainStep = (gain - mVelGain) / (double)mGainSteps;
+      mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0; return;
+    }
+    mActive = false; mVelGain = gain; mGainSteps = 0;
     if (mSeed == 0) mSeed = 0x9E3779B97F4A7C15ULL * (1u + gVoiceCounter.fetch_add(1, std::memory_order_relaxed));
     mSeed += 0x9E3779B97F4A7C15ULL;
     if (!mModel.StartAccent(mAccent, mSeed)) return;
@@ -75,6 +81,7 @@ public:
     {
       const double v = mModel.Step();
       if (!std::isfinite(v)) { mActive = false; return; }
+      if (mGainSteps > 0) { mVelGain += mGainStep; --mGainSteps; }
       out[i] += v * kVoltToSample * mVelGain;   // no clamp, no limiter: the path is floating point, only the gain is set
       mWinSq += v * v;
       if (++mInWin == mWinSamples)
@@ -90,7 +97,9 @@ public:
 
 private:
   static inline std::atomic<uint32_t> gVoiceCounter{1};
-  double mVelGain = 1.0, mAccent = 0.0;
+  static constexpr double kGainFadeSec = 0.001;
+  double mVelGain = 1.0, mAccent = 0.0, mGainStep = 0.0;
+  long mGainSteps = 0;
   pc2fast::Pc2Fast808 mModel;
   bool mActive = false;
   double mWinSq = 0.0; uint64_t mSeed = 0;

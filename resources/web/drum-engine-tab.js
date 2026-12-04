@@ -1525,7 +1525,7 @@ function deInitVoiceParamTabs() {
   });
 }
 
-const DE_POLY_FAMILIES = ['kick', 'snare', 'tom', 'ride'];
+const DE_POLY_FAMILIES = ['snare', 'tom', 'ride'];
 
 // =========================================
 // Undo for the Drum Engine tab

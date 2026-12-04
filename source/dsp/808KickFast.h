@@ -10,9 +10,12 @@
 // knot grid (384 kHz around the two trigger edges, 48 kHz elsewhere). The output network is integrated over the knots (trapezoid) and sampled at the host rate.
 // From t1 on, the resonator is a linear system plus the three devices that keep switching with the swing (Q42, Q43, D52), solved per host sample like the engine does it (trapezoid, Newton on the
 // nodes of the three devices), but with precomputed dense matrices; the output network follows with its own trapezoid step.
+// Retrigger: there is one circuit. A trigger on a running hit continues its state: the 8 ms trigger window is solved by the full resonator engine (808KickRetrigEngine.h, all
+// devices nonlinear) from that state, the output network is stepped with every sub-step, then the model takes the state back.
 
 #include "808KickModel.h"
 #include "808KickAccentTables.h"
+#include "808KickRetrigEngine.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -24,6 +27,7 @@ namespace detail {
 constexpr int N = kickmodel::kN, K = kickmodel::kNumS, NO = kickmodel::kO_N;
 constexpr double kVt = 0.0258649, kDiodeIs = 4.352e-9, kDiodeN = 1.906;
 constexpr double kT1 = 0.008, kTick = 1.0 / 384000.0;
+constexpr int kRetrigSub = 12, kRetrigSubSmooth = 1;   // engine sub-steps per host sample at the trigger edges / elsewhere in the retrigger window
 constexpr int kTailDecN = 4; constexpr double kTailDec = kTailDecN, kTailEnterRel = 1e-3;   // tail step in host samples; power relative to the peak power (-30 dB) from which the tail steps are used
 constexpr double kNewtonTol = 1e-8;   // volts: residual of the device nodes below which the step is accepted (the silence cutoff of the voice is 1e-6 V)
 static_assert(kickmodel::kNumS == 5 && kickmodel::kS[0] == 6 && kickmodel::kS[1] == 7 && kickmodel::kS[2] == 8 && kickmodel::kS[3] == 9 && kickmodel::kS[4] == 10, "device node layout of Devices()");
@@ -112,11 +116,12 @@ inline const SplineBasis& Spline() { static const SplineBasis s; return s; }
 class KickFast808
 {
 public:
+  struct OutSysT { double Phi[detail::NO][detail::NO]; double Psi[detail::NO]; };
   struct Pots { double vr4 = 1.0, vr5 = 0.5, vr6 = 0.5; };
   // false: every host sample is stepped (the plain render); true: the quiet tail is stepped coarsely, see TrackLevel()
   bool adaptiveTail = true;   // fractions of the pots as the engine takes them (level, tone, decay)
 
-  KickFast808() { detail::Spline(); SetSampleRate(48000.0); }
+  KickFast808() { detail::Spline(); static_assert(detail::N == 20, "state layout shared with the retrigger engine"); SetSampleRate(48000.0); }
 
   void SetSampleRate(double sr) { if (sr == mSr) return; mSr = sr; mValid = false; }
   void SetPots(const Pots& p) { if (mValid && p.vr4 == mP.vr4 && p.vr5 == mP.vr5 && p.vr6 == mP.vr6) return; mP = p; mValid = false; }
@@ -148,11 +153,85 @@ public:
     return StartTables(mAccSt, mAccKn, kickmodel::kAccentLoVolt + accent01 * (kickmodel::kAccentHiVolt - kickmodel::kAccentLoVolt));
   }
 
+  // A trigger on the running circuit (accent01 as StartAccent). Without a running hit this is StartAccent.
+  // is there a running state a further hit can continue (not within the first 8 ms of a hit from rest)?
+  bool CanContinue() const { return mActive && (mWindow > 0 || mPhase != 0); }
+
+  bool Retrigger(double accent01)
+  {
+    using namespace detail;
+    // Within the first 8 ms of a hit from rest the tables carry no intermediate state, and recomputing it costs more than the audio block lasts (up to 5.6 ms): such a flam starts anew.
+    if (!mActive || (mWindow <= 0 && mPhase == 0)) return StartAccent(accent01);
+    accent01 = std::clamp(accent01, 0.0, 1.0);
+    const double accentVolt = accent01 > 0.0 ? kickmodel::kAccentLoVolt + accent01 * (kickmodel::kAccentHiVolt - kickmodel::kAccentLoVolt) : (double)kickmodel::kNumVel / 127.0 * 4.09;
+    if (!mValid) { Build(); mValid = true; }
+    ConfigureEngine();
+    const double* from = nullptr;
+    double state[N];
+    if (mWindow > 0) std::memcpy(state, mEngine.State(), sizeof(state)), from = state;   // still inside a retrigger window: the engine holds the state
+    else if (mTail) TailState(state), from = state;
+    else std::memcpy(state, mV, sizeof(state)), from = state;
+    mAccent = accentVolt;
+    mEngine.accentVolt = accentVolt; mEngine.opAmpClamp = accent01 > 0.0;
+    mEngine.ContinueFrom(from);
+    mWindow = (long)(kT1 * mSr + 0.5); mWindowLength = mWindow;
+    mTail = false; mTailPh = 0; mPow = mPowPeak = 0.0;
+    return true;
+  }
+
 private:
+  void ConfigureEngine()
+  {
+    if (mEngineSr == mSr && mEngineVr6 == mP.vr6) return;
+    KickRetrigEngine808::Pots p; p.vr4 = 1.0; p.vr5 = 0.5; p.vr6 = mP.vr6;   // the resonator depends on VR6 only
+    mEngine.phase1Substeps = detail::kRetrigSub; mEngine.phase1SubstepsSmooth = detail::kRetrigSubSmooth;
+    mEngine.ConfigureFromRest(mSr, p, kickmodel::kRest);
+    mEngineSr = mSr; mEngineVr6 = mP.vr6;
+  }
+
+  // One output sample of the output network driven by n55, with the system os
+  void StepOutput(const OutSysT& os, double n55)
+  {
+    using namespace detail;
+    const double ub = 0.5 * ((mU1 - kickmodel::kN55Rest) + (n55 - kickmodel::kN55Rest)); mU1 = n55;
+    double xn[NO];
+    for (int i = 0; i < NO; ++i) { double s = os.Psi[i] * ub; for (int j = 0; j < NO; ++j) s += os.Phi[i][j] * mXo[j]; xn[i] = s; }
+    for (int i = 0; i < NO; ++i) mXo[i] = xn[i];
+  }
+
+  // The state at the current output time of a hit that is still in its table phase: the same trigger from rest, solved up to here (output network included).
+  // Quiet tail: the resonator runs ahead of the output on coarse steps; interpolate between the two coarse states around the current output time.
+  void TailState(double* state)
+  {
+    const double f = (double)mTailPh / detail::kTailDec;
+    const TailPoint& a = mTailHist[0]; const TailPoint& b = mTailHist[1];
+    for (int i = 0; i < detail::N; ++i) state[i] = a.v[i] + f * (b.v[i] - a.v[i]);
+    for (int i = 0; i < detail::NO; ++i) mXo[i] = a.xo[i] + f * (b.xo[i] - a.xo[i]);
+    mU1 = a.u1 + f * (b.u1 - a.u1);
+  }
+
+  double RetrigSample()
+  {
+    mEngine.StepWindow([this](bool fine) { StepOutput(fine ? mOutFine : mOutSmooth, mEngine.State()[kickmodel::kOut]); });
+    const double y = mXo[kickmodel::kO_Out] + kickmodel::kO_Rest[kickmodel::kO_Out];
+    const double d = y - kickmodel::kO_Rest[kickmodel::kO_Out];
+    mPow += (d * d - mPow) * (1.0 / (0.01 * mSr)); if (mPow > mPowPeak) mPowPeak = mPow;
+    if (--mWindow == 0)
+    {
+      // hand the state back to the model: from here on it is the same linear system plus Q42, Q43, D52 as after the tables
+      std::memcpy(mV, mEngine.State(), sizeof(double) * detail::N);
+      for (int i = 0; i < detail::N; ++i) mForce[i] = kickmodel::kF0[i] + mAccent * kickmodel::kFa[i] - kickmodel::kC01[i];
+      mPhase = 1; mI = mWindowLength; mResUse = &mRes; mOutUse = &mOutHost;
+      std::memset(&mResGap, 0, sizeof(mResGap));
+      InitDevices();
+    }
+    return y;
+  }
+
   bool StartTables(const double* st, const float* kn, double accentVolt)
   {
     using namespace detail;
-    mAccent = accentVolt;
+    mAccent = accentVolt; mWindow = 0;
     // tables -> state at t1 and n55 knots for this VR6
     double w[SplineBasis::NA]; Spline().Weights(mP.vr6, w);
     for (int i = 0; i < N; ++i) { double s = 0.0; for (int a = 0; a < kickmodel::kNumAnchor; ++a) s += w[a] * st[a * N + i]; mV[i] = s; }
@@ -186,6 +265,7 @@ public:
   {
     using namespace detail;
     if (!mActive) return kickmodel::kO_Rest[kickmodel::kO_Out];
+    if (mWindow > 0) return RetrigSample();
     ++mI; const double t = (double)mI / mSr;
     if (mPhase == 0)
     {
@@ -217,19 +297,27 @@ private:
     if (adaptiveTail && mI > (long)(0.02 * mSr) && mPow < mPowPeak * detail::kTailEnterRel)
     {
       for (int i = 0; i < detail::N; ++i) { double s = 0.0; for (int j = 0; j < detail::N; ++j) s += mResTail.Ainv[i][j] * mForce[j]; mWTail[i] = s; }
-      mQ[0] = mHist[(mI - detail::kTailDecN) & 7]; mQ[1] = y; mQ[2] = AdvanceTail(); mQ[3] = AdvanceTail(); mTail = true; mTailPh = 0;
+      mQ[0] = mHist[(mI - detail::kTailDecN) & 7]; mQ[1] = y; PushTail(); mQ[2] = AdvanceTail(); PushTail(); mQ[3] = AdvanceTail(); mTail = true; mTailPh = 0;
     }
+  }
+  // keep the states behind the two coarse points around the output time (the states before the last two coarse steps)
+  void PushTail()
+  {
+    mTailHist[0] = mTailHist[1];
+    TailPoint& p = mTailHist[1];
+    std::memcpy(p.v, mV, sizeof(p.v)); std::memcpy(p.xo, mXo, sizeof(p.xo)); p.u1 = mU1;
   }
   double TailSample()
   {
     ++mTailPh; const double f = (double)mTailPh / detail::kTailDec;
     // cubic Lagrange through the points at -1, 0, 1, 2 (in units of the tail step)
     const double v = mQ[0] * (-f * (f - 1.0) * (f - 2.0) / 6.0) + mQ[1] * ((f + 1.0) * (f - 1.0) * (f - 2.0) / 2.0) + mQ[2] * (-(f + 1.0) * f * (f - 2.0) / 2.0) + mQ[3] * ((f + 1.0) * f * (f - 1.0) / 6.0);
-    if (mTailPh >= detail::kTailDecN) { mQ[0] = mQ[1]; mQ[1] = mQ[2]; mQ[2] = mQ[3]; mQ[3] = AdvanceTail(); mTailPh = 0; }
+    if (mTailPh >= detail::kTailDecN) { mQ[0] = mQ[1]; mQ[1] = mQ[2]; mQ[2] = mQ[3]; PushTail(); mQ[3] = AdvanceTail(); mTailPh = 0; }
     return v;
   }
   using ResSys = struct { double Phi[detail::N][detail::N]; double Ainv[detail::N][detail::N]; double AinvS[detail::N][detail::K]; double M[detail::K][detail::K]; double h; double G0[detail::N][detail::N]; };
-  using OutSys = struct { double Phi[detail::NO][detail::NO]; double Psi[detail::NO]; };
+  using OutSys = OutSysT;
+  struct TailPoint { double v[detail::N]; double xo[detail::NO]; double u1; };
 
   void BuildRes(ResSys& rs, double h) const
   {
@@ -275,7 +363,8 @@ private:
   void Build()
   {
     BuildRes(mRes, 1.0 / mSr); BuildOut(mOutHost, 1.0 / mSr); BuildOut(mOut1, detail::kTick); BuildOut(mOut8, 8.0 * detail::kTick);
-    BuildRes(mResTail, detail::kTailDec / mSr); BuildOut(mOutTail, detail::kTailDec / mSr); mValid = true;
+    BuildRes(mResTail, detail::kTailDec / mSr); BuildOut(mOutTail, detail::kTailDec / mSr);
+    BuildOut(mOutFine, 1.0 / mSr / detail::kRetrigSub); BuildOut(mOutSmooth, 1.0 / mSr / detail::kRetrigSubSmooth); mValid = true;
   }
 
   double Interp(double t) const   // 4-point Lagrange through the knot outputs of phase 1 (exact at the knots)
@@ -386,6 +475,8 @@ private:
     return true;
   }
 
+  KickRetrigEngine808 mEngine; double mEngineSr = 0.0, mEngineVr6 = -1.0; long mWindow = 0, mWindowLength = 0;
+  OutSys mOutFine, mOutSmooth; TailPoint mTailHist[2] = {};
   double mSr = 48000.0; Pots mP; bool mValid = false, mActive = false; int mPhase = 0; long mI = 0;
   ResSys mResTail; OutSys mOutTail; double mWTail[detail::N];
   bool mTail = false; int mTailPh = 0; double mPow = 0.0, mPowPeak = 0.0, mHist[8] = {0}, mQ[4] = {0};

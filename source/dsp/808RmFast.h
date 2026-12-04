@@ -17,6 +17,7 @@
 
 #include "808RmTables.h"
 #include "808RmAccentTables.h"
+#include "808RmRetrigTables.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -140,7 +141,41 @@ public:
     return StartModel(tab::kModelsX[claves ? 1 : 0], 4.09 + std::fmin(accent01, 1.0) * (14.0 - 4.09));
   }
 
+  // A further Rim Shot gapSec after the last one. The capacitors of the trigger branch are still charged (C24: 0.3 V after 50 ms), so the signals in front of the output stage are others than from rest:
+  // they come from 808RmRetrigTables.h (per gap and accent, blended: linear in ln(gap) and in the accent voltage); the output stage goes on with its state (sounding) or starts at rest (silent).
+  // False: nothing to continue (gap beyond the tables) or silent accent; use StartAccent.
+  static constexpr double kRetrigMaxGap = 2.5;
+  bool StartRetrigger(double accent01, double gapSec)
+  {
+    using namespace retab;
+    if (!(gapSec < kRetrigMaxGap)) return false;
+    if ((!mActive || mSeg < 0) && !StartAccent(false, accent01)) return false;
+    const double volt = accent01 > 0.0 ? 4.09 + std::fmin(accent01, 1.0) * (14.0 - 4.09) : 4.09, g = std::fmax(gapSec, kGap[0]);
+    int ig = 0; while (ig + 2 < kNumGaps && g > kGap[ig + 1]) ++ig;
+    int ia = 0; while (ia + 2 < kNumAcc && volt > kAcc[ia + 1]) ++ia;
+    const double wg = std::clamp(std::log(g / kGap[ig]) / std::log(kGap[ig + 1] / kGap[ig]), 0.0, 1.0), wa = std::clamp((volt - kAcc[ia]) / (kAcc[ia + 1] - kAcc[ia]), 0.0, 1.0);
+    for (int n = 0; n < 4; ++n)
+    {
+      const int gi = ig + n / 2, ai = ia + n % 2;
+      mW[n] = (n / 2 ? wg : 1.0 - wg) * (n % 2 ? wa : 1.0 - wa);
+      for (int s = 0; s < 6; ++s) { const uint32_t o = (uint32_t)((gi * kNumAcc + ai) * 6 + s); mCur[n][s].Init(kRow, kVal, kOff[o], kOff[o + 1]); }
+    }
+    mNodes = 4; mSeg = -1; mIdx = 0; mHist = 0; return true;
+  }
+
 private:
+  // ring signal and gate of the hit at table index i of the segment s0
+  inline void Signals(double i, int s0, double& u, double& gate)
+  {
+    if (mNodes == 4)
+    {
+      u = 0.0; gate = 0.0;
+      for (int n = 0; n < 4; ++n) { u += mW[n] * mCur[n][s0].At(i); gate += mW[n] * mCur[n][s0 + 1].At(i); }
+      return;
+    }
+    u = mCur[0][s0].At(i); gate = mCur[0][s0 + 1].At(i);
+    if (mNodes == 2) { u = (1.0 - mWa) * u + mWa * mCur[1][s0].At(i); gate = (1.0 - mWa) * gate + mWa * mCur[1][s0 + 1].At(i); }
+  }
   bool StartModel(const tab::ModelData& M, double accentVolt)
   {
     using namespace detail;
@@ -198,8 +233,7 @@ private:
   inline void Advance(int i, int s0, double dt, const detail::OutNet& net)
   {
     using namespace detail;
-    double u = mCur[0][s0].At(i), gate = mCur[0][s0 + 1].At(i);
-    if (mNodes == 2) { u = (1.0 - mWa) * u + mWa * mCur[1][s0].At(i); gate = (1.0 - mWa) * gate + mWa * mCur[1][s0 + 1].At(i); }
+    double u, gate; Signals(i, s0, u, gate);
     const double gC = 2.0 * kC153 / dt;   // C153 (feedback capacitor, pole 15 kHz at R330): trapezoid; backward Euler took 1.5 % of the tone amplitude at 48 kHz
     // the gate edge pushes charge through the gate-source capacitance into the source node (C126, the summing point): the click of the trigger edge
     const double iCs = (GateCharge(gate - mV351) - mQs) / dt; mGPrev = gate;
@@ -228,8 +262,7 @@ private:
   inline void AdvanceDyn(double i, int s0, double dt, const detail::OutNet& net)
   {
     using namespace detail;
-    double u = mCur[0][s0].At(i), gate = mCur[0][s0 + 1].At(i);
-    if (mNodes == 2) { u = (1.0 - mWa) * u + mWa * mCur[1][s0].At(i); gate = (1.0 - mWa) * gate + mWa * mCur[1][s0 + 1].At(i); }
+    double u, gate; Signals(i, s0, u, gate);
     const double gC = kC153 / dt;
     const double Reff = kRth + kR326 + dt / (2.0 * kC125), iin = (u - mXc - dt * mIc / (2.0 * kC125) - mV348) / Reff;   // Norton current of the ring branch at the nominal summing node
     const double iCs = (GateCharge(gate - mV351) - mQs) / dt; mGPrev = gate;
@@ -263,7 +296,8 @@ private:
   }
 
   const tab::ModelData* mM = nullptr;
-  detail::OutNet mOutLo, mOutHi, mOutFine, mOutFineS; detail::Cursor mCur[2][6];
+  detail::OutNet mOutLo, mOutHi, mOutFine, mOutFineS; detail::Cursor mCur[4][6];
+  double mW[4] = {};
   double mR16 = 16e3, mIBias = 0.0, mN1 = 0.0, mQs = 0.0, mGPrev = 0.0, mGPrevD = 0.0, mZeffPrev = 0.0, mWa = 0.0, mV348 = 0, mXc = 0, mIc = 0, mZ = 0, mV351 = 0, mX[3] = {}, mX0[3] = {};
   double mDeltaPrev = 0, mI153 = 0, mZeffPrev2 = 0; int mHist = 0; int mNodes = 1, mSeg = 0, mIdx = 0; bool mActive = false;
 };

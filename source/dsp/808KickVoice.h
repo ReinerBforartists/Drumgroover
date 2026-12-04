@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Reiner Prokein
 #pragma once
 // TR-808 / Yocto bass drum. The sound comes from the fast model in 808KickFast.h (derived from the BD sheet of the common NGSpice circuit). The voice synthesises
-// every hit directly on the audio thread, at the host sample rate.
+// every hit directly on the audio thread, at the host sample rate. One voice is one circuit (the pool is monophonic): a hit on a ringing kick continues the circuit's state, as in the
+// hardware. The velocity gain of the new hit then applies to the whole circuit, ramped over kGainRampSec.
 //
 // Nothing here is a synthesizer parameter: decay, tone and level are the three pots of the BD sheet (VR6, VR5, VR4) and the velocity is the accent voltage the sequencer's DAC puts on
 // ACCENT_BD (MIDI velocity 0..127 -> 0..4.09 V). pitchRatio is a digital transpose (not a schematic knob): the model output is read at pitchRatio times the host rate, with linear
@@ -33,6 +34,7 @@ public:
   static constexpr double kSilenceVolt = 1e-6;
   static constexpr double kSilenceHoldSec = 0.25;
   static constexpr double kMinSeconds = 0.3;
+  static constexpr double kGainRampSec = 0.001;
 
   // ---- pot laws (from the pot labels of the schematic: VR6 500K(B) linear, VR5 10K(C) reverse-log, VR4 100KA audio taper; clockwise = longer decay / brighter tone / louder)
   static double AudioTaper(double p)
@@ -60,14 +62,21 @@ public:
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
   void Trigger(double velocity01) override
   {
-    mActive = false;
     const int vel = Velocity127(velocity01);
     if (vel <= 0 || mSampleRate <= 0.0) return;
-    mVelGain = (double)vel / 127.0;
+    const double gain = (double)vel / 127.0;
     mModel.SetPots(PotsFromKnobs(decayKnob01, toneKnob, levelKnob));
+    mPitch = std::clamp(pitchRatio, 0.25, 4.0);
+    if (mActive && mModel.CanContinue())
+    {
+      if (!mModel.Retrigger(mAccent)) { mActive = false; return; }
+      mRampLeft = std::max(1L, (long)(kGainRampSec * mSampleRate)); mGainStep = (gain - mVelGain) / (double)mRampLeft; mSamples = 0; mQuiet = 0;
+      return;
+    }
     if (!mModel.StartAccent(mAccent)) return;
+    mVelGain = gain; mRampLeft = 0;
     mRest = mModel.RestOutput();
-    mPitch = std::clamp(pitchRatio, 0.25, 4.0); mPos = 0.0; mHave = 0; mS0 = mS1 = 0.0; mSamples = 0; mQuiet = 0; mActive = true;
+    mPos = 0.0; mHave = 0; mS0 = mS1 = 0.0; mSamples = 0; mQuiet = 0; mActive = true;
   }
 
   void Process(double* out, int nFrames) override
@@ -75,10 +84,13 @@ public:
     if (!mActive) return;
     for (int i = 0; i < nFrames; ++i)
     {
-      // read head at pitchRatio model samples per host sample; model sample j is the output at t = (j + 1) / sr
-      while (mHave < (long)mPos + 2) { mS0 = mS1; mS1 = mModel.Step() - mRest; ++mHave; }
-      const double frac = mPos - std::floor(mPos), v = mS0 + frac * (mS1 - mS0);
+      // read head at pitchRatio model samples per host sample; model sample j is the output at t = (j + 1) / sr. The model is never run further ahead than the read head
+      // needs, so a retrigger takes effect on its own sample.
+      const double frac = mPos - std::floor(mPos);
+      while (mHave < (long)mPos + (frac > 0.0 ? 2 : 1)) { mS0 = mS1; mS1 = mModel.Step() - mRest; ++mHave; }
+      const double v = frac > 0.0 ? mS0 + frac * (mS1 - mS0) : mS1;
       if (!std::isfinite(v)) { mActive = false; return; }
+      if (mRampLeft > 0) { mVelGain += mGainStep; --mRampLeft; }
       out[i] += v * kVoltToSample * mVelGain;
       mPos += mPitch;
       mQuiet = (std::fabs(v) < kSilenceVolt) ? mQuiet + 1 : 0;
@@ -90,7 +102,8 @@ public:
 
 private:
   kickfast::KickFast808 mModel;
-  double mVelGain = 1.0, mAccent = 0.0;
+  double mVelGain = 1.0, mAccent = 0.0, mGainStep = 0.0;
+  long mRampLeft = 0;
   bool mActive = false; double mRest = 0.0, mPitch = 1.0, mPos = 0.0, mS0 = 0.0, mS1 = 0.0; long mHave = 0, mSamples = 0, mQuiet = 0, mHoldSamples = 12000, mMinSamples = 14400, mMaxSamples = 384000;
 };
 

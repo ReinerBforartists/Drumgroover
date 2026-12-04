@@ -42,7 +42,11 @@ public:
   {
     DrumVoice::SetSampleRate(sr);
     mHostRatio = rmfast::RmFast808::kFs / sr;
+    mHasHit = false;
   }
+
+  // A further Rim Shot finds the circuit as the last hit left it (the capacitors of the trigger branch need seconds to discharge). Claves ring on their own.
+  bool HoldsCircuit() const { return !claves && mHasHit && mSince < rmfast::RmFast808::kRetrigMaxGap; }
 
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
   // The velocity is the loudness of this note (it scales the output linearly, as in the Lo-Fi engine). The circuit runs at the trigger amplitude of the accent set by
@@ -50,12 +54,21 @@ public:
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
   void Trigger(double velocity01) override
   {
-    mActive = false;
     const int vel = Velocity127(velocity01);
-    if (vel <= 0 || mSampleRate <= 0.0) return;
-    mVelGain = (double)vel / 127.0;
+    if (vel <= 0 || mSampleRate <= 0.0) { mActive = false; return; }
+    const double gain = (double)vel / 127.0;
     mModel.SetLevel(std::clamp(levelKnob, 0.0, 1.0));
-    if (!mModel.StartAccent(claves, mAccent)) return;
+    if (HoldsCircuit() && mModel.StartRetrigger(mAccent, mSince))
+    {
+      if (mActive)
+      {   // the same circuit goes on; the new velocity is faded in over 1 ms (digital)
+        mGainSteps = std::max(1L, (long)(0.001 * mSampleRate)); mGainStep = (gain - mVelGain) / (double)mGainSteps;
+        mSince = 0.0; mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0;
+        return;
+      }
+    }
+    else if (!mModel.StartAccent(claves, mAccent)) { mActive = false; return; }
+    mActive = false; mGainSteps = 0; mVelGain = gain; mHasHit = true; mSince = 0.0;
     mRate = std::clamp(pitchRatio, 0.25, 4.0) * mHostRatio;
     mDirect = std::fabs(mRate - 1.0) < 1e-12;
     mFrac = 0.0; mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0;
@@ -68,6 +81,7 @@ public:
 
   void Process(double* out, int nFrames) override
   {
+    if (mSampleRate > 0.0) mSince += (double)nFrames / mSampleRate;   // also while silent: the time since the last hit
     if (!mActive) return;
     for (int i = 0; i < nFrames; ++i)
     {
@@ -82,6 +96,7 @@ public:
         mFrac += mRate;
       }
       if (!mActive) return;
+      if (mGainSteps > 0) { mVelGain += mGainStep; --mGainSteps; }
       out[i] += v * kVoltToSample * mVelGain;   // no clamp, no limiter: the path is floating point, only the gain is set
     }
   }
@@ -104,6 +119,9 @@ private:
     return v;
   }
 
+  bool mHasHit = false;
+  double mSince = 0.0, mGainStep = 0.0;
+  long mGainSteps = 0;
   double mVelGain = 1.0, mAccent = 0.0;
   rmfast::RmFast808 mModel;
   bool mActive = false, mDirect = true;

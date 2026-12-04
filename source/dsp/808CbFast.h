@@ -221,6 +221,13 @@ public:
     mInj.Reset(accentVolt); mTrigOn = true;
   }
 
+  // A further trigger on the running circuit: envelope capacitor, T network, coupling capacitors, level stage and both gate oscillators keep their state; only the 2 ms trigger starts again.
+  void Retrigger(double accentVolt)
+  {
+    mNextE -= mTime; mNextF -= mTime; mTime = 0.0;   // times count from the last trigger
+    mInj.Reset(accentVolt); mTrigOn = true;
+  }
+
   double prerollSec = 0.04;   // length of the pre-trigger history (the slowest time constant of the network is C34 R82 = 33 ms)
 
   // Next output sample: the voltage at the output node of the sheet (volts, the level stage included).

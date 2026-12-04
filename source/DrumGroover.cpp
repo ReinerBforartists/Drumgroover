@@ -1159,7 +1159,6 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   });
 
   // Set default polyphony.
-  ForEachKickPool([](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(2); });
   ForEachSnarePool([](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(4); });
   ForEachHiHatPool([](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(4); });
   for (auto& pool : mTomPools) pool.SetPolyphony(3);
@@ -1167,7 +1166,6 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   for (auto& pool : mCustomRmPools) pool.SetPolyphony(3);
   for (auto& pool : mCustomHcPools) pool.SetPolyphony(3);
   for (auto& pool : mCustomCbPools) pool.SetPolyphony(3);
-  for (auto& pool : mCustomPc2Pools) pool.SetPolyphony(3);
   for (auto& p : mRidePools) p.SetPolyphony(3);
   for (auto& p : mCymbalPools)      p.SetPolyphony(2);
 
@@ -1273,7 +1271,8 @@ void DrumGroover::OnDragResizeTimerFired()
   mDragResizePosted = false;
   DGG_Log("OnDragResizeTimerFired: requesting real resize to " + std::to_string(mPendingDragW) + "x" + std::to_string(mPendingDragH));
   mAwaitingSelfInitiatedResize = true;
-  Resize(mPendingDragW, mPendingDragH);
+  // Only ask the host for the frame. Not Resize(): it also sets the WebView bounds and takes the pixel size for a logical one.
+  EditorResizeFromUI(mPendingDragW, mPendingDragH, true);
 }
 #endif // OS_WIN
 
@@ -1567,7 +1566,6 @@ void DrumGroover::PushEngineAndProjectStateToUI()
   }
 
   SendBridgeMessage("polyphonyState", {
-    {"kick",  mKickPools[0].GetPolyphony()},
     {"snare", mSnareSdPools[0].GetPolyphony()},
     {"tom",   mTomPools[0].GetPolyphony()},
     {"ride",  mRidePools[0].GetPolyphony()},
@@ -2588,8 +2586,7 @@ void DrumGroover::HandleSetPolyphony(const nlohmann::json& payload)
   const std::string family = payload.value("family", "");
   const int value = payload.value("value", 1);
 
-  if (family == "kick")       { ForEachKickPool([value](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(value); }); }
-  else if (family == "snare")
+  if (family == "snare")
   {
     ForEachSnarePool([value](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(value); });
   }
@@ -4123,26 +4120,30 @@ void DrumGroover::TriggerCustom(int k, double velocity01, double gain, bool acce
   {
     mCustomCbPools[k].SetNextGain(gain);
     mCustomCbPools[k].SetNextAccent(accent01);
-    mCustomCbPools[k].Trigger(velocity01);
+    mCustomCbPools[k].TriggerResident(velocity01);
     return;
   }
   if (IsHcKind(dgg::CustomInstrument(k).kind))
   {
     mCustomHcPools[k].SetNextGain(gain);
     mCustomHcPools[k].SetNextAccent(accent01);
-    mCustomHcPools[k].Trigger(velocity01);
+    if (mCustomHcPools[k].TriggerWeaker(velocity01) < 0)   // one hand clap circuit: a weaker hit continues it, any other takes over (maracas voices ignore both)
+    {
+      mCustomHcPools[k].RetireAll();
+      mCustomHcPools[k].Trigger(velocity01);
+    }
     return;
   }
   if (dgg::CustomInstrument(k).kind != dgg::CustomKind::Conga)
   {
     mCustomRmPools[k].SetNextGain(gain);
     mCustomRmPools[k].SetNextAccent(accent01);
-    mCustomRmPools[k].Trigger(velocity01);
+    mCustomRmPools[k].TriggerResident(velocity01);   // rim shot: one circuit; claves voices never hold one
     return;
   }
   mCustomPools[k].SetNextGain(gain);
   mCustomPools[k].SetNextAccent(accent01);
-  mCustomPools[k].Trigger(velocity01);
+  mCustomPools[k].TriggerResident(velocity01);
 }
 
 void DrumGroover::HandleSetPadPos(const nlohmann::json& payload)
@@ -4190,17 +4191,15 @@ void DrumGroover::TriggerInstrument(const dgg::InstrumentDef& inst, double veloc
   switch (inst.kind)
   {
     case dgg::EngineKind::SnareSd: mSnareSdPools[inst.poolSlot].SetNextGain(gain); mSnareSdPools[inst.poolSlot].SetNextAccent(accent01); mSnareSdPools[inst.poolSlot].Trigger(velocity01); break;
-    case dgg::EngineKind::RmRim: mSnareRmPools[inst.poolSlot].SetNextGain(gain); mSnareRmPools[inst.poolSlot].SetNextAccent(accent01); mSnareRmPools[inst.poolSlot].Trigger(velocity01); break;
-    case dgg::EngineKind::Tom: mTomPools[inst.poolSlot].SetNextGain(gain); mTomPools[inst.poolSlot].SetNextAccent(accent01); mTomPools[inst.poolSlot].Trigger(velocity01); break;
+    case dgg::EngineKind::RmRim: mSnareRmPools[inst.poolSlot].SetNextGain(gain); mSnareRmPools[inst.poolSlot].SetNextAccent(accent01); mSnareRmPools[inst.poolSlot].TriggerResident(velocity01); break;
+    case dgg::EngineKind::Tom: mTomPools[inst.poolSlot].SetNextGain(gain); mTomPools[inst.poolSlot].SetNextAccent(accent01); mTomPools[inst.poolSlot].TriggerResident(velocity01); break;
     case dgg::EngineKind::Ride:
     {
-      // A new Ride hit (any articulation) chokes every other still-ringing Ride voice first, real cymbal or not -- a physical strike
-      // dampens whatever was resonating, it doesn't let it ring on freely underneath the new hit. The Mute hit does it after its own
-      // trigger, to every other ride pool.
+      // A further hit lets the ringing ones go on: in the one circuit the old envelopes of two of the three cells are still there after a retrigger (NGSpice double hit: the sum of both hits is closer to it
+      // than cutting the old one). Only the Mute hit (a performance articulation) chokes, after its own trigger, every other ride pool.
       const bool isMute = dgg::StrEq(inst.articulation, "Mute");
-      if (!isMute) for (auto& p : mRidePools) p.ChokeAll();
       mRidePools[inst.poolSlot].SetNextGain(gain); mRidePools[inst.poolSlot].SetNextAccent(accent01);
-      mRidePools[inst.poolSlot].Trigger(velocity01, dgg::RideArticulationForPool(inst.poolSlot));
+      mRidePools[inst.poolSlot].TriggerContinuing(velocity01, dgg::RideArticulationForPool(inst.poolSlot));
       if (isMute)
       {
         ForEachRidePool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (d.paramIndex != inst.paramIndex) pool.ChokeAll(); });
@@ -4209,11 +4208,19 @@ void DrumGroover::TriggerInstrument(const dgg::InstrumentDef& inst, double veloc
       break;
     }
     case dgg::EngineKind::Cymbal:   // Crash and Mute play RideVoice808's articulations of the same names
-      mCymbalPools[inst.poolSlot].SetNextGain(gain); mCymbalPools[inst.poolSlot].SetNextAccent(accent01); mCymbalPools[inst.poolSlot].Trigger(velocity01, inst.isMute ? dgg::RideVoice808::Articulation::Mute : dgg::RideVoice808::Articulation::Crash);
+      mCymbalPools[inst.poolSlot].SetNextGain(gain); mCymbalPools[inst.poolSlot].SetNextAccent(accent01); mCymbalPools[inst.poolSlot].TriggerContinuing(velocity01, inst.isMute ? dgg::RideVoice808::Articulation::Mute : dgg::RideVoice808::Articulation::Crash);
       if (inst.isMute)   // a mute hit chokes the crash of its cymbal
         ForEachCymbalPool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (d.cymbalPos == inst.cymbalPos && !d.isMute) pool.ChokeAll(); });
       break;
     case dgg::EngineKind::HiHat:
+      // One open and one closed circuit: every sounding hit of the family, of any articulation, is taken over by this one. Exception (open circuit): a weaker accent under a still higher envelope has no effect.
+      if (dgg::StrEq(inst.circuitFamily, "Open"))
+      {
+        bool outlasted = false;
+        ForEachHiHatPool([&outlasted, accent01](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, "Open") && pool.AnyOutlasts(accent01)) outlasted = true; });
+        if (outlasted) break;
+      }
+      ForEachHiHatPool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, inst.circuitFamily)) pool.RetireAll(); });
       mHiHatPools[inst.poolSlot].SetNextGain(gain); mHiHatPools[inst.poolSlot].SetNextAccent(accent01); mHiHatPools[inst.poolSlot].Trigger(velocity01);
       if (dgg::StrEq(inst.circuitFamily, "Closed"))   // a closed hit chokes every open hi-hat
         ForEachHiHatPool([](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, "Open")) pool.ChokeAll(); });
@@ -4389,7 +4396,6 @@ bool DrumGroover::SerializeState(IByteChunk& chunk) const
   engine["engineMode"] = EngineModeName(mEngineMode.load(std::memory_order_relaxed));
   engine["muted"] = mUserMuted.load(std::memory_order_relaxed);
   engine["polyphony"] = {
-    {"kick",  mKickPools[0].GetPolyphony()},
     {"snare", mSnareSdPools[0].GetPolyphony()},
     {"tom",   mTomPools[0].GetPolyphony()},
     {"ride",  mRidePools[0].GetPolyphony()},
@@ -4481,7 +4487,6 @@ int DrumGroover::UnserializeState(const IByteChunk& chunk, int startPos)
     if (engine.contains("polyphony") && engine["polyphony"].is_object())
     {
       const nlohmann::json& poly = engine["polyphony"];
-      if (poly.contains("kick"))  HandleSetPolyphony({ {"family", "kick"},  {"value", poly.value("kick", mKickPools[0].GetPolyphony())} });
       if (poly.contains("snare")) HandleSetPolyphony({ {"family", "snare"}, {"value", poly.value("snare", mSnareSdPools[0].GetPolyphony())} });
       if (poly.contains("tom"))   HandleSetPolyphony({ {"family", "tom"},   {"value", poly.value("tom", mTomPools[0].GetPolyphony())} });
       if (poly.contains("ride"))  HandleSetPolyphony({ {"family", "ride"},  {"value", poly.value("ride", mRidePools[0].GetPolyphony())} });

@@ -15,6 +15,7 @@
 
 #include "808TomTables.h"
 #include "808TomAccentTables.h"
+#include "808TomRetrigTables.h"
 #include "EigReal.h"
 #include <algorithm>
 #include <cmath>
@@ -59,6 +60,8 @@ public:
       for (int r = 0; r < M.nAud; ++r) for (int c = 0; c < M.nActA; ++c) wide[(size_t)r * nx + c] = mAudTab[(size_t)r * M.nActA + c];
       mAudTab.swap(wide);
     }
+    WidenToRing();
+    if (mKeep) AddRetrigResidual(accentVolt);
     RunTriggerStage();
     // ring stage state
     mS = 0; mSA = 0; mSB = 0; FetchAudio(0, mDA); mDB = mDA; mUPrev = mDA.br; mActive = true;
@@ -78,6 +81,8 @@ public:
     const double u = accent01 * (tab::kNumAccentX - 1); int ia = (int)u; if (ia >= tab::kNumAccentX - 1) ia = tab::kNumAccentX - 2; const double wa = u - ia;
     ExpandTable(X.fineOff, X.fineRow, X.fineVal, M.nAct, M.nFine, mFineT.data(), ia, wa, mFineTab, tab::kNumAccentX);
     ExpandTable(X.audOff, X.audRow, X.audVal, X.nActA, M.nAud, nullptr, ia, wa, mAudTab, tab::kNumAccentX);
+    WidenToRing();
+    if (mKeep) AddRetrigResidual(4.09 + accent01 * (14.0 - 4.09));
     RunTriggerStage();
     mS = 0; mSA = 0; mSB = 0; FetchAudio(0, mDA); mDB = mDA; mUPrev = mDA.br; mActive = true;
     mPreIdx = 0;
@@ -88,16 +93,41 @@ public:
   double Step()
   {
     if (!mActive) return 0.0;
-    if (mPreIdx <= (int)mPreOut.size()) { const int j = mPreIdx++; return j == 0 ? 0.0 : mPreOut[j - 1]; }
+    if (mPreIdx <= (int)mPreOut.size()) { const int j = mPreIdx++; return mLast = j == 0 ? mAtTrigger : mPreOut[j - 1]; }
     ++mS;
     if (mS > mSB) { mDA = mDB; mSA = mSB; mSB = mSA + tab::kDecA; FetchAudio(mSB, mDB); }
     const double fr = double(mS - mSA) / double(mSB - mSA);
     LerpDrv(mDA, mDB, fr, mDCur);
     CoreStep(mAud, 0, mDCur);
-    return OutputOf(mAud, mDCur);
+    return mLast = OutputOf(mAud, mDCur);
   }
 
   bool Active() const { return mActive; }
+
+  // A further hit on the running circuit (same Setup): the modes and the diode currents keep their state and the trigger stage runs on top of them. The device
+  // residual is the one of a second hit gapSec after the last (808TomRetrigTables.h: the capacitors of the trigger branch are still charged). False: nothing to continue.
+  static constexpr double kRetrigMaxGap = 2.5;
+  bool CanRetrigger() const { return mReady && mAud.K > 0 && (int)mEta.size() == mAud.K && mPreIdx > (int)mPreOut.size(); }
+  bool Retrigger(double accent01, double gapSec)
+  {
+    if (!CanRetrigger() || !(gapSec < kRetrigMaxGap)) return false;
+    mGap = gapSec; mAtTrigger = mActive ? Step() : 0.0;   // the sample of the trigger itself is the ring one step further, not yet touched by the new hit
+    mKeep = true;
+    const bool ok = StartAccent(accent01);
+    mKeep = false; return ok;
+  }
+
+  // The circuit goes on while no samples are asked for: n ring-stage samples of free decay of the modes (no drive, diodes idle). One power per mode.
+  void Coast(long n)
+  {
+    if (!CanRetrigger() || n <= 0) return;
+    for (int q = 0; q < mAud.K; ++q)
+    {
+      const cplx d(mAud.ED[(size_t)q].re, mAud.ED[(size_t)q].im), x = cplx(mEta[q].re, mEta[q].im) * std::pow(d, (double)n);
+      mEta[q] = {x.real(), x.imag()};
+    }
+    mG[0] = mG[1] = 0.0;
+  }
 
 private:
   using ModelData = tab::ModelData;
@@ -265,7 +295,9 @@ private:
       }
     };
     makeSet(mFine, 1e30, M.act, M.nAct, true);
-    makeSet(mAud, 2.0 * kPi * 3000.0, tab::kModelsX[mCircuit].actA, tab::kModelsX[mCircuit].nActA, false);
+    // ring-stage columns: those of the rest residual, then the remaining ones of the trigger stage (a further hit can still drive them after the hand-over; zero for a hit from rest)
+    { const tab::ModelDataX& X = tab::kModelsX[mCircuit]; mRing.assign(X.actA, X.actA + X.nActA); for (int i = 0; i < M.nAct; ++i) if (std::find(mRing.begin(), mRing.end(), M.act[i]) == mRing.end()) mRing.push_back(M.act[i]); }
+    makeSet(mAud, 2.0 * kPi * 3000.0, mRing.data(), (int)mRing.size(), false);
     // the slow modes are a subset of all modes: where the state of each goes over from the trigger stage
     mHand.resize(mAud.K); for (int q = 0; q < mAud.K; ++q) { mHand[q] = 0; for (int f = 0; f < mFine.K; ++f) if (mFine.keep[f] == mAud.keep[q]) mHand[q] = f; }
     // time axis of the trigger-stage rows (fine samples at the end of each step)
@@ -317,6 +349,43 @@ private:
     Derive(mAud, &mAudTab[(size_t)r * mAud.cs.n], d);
   }
 
+  void WidenToRing()
+  {
+    const int n0 = tab::kModelsX[mCircuit].nActA, n1 = (int)mRing.size(); if (n1 == n0) return;
+    const int rows = (int)(mAudTab.size() / n0); Vec w((size_t)rows * n1, 0.0);
+    for (int r = 0; r < rows; ++r) for (int c = 0; c < n0; ++c) w[(size_t)r * n1 + c] = mAudTab[(size_t)r * n0 + c];
+    mAudTab.swap(w);
+  }
+
+  // residual of a second hit minus residual from rest, blended over the gap (linear in ln gap) and the accent voltage, added onto the expanded tables
+  void AddRetrigResidual(double accentVolt)
+  {
+    using namespace retab;
+    const int nF = kFineCols[mCircuit], nA = kAudCols[mCircuit], nC = nF + nA;
+    if (nF != mM->nAct || nA != (int)mRing.size()) return;
+    const double g = std::clamp(mGap, kGap[0], kGap[kNumGaps - 1]), v = std::clamp(accentVolt, kAcc[0], kAcc[kNumAcc - 1]);
+    int ig = 0; while (ig + 2 < kNumGaps && g > kGap[ig + 1]) ++ig;
+    int ia = 0; while (ia + 2 < kNumAcc && v > kAcc[ia + 1]) ++ia;
+    const double wg = std::log(g / kGap[ig]) / std::log(kGap[ig + 1] / kGap[ig]), wa = (v - kAcc[ia]) / (kAcc[ia + 1] - kAcc[ia]);
+    const double tn = std::clamp(mTuning, kTune[0], kTune[kNumTune - 1]); int it = 0; while (it + 2 < kNumTune && tn > kTune[it + 1]) ++it; const double wt = (tn - kTune[it]) / (kTune[it + 1] - kTune[it]);
+    for (int n = 0; n < 8; ++n)
+    {
+      const double w = (n & 2 ? wg : 1.0 - wg) * (n & 1 ? wa : 1.0 - wa) * (n & 4 ? wt : 1.0 - wt); if (w == 0.0) continue;
+      const int base = kBlock[mCircuit][it + (n >> 2)] + ((ig + ((n >> 1) & 1)) * kNumAcc + ia + (n & 1)) * nC;
+      for (int c = 0; c < nC; ++c)
+      {
+        const bool fine = c < nF; Vec& T = fine ? mFineTab : mAudTab; const int nc = fine ? nF : nA, col = fine ? c : c - nF, rows = (int)(T.size() / nc);
+        const uint32_t k0 = kOff[base + c], k1 = kOff[base + c + 1];
+        for (uint32_t k = k0; k + 1 < k1; ++k)
+        {
+          const int r0 = kRow[k], r1 = kRow[k + 1]; const double v0 = kVal[k], v1 = kVal[k + 1];
+          const double t0 = fine ? mFineT[(size_t)r0] : (double)r0, t1 = fine ? mFineT[(size_t)r1] : (double)r1;
+          for (int r = r0 + (k > k0 ? 1 : 0); r <= r1 && r < rows; ++r) { const double t = fine ? mFineT[(size_t)r] : (double)r; T[(size_t)r * nc + col] += w * (v0 + (v1 - v0) * (t - t0) / (t1 - t0)); }
+        }
+      }
+    }
+  }
+
   // output voltage (relative to the rest level) at the current state; d = static part of the table row
   double OutputOf(const ModeSet& S, const Drv& d) const
   {
@@ -361,7 +430,12 @@ private:
   void RunTriggerStage()
   {
     const ModelData& M = *mM; Drv zero; zero.br.assign(mFine.K, Cx{}); mUPrev = zero.br; Drv d;
-    mEta.assign(mFine.K, Cx{}); mG[0] = mG[1] = 0.0;
+    if (mKeep)
+    {   // the ringing (slow) modes go back into the set of all modes; the diode currents stay
+      const std::vector<Cx> slow = mEta; mEta.assign(mFine.K, Cx{});
+      for (int q = 0; q < mAud.K; ++q) mEta[mHand[q]] = slow[q];
+    }
+    else { mEta.assign(mFine.K, Cx{}); mG[0] = mG[1] = 0.0; mAtTrigger = 0.0; }
     const int nPre = (int)std::lround(M.tdump * kFs); const double ratio = kFineFs / kFs;   // fine samples per 48 kHz sample
     mPreOut.assign(nPre, 0.0); int jn = 1; double tPrev = 0.0, yPrev = 0.0;
     for (int s = 1; s <= M.nFine; ++s)
@@ -377,7 +451,8 @@ private:
   }
 
   const ModelData* mM = nullptr;
-  bool mReady = false, mActive = false;
+  bool mReady = false, mActive = false, mKeep = false;
+  double mGap = 0.0, mLast = 0.0, mAtTrigger = 0.0;
   int mCircuit = -1, mPreIdx = 0, mS = 0, mSA = 0, mSB = 0;
   double mTuning = -1.0, mLevel = -1.0;
   std::vector<Port> mPorts;
@@ -385,6 +460,7 @@ private:
   double mG[2] = {};
   ModeSet mFine, mAud; std::vector<int> mHand;
   Vec mFineT, mFineTab, mAudTab, mPreOut;
+  std::vector<int> mRing;
   Drv mDA, mDB, mDCur;
 };
 

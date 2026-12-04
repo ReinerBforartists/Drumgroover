@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -120,8 +121,26 @@ public:
   // the loudness (linear, applied to the output). An accented hit plays from its own set of the variant pool (key with the Accent amount in steps of 1 %), baked on demand; until a variant exists it is synthesised live with the accent voltage on the accent stage of the circuit model.
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
 
+  // Can a hit of this articulation and accent continue the circuit this voice is running? Only a live (synthesised) hit has a circuit state; the settings must be unchanged, and a hit the
+  // variant pool can play comes from the cache as always.
+  bool CanContinue(double accent01, Articulation art) const
+  {
+    if (!mActive || !mFastActive || mCachePlayback || mEnvelopeChokeSec < kNoAutoChokeSec || art != mArt || Settings() != mSettings) return false;
+    if (!diagUseVariantPool) return true;
+    const dgg::VariantKey128808 key = MakeVariantPoolKey(static_cast<int>(art), decayKnob01, toneKnob, levelKnob, pitchRatio, mSampleRate, dgg::QuantizeAccentStep(std::clamp(accent01, 0.0, 1.0)));
+    return dgg::RideVariantPool808::Instance().GetStatus(key).ready == 0;
+  }
+
   void Trigger(double velocity01, Articulation art)
   {
+    if (CanContinue(mAccent, art) && mFast.p->Retrigger(kAccentRefVolt + mAccent * (kAccentMaxVolt - kAccentRefVolt)))
+    {   // the same circuit is triggered again: DC blocker and level follower run on; the new velocity is faded in over 1 ms (digital, against a step)
+      mVelSteps = std::max(1L, (long)(0.001 * mSampleRate)); mVelStep = (velocity01 - mVelocity) / (double)mVelSteps;
+      mElapsed = 0.0; mQuietStreakSamples = 0; mPeakSinceTrigger = 0.0; mEnvPeak = 0.0; mFadeStartSec = -1.0;
+      if (cacheOnly) (dgg::QuantizeAccentStep(mAccent) > 0 ? dgg::CacheMissAccentSeq() : dgg::CacheMissSeq()).fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    mArt = art; mSettings = Settings(); mVelSteps = 0;
     mVelocity = velocity01;
     mElapsed = 0.0;
     mActive = true;
@@ -165,7 +184,7 @@ public:
   // decay knob of the ring being choked.
   void Choke()
   {
-    if (!mActive) return;
+    if (!mActive || mEnvelopeChokeSec < kNoAutoChokeSec) return;   // already fading: a second choke must not restart the fade at full level
     mChokeStartSec = mElapsed;
     mEnvelopeChokeSec = kMuteChokeFadeSec;
     mChokeExpRate = (mEnvelopeChokeSec > 0.0) ? (std::log(0.001) / mEnvelopeChokeSec) : 0.0;
@@ -224,6 +243,7 @@ public:
         mixedNew *= 0.5 * (1.0 + std::cos(3.141592653589793 * x));
       }
 
+      if (mVelSteps > 0) { mVelocity += mVelStep; --mVelSteps; }
       const double outSampleNew = mixedNew * level * mVelocity;
       out[i] += std::max(-1.0, std::min(1.0, outSampleNew));
       mElapsed += dt;
@@ -265,6 +285,12 @@ private:
     const int lo = std::min(9, (int)x);
     return kPts[lo] + (x - (double)lo) * (kPts[lo + 1] - kPts[lo]);
   }
+
+  std::array<double, 5> Settings() const { return {decayKnob01, toneKnob, levelKnob, pitchRatio, mSampleRate}; }
+  Articulation mArt = Articulation::BowTip;
+  std::array<double, 5> mSettings{};
+  double mVelStep = 0.0;
+  long mVelSteps = 0;
 
   // Returns true once the caller should stop (mActive already cleared).
   bool SilenceEarlyExitCheck(double outSample)

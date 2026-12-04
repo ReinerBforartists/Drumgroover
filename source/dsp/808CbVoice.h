@@ -51,11 +51,20 @@ public:
 
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
 
+  // A sounding cowbell is the one running circuit: a further hit retriggers it.
+  bool HoldsCircuit() const { return mActive; }
+
   void Trigger(double velocity01) override
   {
-    mActive = false;
     const int vel = Velocity127(velocity01);
-    if (vel <= 0) return;
+    if (vel <= 0) { mActive = false; return; }
+    if (mActive && levelKnob == mLevelApplied)
+    {
+      mModel.Retrigger(kAccentFullScaleVolt + mAccent * (kAccentMaxVolt - kAccentFullScaleVolt));
+      mGainSteps = std::max(1L, (long)(0.001 * mSampleRate)); mGainStep = (kVoltToSample * (double)vel / 127.0 - mGain) / (double)mGainSteps;   // 1 ms fade of the velocity (digital)
+      mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0; return;
+    }
+    mActive = false; mGainSteps = 0;
     if (levelKnob != mLevelApplied) { mModel.SetLevel(levelKnob); mLevelApplied = levelKnob; }
     mModel.Start(kAccentFullScaleVolt + mAccent * (kAccentMaxVolt - kAccentFullScaleVolt), NextPhaseOffsetSec());
     mGain = kVoltToSample * (double)vel / 127.0;
@@ -78,6 +87,7 @@ public:
         while (mFrac >= 1.0) { mFrac -= 1.0; mY0 = mY1; mY1 = mModel.Step(); }
       }
       if (!std::isfinite(v)) { mActive = false; return; }
+      if (mGainSteps > 0) { mGain += mGainStep; --mGainSteps; }
       out[i] += v * mGain;   // no clamp, no limiter: the path is floating point
       mWinSq += v * v;
       if (++mInWin == mWinSamples)
@@ -92,6 +102,8 @@ public:
   bool IsActive() const override { return mActive; }
 
 private:
+  double mGainStep = 0.0;
+  long mGainSteps = 0;
   // splitmix64 on a per-voice stream: uniform in [0, kPhaseSpanSec)
   double NextPhaseOffsetSec()
   {

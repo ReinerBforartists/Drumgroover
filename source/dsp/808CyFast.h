@@ -126,7 +126,7 @@ class CyChain
   // accentVolt: accent stage input (V, velocity / 127 * 4.09); bankOffset / preroll: see Bank::Reset
   void Trigger(double accentVolt, double pitchRatio, double bankOffset, double preroll)
   {
-    mAccent = accentVolt; mHostN = 0; mActive = true; mUseE2 = false; mTail = false; mECoarse = false; mEnv = 0.0; mEnvPeak = 0.0;
+    mAccent = accentVolt; mHostN = 0; mT0 = 0.0; mHost0 = 0; mActive = true; mUseE2 = false; mTail = false; mECoarse = false; mEnv = 0.0; mEnvPeak = 0.0;
     mBank.Reset(pitchRatio, bankOffset, preroll); mBank.Advance(0.0);
     double e[16] = {0}, a[16] = {0}, b[16] = {0}, c[16] = {0};
     e[2] = a[2] = b[2] = c[2] = 15.0; e[3] = a[3] = b[3] = c[3] = -15.0; e[5] = accentVolt; a[8] = mBank.Out(0); b[9] = c[9] = mBank.Out(1);
@@ -142,6 +142,22 @@ class CyChain
     mN120 = b[12]; mN112 = c[11]; mOutRest = mAD.V(cymodel::ad::kRow_u6bout); mCyRest = mAD.V(cymodel::ad::kRow_cy_out);
   }
   bool Active() const { return mActive; }
+
+  // A further trigger on the running circuit: every capacitor and the oscillator bank keep their state, the trigger pulse and the accent start again. The trigger devices Q2 / Q6 / Q19 come back
+  // (eg has the unknowns of eg2) and the chain leaves the coarse set of the tail. False: nothing is running.
+  bool Retrigger(double accentVolt)
+  {
+    if (!mActive) return false;
+    if (mTail) { mE2.CopyStateFrom(mTE2); mB.CopyStateFrom(mTB); mC.CopyStateFrom(mTC); mAD.CopyStateFrom(mTAD); mTail = false; }
+    else if (mECoarse) mE2.CopyStateFrom(mTE2);
+    if (mUseE2)
+    {
+      double v[cymodel::eg::kN]; for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = mE2.V(i);
+      mE.SetState(v); for (int i = 0; i < 16; ++i) mE.vf0[i] = mE2.vf0[i];
+    }
+    mUseE2 = false; mECoarse = false; mAccent = accentVolt; mHost0 = mHostN; mT0 = (double)mHostN / mSr; mEnv = 0.0; mEnvPeak = 0.0;
+    return true;   // the start value of the accent source stays the old one: it belongs to the state, the step goes from it to the new accent
+  }
   // cy_out of the circuit (behind R166 and the bus load) relative to its rest value, valid after Process(); diagnostics (the voice uses the U6-B output u6bout)
   double OutCy() const { return (mTail ? mTAD : mAD).V(cymodel::ad::kRow_cy_out) - mCyRest; }
   long StatFail() const { return mE.statFail + mE2.statFail + mAD.StatFail() + mB.statFail + mC.statFail; }
@@ -151,7 +167,7 @@ class CyChain
   double Process()
   {
     if (!mActive) return 0.0;
-    if (!mECoarse && !mTail && mUseE2 && mSubT > 0 && (double)mHostN / mSr > kECoarseSec) { mTE2.CopyStateFrom(mE2); mECoarse = true; }
+    if (!mECoarse && !mTail && mUseE2 && mSubT > 0 && (double)(mHostN - mHost0) / mSr > kECoarseSec) { mTE2.CopyStateFrom(mE2); mECoarse = true; }
     const bool tail = mTail;
     const int sub = tail ? mSubT : mSub;
     for (int k = 0; k < sub; ++k) CoreStep(tail, mHostN, k, sub);
@@ -175,7 +191,7 @@ class CyChain
     mEnv += (y * y - mEnv) * (1.0 / (0.01 * mSr)); if (mEnv > mEnvPeak) mEnvPeak = mEnv;
     if (!mTail)
     {
-      if (mUseE2 && (double)mHostN / mSr > kEarliest && mEnv < mEnvPeak * kEnterRel)
+      if (mUseE2 && (double)(mHostN - mHost0) / mSr > kEarliest && mEnv < mEnvPeak * kEnterRel)
       {
         if (!mECoarse) mTE2.CopyStateFrom(mE2);
         mTB.CopyStateFrom(mB); mTC.CopyStateFrom(mC); mTAD.CopyStateFrom(mAD); mTail = true;
@@ -209,13 +225,14 @@ class CyChain
     const double hh = tail ? mHT : mH;
     const double tStart = (double)(hostN * sub + k) * hh, tEnd = (double)(hostN * sub + k + 1) * hh;
     mBank.Advance(tEnd); const double bp1 = mBank.Out(0), bp2 = mBank.Out(1);
-    const bool edge = (tEnd > 0.0 && tStart < 6e-6) || (tEnd > kTrigWidth + kTrigEdge && tStart < kTrigWidth + 2.0 * kTrigEdge + 5e-6);
-    if (!mUseE2 && tEnd >= kSwitchE)   // same unknowns in eg and eg2
+    const double sStart = tStart - mT0, sEnd = tEnd - mT0;   // time since the last trigger (the bank runs on the time since the first)
+    const bool edge = (sEnd > 0.0 && sStart < 6e-6) || (sEnd > kTrigWidth + kTrigEdge && sStart < kTrigWidth + 2.0 * kTrigEdge + 5e-6);
+    if (!mUseE2 && sEnd >= kSwitchE)   // same unknowns in eg and eg2
     {
       mUseE2 = true; double v[cymodel::eg::kN]; for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = nE.V(i);
       nE2.SetState(v); for (int i = 0; i < 16; ++i) nE2.vf0[i] = nE.vf0[i];
     }
-    const int passes = tEnd < mFineUntil ? mFinePasses : (hh < 3.5e-6 ? std::max(mPasses, 2) : mPasses);   // steps below 3.5 us need two passes to stay stable
+    const int passes = sEnd < mFineUntil ? mFinePasses : (hh < 3.5e-6 ? std::max(mPasses, 2) : mPasses);   // steps below 3.5 us need two passes to stay stable
     double e0[16];
     if (passes > 1)   // the states are restored only for the further passes
     {
@@ -232,7 +249,7 @@ class CyChain
         if (mUseE2) { nE2.Restore(); for (int i = 0; i < 16; ++i) nE2.vf0[i] = e0[i]; } else { nE.Restore(); for (int i = 0; i < 16; ++i) nE.vf0[i] = e0[i]; }
         nB.Restore(); nC.Restore(); nAD.Restore();
       }
-      double e1[16] = {0}; e1[2] = 15.0; e1[3] = -15.0; e1[4] = Trig(tEnd); e1[5] = mAccent; for (int i = 0; i < 4; ++i) e1[10 + i] = in[i];
+      double e1[16] = {0}; e1[2] = 15.0; e1[3] = -15.0; e1[4] = Trig(sEnd); e1[5] = mAccent; for (int i = 0; i < 4; ++i) e1[10 + i] = in[i];
       double c45, c40, q20, q19;
       if (mUseE2)
       {
@@ -252,7 +269,7 @@ class CyChain
           {
             double x0[16], x1[16]; const double f0 = (double)q / kEdgeParts, f1 = (double)(q + 1) / kEdgeParts;
             for (int i = 0; i < 16; ++i) { x0[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f0; x1[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f1; }
-            x0[4] = Trig(tStart + (tEnd - tStart) * f0); x1[4] = Trig(tStart + (tEnd - tStart) * f1);
+            x0[4] = Trig(sStart + (sEnd - sStart) * f0); x1[4] = Trig(sStart + (sEnd - sStart) * f1);
             nE.DenseStep(x0, x1, (tEnd - tStart) / kEdgeParts);
           }
         c45 = nE.V(cymodel::eg::kRow_c45node); c40 = nE.V(cymodel::eg::kRow_c40node); q20 = nE.V(cymodel::eg::kRow_q20emit); q19 = nE.V(cymodel::eg::kRow_q19emit);
@@ -269,6 +286,7 @@ class CyChain
   bool mECoarse = false;
   double mSr = 48000.0, mH = 1.0 / 192000.0, mDecay = 0.5, mTone = 0.5, mVr6 = 0.16, mAccent = 3.681, mOutRest = 0.0, mCyRest = 0.0, mN120 = 0.0, mN112 = 0.0;
   double mEHold[4] = {0.0, 0.0, 0.0, 0.0};   // c45 / c40 / q20 / q19 of the last E step
+  double mT0 = 0.0; long mHost0 = 0;
   long mHostN = 0; int mSub = 4, mSubT = 0; bool mActive = false, mBuilt = false, mUseE2 = false, mTail = false; double mHT = 0.0, mEnv = 0.0, mEnvPeak = 0.0;
   Bank mBank; SubNet<cymodel::eg> mE; SubNet<cymodel::eg2> mE2; SubNet<cymodel::cellb> mB; SubNet<cymodel::cellc> mC; AdBlock<SubNet<cymodel::ad1>> mAD;
   SubNet<cymodel::eg2> mTE2; SubNet<cymodel::cellb> mTB; SubNet<cymodel::cellc> mTC; AdBlock<SubNet<cymodel::ad1>> mTAD;   // the coarse set of the quiet tail

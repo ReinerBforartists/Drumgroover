@@ -68,13 +68,36 @@ public:
         if (mTriggerOrder[i] < mTriggerOrder[idx]) idx = i;
     }
 
-    mVoices[idx].SetAccent(mNextAccent);
-    mNextAccent = 0.0;
-    mVoices[idx].Trigger(std::forward<Args>(args)...);
-    mGain[idx] = mNextGain;
-    mNextGain = 1.0;
-    mTriggerOrder[idx] = mNextOrder++;
+    Start(idx, std::forward<Args>(args)...);
     return idx;
+  }
+
+  // As Trigger(), but a sounding voice that can continue its circuit takes the hit (VoiceT::CanContinue(accent, args...)); otherwise the normal allocation.
+  template <typename Arg>
+  int TriggerContinuing(double velocity01, Arg arg)
+  {
+    const int poly = mPolyphony.load(std::memory_order_relaxed);
+    for (int i = 0; i < poly; i++)
+      if (mVoices[i].CanContinue(mNextAccent, arg)) { Start(i, velocity01, arg); return i; }
+    return Trigger(velocity01, arg);
+  }
+
+  // As Trigger(), but a voice that still holds the circuit of an earlier hit (VoiceT::HoldsCircuit(), sounding or not) takes the hit.
+  int TriggerResident(double velocity01)
+  {
+    const int poly = mPolyphony.load(std::memory_order_relaxed);
+    for (int i = 0; i < poly; i++)
+      if (mVoices[i].HoldsCircuit()) { Start(i, velocity01); return i; }
+    return Trigger(velocity01);
+  }
+
+  // Gives a weaker hit to a voice whose circuit still holds more (VoiceT::TakesWeaker(accent of the next trigger)); -1: none, nothing happened.
+  int TriggerWeaker(double velocity01)
+  {
+    const int poly = mPolyphony.load(std::memory_order_relaxed);
+    for (int i = 0; i < poly; i++)
+      if (mVoices[i].TakesWeaker(mNextAccent)) { Start(i, velocity01); return i; }
+    return -1;
   }
 
   // Sums the output of all active voices (up to mPolyphony) into the given buffer.
@@ -85,7 +108,7 @@ public:
     {
       const double g = mGain[i];
       if (g == 1.0) { mVoices[i].Process(out, nFrames); continue; }
-      if (!mVoices[i].IsActive()) continue;
+      if (!mVoices[i].IsActive()) { mVoices[i].Process(out, nFrames); continue; }   // a silent voice writes nothing; it may keep time
       for (int pos = 0; pos < nFrames; pos += kScratchFrames)   // the voice adds into a zeroed scratch, scaled by its gain into out
       {
         const int n = std::min(kScratchFrames, nFrames - pos);
@@ -94,6 +117,21 @@ public:
         for (int j = 0; j < n; j++) out[pos + j] += g * mScratch[j];
       }
     }
+  }
+
+  // Retires every currently active voice (the same circuit is triggered again). Only compiles when VoiceT provides a Retire() method.
+  void RetireAll()
+  {
+    for (auto& v : mVoices)
+      if (v.IsActive()) v.Retire();
+  }
+
+  // Does any active voice outlast a hit of this accent (VoiceT::Outlasts)? The accent is the one of the NEXT Trigger().
+  bool AnyOutlasts(double accent01) const
+  {
+    for (const auto& v : mVoices)
+      if (v.IsActive() && v.Outlasts(accent01)) return true;
+    return false;
   }
 
   // Access to all N voices, used for pre‑initialisation of parameters that must
@@ -111,6 +149,17 @@ public:
   }
 
 private:
+  template <typename... Args>
+  void Start(int idx, Args&&... args)
+  {
+    mVoices[idx].SetAccent(mNextAccent);
+    mNextAccent = 0.0;
+    mVoices[idx].Trigger(std::forward<Args>(args)...);
+    mGain[idx] = mNextGain;
+    mNextGain = 1.0;
+    mTriggerOrder[idx] = mNextOrder++;
+  }
+
   static constexpr int kScratchFrames = 1024;
   std::array<VoiceT, N> mVoices;
   std::array<double, N> mGain;                // per-voice linear output gain (see SetNextGain)

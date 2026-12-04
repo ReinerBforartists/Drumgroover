@@ -17,6 +17,7 @@
 #include "DrumVoice.h"
 #include "808TomFast.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -55,6 +56,13 @@ public:
   {
     DrumVoice::SetSampleRate(sr);
     mHostRatio = tomfast::TomFast808::kFs / sr;
+    mHasState = false; mActive = false;
+  }
+
+  // A further hit meets the circuit still ringing (or the capacitors of its trigger branch still charged): this voice takes it. Same settings; the rim articulations are a digital damping and start anew.
+  bool HoldsCircuit() const
+  {
+    return mHasState && articulation == Articulation::Center && Settings() == mSettings && mSince < tomfast::TomFast808::kRetrigMaxGap && mModel.CanRetrigger();
   }
 
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
@@ -63,13 +71,27 @@ public:
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
   void Trigger(double velocity01) override
   {
-    mActive = false;
     const int vel = Velocity127(velocity01);
-    if (vel <= 0) return;
+    if (vel <= 0 || mSampleRate <= 0.0) { mActive = false; return; }
+    if (HoldsCircuit())
+    {
+      const bool fresh = !mActive;
+      if (fresh) mModel.Coast((long)std::llround((mSince - (double)mSamples / tomfast::TomFast808::kFs) * tomfast::TomFast808::kFs));
+      const double gain = (double)vel / 127.0;
+      if (mModel.Retrigger(mAccent, mSince))
+      {
+        if (fresh) { mGainSteps = 0; mVelGain = gain; mFrac = 0.0; }
+        else { mGainSteps = std::max(1L, (long)(0.001 * mSampleRate)); mGainStep = (gain - mVelGain) / (double)mGainSteps; }   // 1 ms fade of the velocity (digital)
+        mSince = 0.0; mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0; mEnv = 1.0; mActive = true;
+        if (fresh && !mDirect) { mY[0] = 0.0; mY[1] = NextModel(); mY[2] = NextModel(); mY[3] = NextModel(); }
+        return;
+      }
+    }
+    mActive = false; mHasState = false; mGainSteps = 0; mSettings = Settings();
     mVelGain = (double)vel / 127.0;
-    if (mSampleRate <= 0.0) return;
     if (!mModel.Setup(std::clamp(sheet, 0, 2) * 2 + (conga ? 1 : 0), std::clamp(tuningKnob, 0.0, 1.0), std::clamp(levelKnob, 0.0, 1.0))) return;
     if (!mModel.StartAccent(mAccent)) return;
+    mHasState = true; mSince = 0.0;
     mRate = std::clamp(pitchRatio, 0.25, 4.0) * mHostRatio;
     mDirect = std::fabs(mRate - 1.0) < 1e-12;
     mFrac = 0.0; mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0; mEnv = 1.0;
@@ -83,6 +105,7 @@ public:
 
   void Process(double* out, int nFrames) override
   {
+    if (mSampleRate > 0.0) mSince += (double)nFrames / mSampleRate;   // also while silent: the time since the last hit
     if (!mActive) return;
     for (int i = 0; i < nFrames; ++i)
     {
@@ -97,6 +120,7 @@ public:
         mFrac += mRate;
       }
       if (!mActive) return;
+      if (mGainSteps > 0) { mVelGain += mGainStep; --mGainSteps; }
       out[i] += v * kVoltToSample * SheetMix(sheet) * mEnv * mVelGain;   // no clamp, no limiter: the path is floating point
       mEnv *= mEnvStep;
       if (mEnv < 1e-4) { mActive = false; return; }
@@ -106,6 +130,7 @@ public:
   bool IsActive() const override { return mActive; }
 
 private:
+  std::array<double, 5> Settings() const { return {(double)sheet, conga ? 1.0 : 0.0, tuningKnob, levelKnob, pitchRatio}; }
   // next model sample (volts); runs the hit-end detection in model time
   double NextModel()
   {
@@ -121,7 +146,10 @@ private:
     return v;
   }
 
-  double mVelGain = 1.0, mAccent = 0.0;
+  double mVelGain = 1.0, mAccent = 0.0, mGainStep = 0.0, mSince = 0.0;
+  long mGainSteps = 0;
+  bool mHasState = false;
+  std::array<double, 5> mSettings{};
   tomfast::TomFast808 mModel;
   bool mActive = false, mDirect = true;
   double mHostRatio = 1.0, mRate = 1.0, mFrac = 0.0, mWinSq = 0.0, mY[4] = {};
