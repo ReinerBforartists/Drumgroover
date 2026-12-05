@@ -7,7 +7,7 @@
 //   C   cell 3 (Q16, D5, gate diode D6) with c38node / c37node and the U5-A stage             (cymodel::cellc)
 //   AD  cell 1 (Q18, D12), Band1 buffer Q25, mesh, tone, U6-B, level and the output load     (cymodel::ad)
 // Each sub-network is a reduced-Newton network (808HhNet.h) with step halving and a dense fallback; they exchange their interface nodes with one unit delay per Gauss-Seidel pass (3 passes during the first
-// 3 ms, where the envelope rises fast, 1 pass afterwards). The trigger edges run in 1/64 steps with the dense solver. One instance is one voice (create it only for voices that synthesise).
+// 3 ms, where the envelope rises fast, 1 pass afterwards). The trigger edges run in 1/64 steps (reduced Newton, dense fallback). One instance is one voice (create it only for voices that synthesise).
 #include <algorithm>
 #include <cmath>
 #include "808HhBank.h"
@@ -111,6 +111,8 @@ class CyChain
     mB.Setup(mH, kTheta, [](auto&) {});
     mC.Setup(mH, kTheta, [](auto&) {});
     mAD.Setup(mH, kTheta, dgT1, dgT2, dgL);
+    // trigger edges: reduced-Newton network at the edge step, trapezoid rule and tight tolerance (the dense solver is its fallback)
+    mEdge = hhfast::ReducedNet<cymodel::eg>(); mEdge.mTheta = 0.5; mEdge.mTol = 1e-6; mEdge.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); mEdge.Build(mH / kEdgeParts);
     // the coarse set for the quiet tail: half the core steps per host sample (about 96 kHz), only with the normal 4 or more
     mSubT = mSub >= 4 ? mSub / 2 : 0; mHT = mSubT > 0 ? 1.0 / (sampleRate * mSubT) : 0.0;
     if (mSubT > 0)
@@ -126,7 +128,7 @@ class CyChain
   // accentVolt: accent stage input (V, velocity / 127 * 4.09); bankOffset / preroll: see Bank::Reset
   void Trigger(double accentVolt, double pitchRatio, double bankOffset, double preroll)
   {
-    mAccent = accentVolt; mHostN = 0; mT0 = 0.0; mHost0 = 0; mActive = true; mUseE2 = false; mTail = false; mECoarse = false; mEnv = 0.0; mEnvPeak = 0.0;
+    mEdgeDense = false; mAccent = accentVolt; mHostN = 0; mT0 = 0.0; mHost0 = 0; mActive = true; mUseE2 = false; mTail = false; mECoarse = false; mEnv = 0.0; mEnvPeak = 0.0;
     mBank.Reset(pitchRatio, bankOffset, preroll); mBank.Advance(0.0);
     double e[16] = {0}, a[16] = {0}, b[16] = {0}, c[16] = {0};
     e[2] = a[2] = b[2] = c[2] = 15.0; e[3] = a[3] = b[3] = c[3] = -15.0; e[5] = accentVolt; a[8] = mBank.Out(0); b[9] = c[9] = mBank.Out(1);
@@ -213,6 +215,32 @@ class CyChain
     return 0.0;
   }
 
+  // One core step around a trigger edge in kEdgeParts steps (the other fixed nodes run linearly over the core step)
+  void EdgeStep(SubNet<cymodel::eg>& nE, double sStart, double sEnd, double h)
+  {
+    double v[cymodel::eg::kN];
+    for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = nE.V(i);
+    if (!mEdgeDense) mEdge.SetState(v);
+    for (int q = 0; q < kEdgeParts; ++q)
+    {
+      double x0[16], x1[16]; const double f0 = (double)q / kEdgeParts, f1 = (double)(q + 1) / kEdgeParts;
+      for (int i = 0; i < 16; ++i) { x0[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f0; x1[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f1; }
+      x0[4] = Trig(sStart + (sEnd - sStart) * f0); x1[4] = Trig(sStart + (sEnd - sStart) * f1);
+      if (!mEdgeDense)
+      {
+        if (mEdge.Step(x0, x1)) continue;
+        // a reduced step failed: from here on this hit solves its edges densely (a failed reduced attempt costs more than the dense step)
+        mEdgeDense = true;
+        for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = mEdge.V(i);
+        nE.SetState(v);
+      }
+      nE.DenseStep(x0, x1, h);
+    }
+    if (mEdgeDense) return;
+    for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = mEdge.V(i);
+    nE.SetState(v);
+  }
+
   // Core step k of sub steps in host sample hostN, on the normal sub-networks or (tail) on the coarse set.
   void CoreStep(bool tail, long hostN, int k, int sub)
   {
@@ -264,14 +292,7 @@ class CyChain
       {
         for (int i = 0; i < 16; ++i) nE.vf1[i] = e1[i];
         if (!edge) nE.Step();
-        else
-          for (int q = 0; q < kEdgeParts; ++q)
-          {
-            double x0[16], x1[16]; const double f0 = (double)q / kEdgeParts, f1 = (double)(q + 1) / kEdgeParts;
-            for (int i = 0; i < 16; ++i) { x0[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f0; x1[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f1; }
-            x0[4] = Trig(sStart + (sEnd - sStart) * f0); x1[4] = Trig(sStart + (sEnd - sStart) * f1);
-            nE.DenseStep(x0, x1, (tEnd - tStart) / kEdgeParts);
-          }
+        else EdgeStep(nE, sStart, sEnd, (tEnd - tStart) / kEdgeParts);
         c45 = nE.V(cymodel::eg::kRow_c45node); c40 = nE.V(cymodel::eg::kRow_c40node); q20 = nE.V(cymodel::eg::kRow_q20emit); q19 = nE.V(cymodel::eg::kRow_q19emit);
       }
       nB.vf1[2] = 15.0; nB.vf1[3] = -15.0; nB.vf1[9] = bp2; nB.vf1[10] = c40; nB.vf1[11] = q20; nB.vf1[12] = n120; nB.Step();
@@ -284,6 +305,8 @@ class CyChain
   }
 
   bool mECoarse = false;
+  hhfast::ReducedNet<cymodel::eg> mEdge;
+  bool mEdgeDense = false;
   double mSr = 48000.0, mH = 1.0 / 192000.0, mDecay = 0.5, mTone = 0.5, mVr6 = 0.16, mAccent = 3.681, mOutRest = 0.0, mCyRest = 0.0, mN120 = 0.0, mN112 = 0.0;
   double mEHold[4] = {0.0, 0.0, 0.0, 0.0};   // c45 / c40 / q20 / q19 of the last E step
   double mT0 = 0.0; long mHost0 = 0;

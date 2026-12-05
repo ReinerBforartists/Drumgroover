@@ -17,6 +17,9 @@
 #include "808TomAccentTables.h"
 #include "808TomRetrigTables.h"
 #include "EigReal.h"
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -126,7 +129,7 @@ public:
       const cplx d(mAud.ED[(size_t)q].re, mAud.ED[(size_t)q].im), x = cplx(mEta[q].re, mEta[q].im) * std::pow(d, (double)n);
       mEta[q] = {x.real(), x.imag()};
     }
-    mG[0] = mG[1] = 0.0;
+    mG[0] = mG[1] = 0.0; mGOld[0] = mGOld[1] = 0.0;
   }
 
 private:
@@ -322,7 +325,10 @@ private:
         {
           const int r0 = krow[k], r1 = krow[k + 1]; const double v0 = kval[k], v1 = kval[k + 1];
           const double t0 = time ? time[r0] : (double)r0, t1 = time ? time[r1] : (double)r1;
-          for (int r = r0 + (k > k0 ? 1 : 0); r <= r1; ++r) { const double t = time ? time[r] : (double)r; tab[(size_t)r * ncols + c] += w * (v0 + (v1 - v0) * (t - t0) / (t1 - t0)); }
+          const double slope = (v1 - v0) / (t1 - t0);   // one division per segment
+          double* out = &tab[(size_t)c];
+          if (time) for (int r = r0 + (k > k0 ? 1 : 0); r <= r1; ++r) out[(size_t)r * ncols] += w * (v0 + slope * (time[r] - t0));
+          else for (int r = r0 + (k > k0 ? 1 : 0); r <= r1; ++r) out[(size_t)r * ncols] += w * (v0 + slope * ((double)r - t0));
         }
       }
     }
@@ -332,7 +338,22 @@ private:
   static void Derive(const ModeSet& S, const double* rr, Drv& d)
   {
     const ColSet& cs = S.cs; const int nc = cs.n, K = S.K; d.br.resize(K);
-    for (int q = 0; q < K; ++q) { double sr = 0, si = 0; const Cx* t = &cs.TK[(size_t)q * nc]; for (int c = 0; c < nc; ++c) { sr += t[c].re * rr[c]; si += t[c].im * rr[c]; } d.br[q] = {sr, si}; }
+    int q = 0;
+#if defined(_M_X64) || defined(__SSE2__)
+    for (; q + 3 < K; q += 4)   // four independent sums side by side, each in the order of the scalar loop
+    {
+      const double* t = &cs.TK[(size_t)q * nc].re; const int w = 2 * nc;
+      __m128d a0 = _mm_setzero_pd(), a1 = _mm_setzero_pd(), a2 = _mm_setzero_pd(), a3 = _mm_setzero_pd();
+      for (int c = 0; c < nc; ++c)
+      {
+        const __m128d r = _mm_set1_pd(rr[c]);
+        a0 = _mm_add_pd(a0, _mm_mul_pd(_mm_loadu_pd(t + 2 * c), r)); a1 = _mm_add_pd(a1, _mm_mul_pd(_mm_loadu_pd(t + w + 2 * c), r));
+        a2 = _mm_add_pd(a2, _mm_mul_pd(_mm_loadu_pd(t + 2 * w + 2 * c), r)); a3 = _mm_add_pd(a3, _mm_mul_pd(_mm_loadu_pd(t + 3 * w + 2 * c), r));
+      }
+      _mm_storeu_pd(&d.br[q].re, a0); _mm_storeu_pd(&d.br[q + 1].re, a1); _mm_storeu_pd(&d.br[q + 2].re, a2); _mm_storeu_pd(&d.br[q + 3].re, a3);
+    }
+#endif
+    for (; q < K; ++q) { double sr = 0, si = 0; const Cx* t = &cs.TK[(size_t)q * nc]; for (int c = 0; c < nc; ++c) { sr += t[c].re * rr[c]; si += t[c].im * rr[c]; } d.br[q] = {sr, si}; }
     for (int p = 0; p < 2; ++p) { double v = 0; for (int c = 0; c < nc; ++c) v += cs.TC[(size_t)p * nc + c] * rr[c]; d.cr[p] = v; }
     double v = 0; for (int c = 0; c < nc; ++c) v += cs.TY[c] * rr[c]; d.yr = v;
   }
@@ -349,6 +370,18 @@ private:
     Derive(mAud, &mAudTab[(size_t)r * mAud.cs.n], d);
   }
 
+  // the lightly damped resonator mode of the ring stage (the drum's tone)
+  int RingMode() const
+  {
+    int best = 0; double bd = 1e18;
+    for (int q = 0; q < mAud.K; ++q)
+    {
+      const Cx d = mAud.ED[(size_t)q]; const double w = std::atan2(d.im, d.re), damp = -std::log(std::hypot(d.re, d.im));
+      if (w > 0.005 && damp < bd) { bd = damp; best = q; }
+    }
+    return best;
+  }
+
   void WidenToRing()
   {
     const int n0 = tab::kModelsX[mCircuit].nActA, n1 = (int)mRing.size(); if (n1 == n0) return;
@@ -363,15 +396,34 @@ private:
     using namespace retab;
     const int nF = kFineCols[mCircuit], nA = kAudCols[mCircuit], nC = nF + nA;
     if (nF != mM->nAct || nA != (int)mRing.size()) return;
-    const double g = std::clamp(mGap, kGap[0], kGap[kNumGaps - 1]), v = std::clamp(accentVolt, kAcc[0], kAcc[kNumAcc - 1]);
-    int ig = 0; while (ig + 2 < kNumGaps && g > kGap[ig + 1]) ++ig;
+    // Sets over the gap: single sets for short and long gaps; in between age levels with kNumPh sets spread over one ring period, picked by the phase the old ring really has now.
+    const double g = std::clamp(mGap, kLevelGap[0], kLevelGap[kNumLevels - 1]), v = std::clamp(accentVolt, kAcc[0], kAcc[kNumAcc - 1]);
+    int il = 0; while (il + 2 < kNumLevels && g > kLevelGap[il + 1]) ++il;
     int ia = 0; while (ia + 2 < kNumAcc && v > kAcc[ia + 1]) ++ia;
-    const double wg = std::log(g / kGap[ig]) / std::log(kGap[ig + 1] / kGap[ig]), wa = (v - kAcc[ia]) / (kAcc[ia + 1] - kAcc[ia]);
+    const double wg = std::log(g / kLevelGap[il]) / std::log(kLevelGap[il + 1] / kLevelGap[il]), wa = (v - kAcc[ia]) / (kAcc[ia + 1] - kAcc[ia]);
     const double tn = std::clamp(mTuning, kTune[0], kTune[kNumTune - 1]); int it = 0; while (it + 2 < kNumTune && tn > kTune[it + 1]) ++it; const double wt = (tn - kTune[it]) / (kTune[it + 1] - kTune[it]);
+    const int q = RingMode(); const double theta = std::atan2(mEta[(size_t)q].im, mEta[(size_t)q].re);
     for (int n = 0; n < 8; ++n)
     {
-      const double w = (n & 2 ? wg : 1.0 - wg) * (n & 1 ? wa : 1.0 - wa) * (n & 4 ? wt : 1.0 - wt); if (w == 0.0) continue;
-      const int base = kBlock[mCircuit][it + (n >> 2)] + ((ig + ((n >> 1) & 1)) * kNumAcc + ia + (n & 1)) * nC;
+      const double wn = (n & 2 ? wg : 1.0 - wg) * (n & 1 ? wa : 1.0 - wa) * (n & 4 ? wt : 1.0 - wt); if (wn == 0.0) continue;
+      const int level = il + ((n >> 1) & 1), ac = ia + (n & 1), tu = it + (n >> 2), first = kLevelSet[level], count = kLevelSet[level + 1] - first;
+      int s0 = first, s1 = first; double ws = 0.0;
+      if (count > 1)
+      {   // the two sets whose phase encloses the present one
+        const float* th = &kTheta[((mCircuit * kNumTune + tu) * kNumPhLevels + (level - kFirstPhLevel)) * kNumAcc * kNumPh + ac * kNumPh];
+        double below = 1e9, above = 1e9;
+        for (int p = 0; p < kNumPh; ++p)
+        {
+          double d = std::fmod(theta - th[p], 2.0 * kPi); if (d < 0.0) d += 2.0 * kPi;
+          if (d < below) { below = d; s0 = first + p; }
+          if (2.0 * kPi - d < above) { above = 2.0 * kPi - d; s1 = first + p; }
+        }
+        ws = below / std::max(below + above, 1e-12);
+      }
+      for (int side = 0; side < 2; ++side)
+      {
+      const double w = wn * (side ? ws : 1.0 - ws); if (w == 0.0) continue;
+      const int base = kBlock[mCircuit][tu] + ((side ? s1 : s0) * kNumAcc + ac) * nC;
       for (int c = 0; c < nC; ++c)
       {
         const bool fine = c < nF; Vec& T = fine ? mFineTab : mAudTab; const int nc = fine ? nF : nA, col = fine ? c : c - nF, rows = (int)(T.size() / nc);
@@ -380,8 +432,11 @@ private:
         {
           const int r0 = kRow[k], r1 = kRow[k + 1]; const double v0 = kVal[k], v1 = kVal[k + 1];
           const double t0 = fine ? mFineT[(size_t)r0] : (double)r0, t1 = fine ? mFineT[(size_t)r1] : (double)r1;
-          for (int r = r0 + (k > k0 ? 1 : 0); r <= r1 && r < rows; ++r) { const double t = fine ? mFineT[(size_t)r] : (double)r; T[(size_t)r * nc + col] += w * (v0 + (v1 - v0) * (t - t0) / (t1 - t0)); }
+          const double slope = (v1 - v0) / (t1 - t0); double* out = &T[(size_t)col]; const int last = std::min(r1, rows - 1);
+          if (fine) for (int r = r0 + (k > k0 ? 1 : 0); r <= last; ++r) out[(size_t)r * nc] += w * (v0 + slope * (mFineT[(size_t)r] - t0));
+          else for (int r = r0 + (k > k0 ? 1 : 0); r <= last; ++r) out[(size_t)r * nc] += w * (v0 + slope * ((double)r - t0));
         }
+      }
       }
     }
   }
@@ -395,10 +450,37 @@ private:
     return yo;
   }
 
+#if defined(_M_X64) || defined(__SSE2__)
+  // acc + f * b for complex values held as (re, im): (acc + f.re * b) then the part with f.im
+  static __m128d AddProduct(__m128d acc, const Cx& f, __m128d b, __m128d negLo)
+  {
+    acc = _mm_add_pd(acc, _mm_mul_pd(_mm_set1_pd(f.re), b));
+    return _mm_add_pd(acc, _mm_xor_pd(_mm_mul_pd(_mm_set1_pd(f.im), _mm_shuffle_pd(b, b, 1)), negLo));
+  }
+  // d * x + f * b
+  static __m128d StepMode(__m128d x, const Cx& d, const Cx& f, __m128d b, __m128d negLo)
+  {
+    const __m128d p = _mm_mul_pd(_mm_set1_pd(d.re), x), r = _mm_xor_pd(_mm_mul_pd(_mm_set1_pd(d.im), _mm_shuffle_pd(x, x, 1)), negLo);
+    return AddProduct(_mm_add_pd(p, r), f, b, negLo);
+  }
+#endif
+
   // One step: modal update with the Newton solution of the two diode currents (mG holds the currents of the previous step). dCur = drive of this step.
   void CoreStep(const ModeSet& S, int e, const Drv& dCur)
   {
     const int K = S.K; mEtaBase.resize(K); const Cx* ed = &S.ED[(size_t)e * K]; const Cx* ph = &S.PH[(size_t)e * K]; const double* Jl = &S.Jl[e * 4];
+#if defined(_M_X64) || defined(__SSE2__)
+    // one register per mode (real, imaginary): the same operations in the same order as the scalar loop
+    static_assert(sizeof(Cx) == 2 * sizeof(double), "Cx layout");
+    const __m128d negLo = _mm_set_pd(0.0, -0.0), g0 = _mm_set1_pd(mG[0]), g1 = _mm_set1_pd(mG[1]);
+    for (int q = 0; q < K; ++q)
+    {
+      __m128d b = _mm_add_pd(_mm_loadu_pd(&dCur.br[q].re), _mm_loadu_pd(&mUPrev[q].re));
+      b = _mm_add_pd(b, _mm_mul_pd(_mm_loadu_pd(&S.Bm[(size_t)q * 2].re), g0));
+      b = _mm_add_pd(b, _mm_mul_pd(_mm_loadu_pd(&S.Bm[(size_t)q * 2 + 1].re), g1));
+      _mm_storeu_pd(&mEtaBase[q].re, StepMode(_mm_loadu_pd(&mEta[q].re), ed[q], ph[q], b, negLo));
+    }
+#else
     for (int q = 0; q < K; ++q)
     {
       double br = dCur.br[q].re + mUPrev[q].re, bi = dCur.br[q].im + mUPrev[q].im;
@@ -406,9 +488,12 @@ private:
       const Cx x = mEta[q], d = ed[q], f = ph[q];
       mEtaBase[q] = {d.re * x.re - d.im * x.im + f.re * br - f.im * bi, d.re * x.im + d.im * x.re + f.re * bi + f.im * br};
     }
+#endif
     double vB[2];
     for (int p = 0; p < 2; ++p) { double vp = mPorts[p].v0 + dCur.cr[p]; for (int q = 0; q < K; ++q) vp += S.PhiM[(size_t)p * K + q].re * mEtaBase[q].re - S.PhiM[(size_t)p * K + q].im * mEtaBase[q].im; vB[p] = vp; }
-    double gg[2] = {mG[0], mG[1]};
+    // start value: the currents extrapolated from the last two steps (they only move the Newton start; convergence criterion as before)
+    double gg[2] = {2.0 * mG[0] - mGOld[0], 2.0 * mG[1] - mGOld[1]};
+    mGOld[0] = mG[0]; mGOld[1] = mG[1];
     for (int it = 0; it < 40; ++it)
     {
       double res[2], J[4], worst = 0, gmax = 0, v[2];
@@ -418,11 +503,21 @@ private:
       const double a = 1 - J[0], b = -J[1], c = -J[2], d = 1 - J[3], det = a * d - b * c;
       gg[0] += (-res[0] * d + res[1] * b) / det; gg[1] += (-a * res[1] + c * res[0]) / det;
     }
+#if defined(_M_X64) || defined(__SSE2__)
+    const __m128d h0 = _mm_set1_pd(gg[0]), h1 = _mm_set1_pd(gg[1]);
+    for (int q = 0; q < K; ++q)
+    {
+      __m128d b = _mm_add_pd(_mm_setzero_pd(), _mm_mul_pd(_mm_loadu_pd(&S.Bm[(size_t)q * 2].re), h0));
+      b = _mm_add_pd(b, _mm_mul_pd(_mm_loadu_pd(&S.Bm[(size_t)q * 2 + 1].re), h1));
+      _mm_storeu_pd(&mEta[q].re, AddProduct(_mm_loadu_pd(&mEtaBase[q].re), ph[q], b, negLo));
+    }
+#else
     for (int q = 0; q < K; ++q)
     {
       double br = 0, bi = 0; for (int p = 0; p < 2; ++p) { const Cx b = S.Bm[(size_t)q * 2 + p]; br += b.re * gg[p]; bi += b.im * gg[p]; }
       const Cx f = ph[q]; mEta[q] = {mEtaBase[q].re + f.re * br - f.im * bi, mEtaBase[q].im + f.re * bi + f.im * br};
     }
+#endif
     mG[0] = gg[0]; mG[1] = gg[1]; mUPrev = dCur.br;
   }
 
@@ -435,7 +530,7 @@ private:
       const std::vector<Cx> slow = mEta; mEta.assign(mFine.K, Cx{});
       for (int q = 0; q < mAud.K; ++q) mEta[mHand[q]] = slow[q];
     }
-    else { mEta.assign(mFine.K, Cx{}); mG[0] = mG[1] = 0.0; mAtTrigger = 0.0; }
+    else { mEta.assign(mFine.K, Cx{}); mG[0] = mG[1] = 0.0; mGOld[0] = mGOld[1] = 0.0; mAtTrigger = 0.0; }
     const int nPre = (int)std::lround(M.tdump * kFs); const double ratio = kFineFs / kFs;   // fine samples per 48 kHz sample
     mPreOut.assign(nPre, 0.0); int jn = 1; double tPrev = 0.0, yPrev = 0.0;
     for (int s = 1; s <= M.nFine; ++s)
@@ -457,7 +552,7 @@ private:
   double mTuning = -1.0, mLevel = -1.0;
   std::vector<Port> mPorts;
   std::vector<Cx> mEta, mEtaBase, mUPrev;
-  double mG[2] = {};
+  double mG[2] = {}, mGOld[2] = {};
   ModeSet mFine, mAud; std::vector<int> mHand;
   Vec mFineT, mFineTab, mAudTab, mPreOut;
   std::vector<int> mRing;

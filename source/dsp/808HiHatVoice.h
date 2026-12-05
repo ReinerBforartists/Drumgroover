@@ -193,15 +193,6 @@ public:
         const size_t i1 = i0 + 1;
         const double s1 = (i1 < mCachePlayback->size()) ? (double)(*mCachePlayback)[i1] : 0.0;
         acOut = s0 + frac * (s1 - s0);
-        if (mChoking)
-        {
-          const double ms = 1000.0 * (double)mChokeSamples++ / mSampleRate;
-          while (mChokeSegment + 2 < kChokePoints && ms > kChokeCurve[mChokeSegment + 1][0]) ++mChokeSegment;
-          const double* a = kChokeCurve[mChokeSegment]; const double* b = kChokeCurve[mChokeSegment + 1];
-          const double db = a[1] + (b[1] - a[1]) * (ms - a[0]) / (b[0] - a[0]);   // beyond the last point the last slope goes on
-          if (db < kChokeFloorDb) { mActive = false; break; }
-          acOut *= std::pow(10.0, db / 20.0);
-        }
         mCachePlaybackPos += mCachePlaybackIsPrePitched ? 1.0 : pitchRatio;
       }
       else
@@ -209,6 +200,15 @@ public:
         acOut = SynthStep();
         // UNSCALED (before the velocity gain) so the render serves every velocity
         if (tapVariantBake) tapVariantBake->push_back((float)acOut);
+      }
+      if (mChoking)
+      {
+        const double ms = 1000.0 * (double)mChokeSamples++ / mSampleRate;
+        while (mChokeSegment + 2 < kChokePoints && ms > kChokeCurve[mChokeSegment + 1][0]) ++mChokeSegment;
+        const double* a = kChokeCurve[mChokeSegment]; const double* b = kChokeCurve[mChokeSegment + 1];
+        const double db = a[1] + (b[1] - a[1]) * (ms - a[0]) / (b[0] - a[0]);   // beyond the last point the last slope goes on
+        if (db < kChokeFloorDb) { mActive = false; break; }
+        acOut *= std::pow(10.0, db / 20.0);
       }
 
       double g = mVelocity;
@@ -280,12 +280,11 @@ public:
     mRetireLength = std::max(1L, (long)std::llround(kRetireSec * mSampleRate)); mRetireSteps = mRetireLength;
   }
 
-  // Cross-voice choke (VoicePool::ChokeAll(), a closed-hat note triggers). A hit that is synthesised right now takes it into the envelope network. A ringing cache buffer gets the level course of the choked
-  // circuit: NGSpice, open hat with a closed hit 50 ms later re the open hat alone (kChokeCurve; the live envelope model agrees within 0.2 dB up to 80 ms).
+  // Cross-voice choke (VoicePool::ChokeAll(), a closed-hat note triggers). The ringing hit, synthesised or from a buffer, gets the level course of the choked circuit: NGSpice, open hat with a closed hit
+  // 50 ms later re the open hat alone (kChokeCurve).
   void Choke()
   {
     if (circuitFamily != CircuitFamily::Open || mArt != Articulation::Metal || !mActive) return;
-    if (mSynthesising) { if (mOpen) mOpen->Choke(hhenv::Env::AccentVolt(0.0)); return; }
     if (mChoking) return;
     mChoking = true; mChokeSamples = 0; mChokeSegment = 0;
   }

@@ -473,14 +473,20 @@ async function withBlockDataUndoAsync(label, block, asyncMutateFn) {
 }
 
 function withSongSequenceUndo(label, mutateFn) {
-  const before = JSON.stringify(songEngine.songSequence);
+  // Positions are kept together with the clip lengths they were laid out with: a block may have changed its length meanwhile.
+  const snapshot = () => {
+    songEngine.followLengthChanges();
+    return { seq: JSON.stringify(songEngine.songSequence), spans: songEngine.songSequence.map(s => songEngine.slotSpanBars(s)) };
+  };
+  const before = snapshot();
   mutateFn();
-  const after = JSON.stringify(songEngine.songSequence);
+  const after = snapshot();
   renderTimeline();
   rebuildFullFromEditedBlocks();
   renderStats(readParams(), readGrid());
-  const restore = (str) => {
-    songEngine.songSequence = JSON.parse(str);
+  const restore = (snap) => {
+    songEngine.songSequence = JSON.parse(snap.seq);
+    songEngine.songSequence.forEach((slot, i) => songEngine.knownSpans.set(slot, snap.spans[i]));
     renderTimeline();
     rebuildFullFromEditedBlocks();
     renderStats(readParams(), readGrid());

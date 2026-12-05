@@ -13,6 +13,7 @@
 const PROJECT_FORMAT_VERSION = 1;
 
 function serializeProject() {
+  songEngine.followLengthChanges();
   return {
     formatVersion: PROJECT_FORMAT_VERSION,
     savedAt: new Date().toISOString(),

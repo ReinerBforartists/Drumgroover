@@ -11,11 +11,13 @@
 // From t1 on, the resonator is a linear system plus the three devices that keep switching with the swing (Q42, Q43, D52), solved per host sample like the engine does it (trapezoid, Newton on the
 // nodes of the three devices), but with precomputed dense matrices; the output network follows with its own trapezoid step.
 // Retrigger: there is one circuit. A trigger on a running hit continues its state: the 8 ms trigger window is solved by the full resonator engine (808KickRetrigEngine.h, all
-// devices nonlinear) from that state, the output network is stepped with every sub-step, then the model takes the state back.
+// devices nonlinear) from that state, the output network is stepped with every sub-step, then the model takes the state back. Within the table phase of a hit the state at the trigger
+// time comes from 808KickFlamStates.h (every 0.5 ms) and the engine runs the rest of the way.
 
 #include "808KickModel.h"
 #include "808KickAccentTables.h"
 #include "808KickRetrigEngine.h"
+#include "808KickFlamStates.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -132,6 +134,7 @@ public:
     using namespace detail;
     if (vel127 < 1 || vel127 > kickmodel::kNumVel) { mActive = false; return false; }
     if (!mValid) Build();
+    mHitAccent01 = 0.0;
     return StartTables(kickmodel::kState + (size_t)(vel127 - 1) * kickmodel::kNumAnchor * detail::N, kickmodel::kN55 + (size_t)(vel127 - 1) * kickmodel::kNumAnchor * kickmodel::kNumKnots, (double)vel127 / 127.0 * 4.09);
   }
 
@@ -140,7 +143,7 @@ public:
   bool StartAccent(double accent01)
   {
     using namespace detail;
-    if (!(accent01 > 0.0)) return Start(kickmodel::kNumVel);
+    if (!(accent01 > 0.0)) return Start(kickmodel::kNumVel);   // Start() sets mHitAccent01 = 0
     if (accent01 > 1.0) accent01 = 1.0;
     if (!mValid) Build();
     constexpr size_t kSt = (size_t)kickmodel::kNumAnchor * N, kKn = (size_t)kickmodel::kNumAnchor * kickmodel::kNumKnots;
@@ -150,29 +153,36 @@ public:
     const float* k0 = i0 == 0 ? kickmodel::kN55 + (size_t)(kickmodel::kNumVel - 1) * kKn : kickmodel::kN55X + (size_t)(i0 - 1) * kKn; const float* k1 = kickmodel::kN55X + (size_t)i0 * kKn;
     for (size_t i = 0; i < kSt; ++i) mAccSt[i] = s0[i] + f * (s1[i] - s0[i]);
     for (size_t i = 0; i < kKn; ++i) mAccKn[i] = (float)((double)k0[i] + f * ((double)k1[i] - (double)k0[i]));
+    mHitAccent01 = accent01;
     return StartTables(mAccSt, mAccKn, kickmodel::kAccentLoVolt + accent01 * (kickmodel::kAccentHiVolt - kickmodel::kAccentLoVolt));
   }
 
   // A trigger on the running circuit (accent01 as StartAccent). Without a running hit this is StartAccent.
-  // is there a running state a further hit can continue (not within the first 8 ms of a hit from rest)?
-  bool CanContinue() const { return mActive && (mWindow > 0 || mPhase != 0); }
+  // is there a running state a further hit can continue?
+  bool CanContinue() const { return mActive; }
 
   bool Retrigger(double accent01)
   {
     using namespace detail;
-    // Within the first 8 ms of a hit from rest the tables carry no intermediate state, and recomputing it costs more than the audio block lasts (up to 5.6 ms): such a flam starts anew.
-    if (!mActive || (mWindow <= 0 && mPhase == 0)) return StartAccent(accent01);
-    accent01 = std::clamp(accent01, 0.0, 1.0);
+    if (!mActive) return StartAccent(accent01);
+    accent01 = std::clamp(accent01, 0.0, 1.0); mAccent01 = accent01;
     const double accentVolt = accent01 > 0.0 ? kickmodel::kAccentLoVolt + accent01 * (kickmodel::kAccentHiVolt - kickmodel::kAccentLoVolt) : (double)kickmodel::kNumVel / 127.0 * 4.09;
     if (!mValid) { Build(); mValid = true; }
     ConfigureEngine();
     const double* from = nullptr;
     double state[N];
-    if (mWindow > 0) std::memcpy(state, mEngine.State(), sizeof(state)), from = state;   // still inside a retrigger window: the engine holds the state
+    if (mWindow <= 0 && mPhase == 0)
+    {
+      if (!RunFromTableState()) return StartAccent(accent01);
+      std::memcpy(state, mEngine.State(), sizeof(state)), from = state;
+    }
+    else if (mWindow > 0) std::memcpy(state, mEngine.State(), sizeof(state)), from = state;   // still inside a retrigger window: the engine holds the state
     else if (mTail) TailState(state), from = state;
     else std::memcpy(state, mV, sizeof(state)), from = state;
+    const double accentStep = accentVolt - mAccent;
     mAccent = accentVolt;
     mEngine.accentVolt = accentVolt; mEngine.opAmpClamp = accent01 > 0.0;
+    if (accentStep != 0.0) { if (from != state) { std::memcpy(state, from, sizeof(state)); from = state; } mEngine.ShiftAccent(state, accentStep); }
     mEngine.ContinueFrom(from);
     mWindow = (long)(kT1 * mSr + 0.5); mWindowLength = mWindow;
     mTail = false; mTailPh = 0; mPow = mPowPeak = 0.0;
@@ -180,13 +190,68 @@ public:
   }
 
 private:
+  // The engine state at the current output time of a hit that is still in its table phase: the stored state of the last 0.5 ms step, then the engine (and the output network) sample by sample.
+  bool RunFromTableState()
+  {
+    using namespace detail;
+    const double t = (double)mI / mSr;
+    const int k = std::min((int)(t / kickmodel::kFlamStepSec + 1e-9), kickmodel::kNumFlamT);
+    double v[N];
+    if (k == 0)
+    {
+      std::memcpy(v, kickmodel::kRest, sizeof(v)); mEngine.ShiftAccent(v, mAccent - kickmodel::kAccentLoVolt);
+      for (int i = 0; i < NO; ++i) mXo[i] = 0.0;
+      mU1 = kickmodel::kN55Rest;
+    }
+    else
+    {
+      double w[SplineBasis::NA]; Spline().Weights(mP.vr6, w);
+      const double u = mHitAccent01 * kickmodel::kNumAccX; int i0 = (int)u; if (i0 >= kickmodel::kNumAccX) i0 = kickmodel::kNumAccX - 1;
+      const double f = u - i0;
+      double e[kickmodel::kFlamEntry] = {};
+      for (int c = 0; c < 2; ++c)
+      {
+        const float* row = kickmodel::kFlamState + (((size_t)(i0 + c) * kickmodel::kNumFlamT + (size_t)(k - 1)) * kickmodel::kNumAnchor) * kickmodel::kFlamEntry;
+        for (int a = 0; a < kickmodel::kNumAnchor; ++a)
+        {
+          const double wa = w[a] * (c ? f : 1.0 - f);
+          for (int i = 0; i < kickmodel::kFlamEntry; ++i) e[i] += wa * (double)row[a * kickmodel::kFlamEntry + i];
+        }
+      }
+      for (int i = 0; i < N; ++i) v[i] = e[i];
+      for (int i = 0; i < NO; ++i) mXo[i] = e[N + i];
+      mU1 = e[N + NO];
+    }
+    const double tk = k * kickmodel::kFlamStepSec;
+    mEngine.accentVolt = mAccent; mEngine.opAmpClamp = mHitAccent01 > 0.0;
+    mEngine.ContinueAt(v, tk);
+    for (long i = 0, n = std::lround((t - tk) * mSr); i < n; ++i) RunEngineSample();
+    return !mEngine.mLost;
+  }
+
   void ConfigureEngine()
   {
-    if (mEngineSr == mSr && mEngineVr6 == mP.vr6) return;
+    if (mEngineSr == mSr && mEngineVr6 == mP.vr6 && mEngineVr4 == mP.vr4 && mEngineVr5 == mP.vr5) return;
     KickRetrigEngine808::Pots p; p.vr4 = 1.0; p.vr5 = 0.5; p.vr6 = mP.vr6;   // the resonator depends on VR6 only
     mEngine.phase1Substeps = detail::kRetrigSub; mEngine.phase1SubstepsSmooth = detail::kRetrigSubSmooth;
+    // R171 and the output network as the load of n55 (matters while U12A clamps): trapezoid companion of the output network, see LoadSource()
+    mEngine.loadNode = kickmodel::kOut;
+    mEngine.loadG[0] = kickmodel::kO_Fa[0] * (1.0 - 0.5 * mOutFine.Psi[0]); mEngine.loadG[1] = kickmodel::kO_Fa[0] * (1.0 - 0.5 * mOutSmooth.Psi[0]);
     mEngine.ConfigureFromRest(mSr, p, kickmodel::kRest);
-    mEngineSr = mSr; mEngineVr6 = mP.vr6;
+    mEngineSr = mSr; mEngineVr6 = mP.vr6; mEngineVr4 = mP.vr4; mEngineVr5 = mP.vr5;
+  }
+
+  // Source term of the load on n55 for the next engine step: the current through R171 is g * (v - rest) - a / R171 after the step (g in loadG, a = first output node without the new input).
+  // kind 0 / 1: fine / smooth step, 2: the step in which the load is released. n55 is an algebraic node: without the old current on the release step the trapezoid rule would keep
+  // alternating by that current from there on.
+  double LoadSource(int kind) const
+  {
+    const OutSysT& os = kind == 0 ? mOutFine : mOutSmooth; const double g = mEngine.loadG[kind == 0 ? 0 : 1];
+    const double du = mU1 - kickmodel::kN55Rest;
+    double a = os.Psi[0] * 0.5 * du; for (int j = 0; j < detail::NO; ++j) a += os.Phi[0][j] * mXo[j];
+    const double iNow = kickmodel::kO_Fa[0] * (du - mXo[0]);
+    if (kind == 2) return -0.5 * iNow;
+    return -0.5 * iNow + 0.5 * (g * kickmodel::kRest[kickmodel::kOut] + kickmodel::kO_Fa[0] * a);
   }
 
   // One output sample of the output network driven by n55, with the system os
@@ -210,9 +275,25 @@ private:
     mU1 = a.u1 + f * (b.u1 - a.u1);
   }
 
+  void RunEngineSample()
+  {
+    mEngine.StepWindow([this](int kind) { return LoadSource(kind); },
+                       [this](bool fine) { StepOutput(fine ? mOutFine : mOutSmooth, mEngine.State()[kickmodel::kOut]); });
+  }
+
   double RetrigSample()
   {
-    mEngine.StepWindow([this](bool fine) { StepOutput(fine ? mOutFine : mOutSmooth, mEngine.State()[kickmodel::kOut]); });
+    // the first sample of a window can run away from an unconverged trigger-edge step: it is then solved again in strict mode from the same state
+    const bool first = mWindow == mWindowLength;
+    double v0[detail::N], xo0[detail::NO]; const double u0 = mU1;
+    if (first) { std::memcpy(v0, mEngine.State(), sizeof(v0)); std::memcpy(xo0, mXo, sizeof(xo0)); }
+    RunEngineSample();
+    if (mEngine.mLost && first)
+    {
+      mEngine.ContinueFrom(v0); mEngine.mStrict = true; std::memcpy(mXo, xo0, sizeof(xo0)); mU1 = u0;
+      RunEngineSample();
+    }
+    if (mEngine.mLost) { StartAccent(mAccent01); return Step(); }   // safety net, never a wild or unbounded window: this hit starts anew
     const double y = mXo[kickmodel::kO_Out] + kickmodel::kO_Rest[kickmodel::kO_Out];
     const double d = y - kickmodel::kO_Rest[kickmodel::kO_Out];
     mPow += (d * d - mPow) * (1.0 / (0.01 * mSr)); if (mPow > mPowPeak) mPowPeak = mPow;
@@ -475,14 +556,14 @@ private:
     return true;
   }
 
-  KickRetrigEngine808 mEngine; double mEngineSr = 0.0, mEngineVr6 = -1.0; long mWindow = 0, mWindowLength = 0;
+  KickRetrigEngine808 mEngine; double mEngineSr = 0.0, mEngineVr6 = -1.0, mEngineVr4 = -1.0, mEngineVr5 = -1.0; long mWindow = 0, mWindowLength = 0;
   OutSys mOutFine, mOutSmooth; TailPoint mTailHist[2] = {};
   double mSr = 48000.0; Pots mP; bool mValid = false, mActive = false; int mPhase = 0; long mI = 0;
   ResSys mResTail; OutSys mOutTail; double mWTail[detail::N];
   bool mTail = false; int mTailPh = 0; double mPow = 0.0, mPowPeak = 0.0, mHist[8] = {0}, mQ[4] = {0};
   ResSys mRes, mResGap; OutSys mOutHost, mOutGap, mOut1, mOut8; const ResSys* mResUse = nullptr; const OutSys* mOutUse = nullptr;
   double mAccSt[(size_t)kickmodel::kNumAnchor * detail::N]; float mAccKn[(size_t)kickmodel::kNumAnchor * kickmodel::kNumKnots];   // interpolated accent tables (StartAccent)
-  double mAccent = 0.0, mV[detail::N], mForce[detail::N], mWReg[detail::N], mWGap[detail::N], mFold[detail::K], mXo[detail::NO], mU1 = 0.0;
+  double mHitAccent01 = 0.0, mAccent01 = 0.0, mAccent = 0.0, mV[detail::N], mForce[detail::N], mWReg[detail::N], mWGap[detail::N], mFold[detail::K], mXo[detail::NO], mU1 = 0.0;
   double mKnotT[kickmodel::kNumKnots + 1], mKnotY[kickmodel::kNumKnots + 1]; mutable int mKnotPos = 0;
 };
 
