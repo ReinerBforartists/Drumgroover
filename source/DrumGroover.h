@@ -13,6 +13,7 @@
 #include <mutex>
 #include "dsp/808SnareVoice.h"
 #include "dsp/808HiHatVoice.h"
+#include "dsp/808HiHatCircuit.h"
 #include "dsp/808TomVoice.h"
 #include "dsp/808InstrumentTable.h"
 #include "dsp/909AccentPlan.h"
@@ -372,6 +373,7 @@ private:
   // One voice pool per Hi‑Hat instance (dsp/808InstrumentTable.h, family "hihat": Closed Edge, Tight Edge, Open Edge 0/4, Closed Tip,
   // Tight Tip); pool index = poolSlot = paramIndex. Choke: a hit of the Closed circuit chokes the pools of the Open circuit.
   std::array<dgg::VoicePool<dgg::HiHat808Voice, 8>, dgg::CountInstruments("hihat")> mHiHatPools;
+  dgg::HiHatCircuit808 mHiHatCircuit;   // audio thread: the trigger rules of the hi-hat circuits
   template <typename F> void ForEachHiHatPool(F&& f);
   template <typename F> void ForEachHiHatPool(F&& f) const;
 

@@ -53,7 +53,17 @@ class SubNet
     for (int i = 0; i < N; ++i) v[i] = mDense.V(i);
     mLv[0].SetState(v); return ok;
   }
-  void Step() { StepL(vf0, vf1, 0); }
+  bool halve = false;                  // live synthesis: two steps of half the length
+  const double* mid = nullptr;         // input 10 at the start, middle and end of this step (halve only); nullptr: linear
+  void Step()
+  {
+    if (!halve) { StepL(vf0, vf1, 0); return; }
+    double m[16]; for (int i = 0; i < 16; ++i) m[i] = 0.5 * (vf0[i] + vf1[i]);
+    if (!mid) { StepL(vf0, m, 1); StepL(m, vf1, 1); return; }
+    double a[16], b[16]; for (int i = 0; i < 16; ++i) { a[i] = vf0[i]; b[i] = vf1[i]; }
+    a[10] = mid[0]; m[10] = mid[1]; b[10] = mid[2];
+    StepL(a, m, 1); StepL(m, b, 1);
+  }
   // one dense step of length h (trigger edges)
   void DenseStep(const double* a, const double* b, double h)
   {
@@ -86,7 +96,23 @@ class CyChain
   int mFinePasses = 3, mPasses = 1;                  // passes during / after the fine phase
   static constexpr double kSwitchE = 6e-3;           // from here on the trigger devices Q2 / Q6 / Q19 are taken out (eg2)
   static constexpr double kECoarseSec = 10e-3;       // from here on the envelope generators (E net, time constants >= 10 us) are stepped once per host sample (the set of the quiet tail), the cells keep their core steps
-  static constexpr int kEdgeParts = 64;              // dense steps per core step around the trigger edges
+  int mEdgeParts = 64;                               // steps per core step around the trigger edges
+  double mFullUntil = 3e-3;                          // seconds after the trigger with mFinePasses; from here to mFineUntil 2 passes
+  // Live synthesis on the audio thread (set before Prepare()): the first block of a hit fits a 128-sample buffer; retrigger cells against NGSpice as with the baker settings.
+  // live: 3 passes up to 0.3 ms, then 1 (no 2-pass phase: against NGSpice the retrigger cells are equal or better, 11.129)
+  // In live synthesis a retriggered chain also halves the steps of cells B and C and solves their coupling through c38 by a secant step (SetRefine): closer to NGSpice after the retrigger.
+  // A single hit is not affected.
+  void SetLiveCost(bool live)
+  {
+    mFineUntil = live ? 0.3e-3 : 3e-3; mFullUntil = live ? 0.3e-3 : 3e-3;
+    mLive = live; SetRefine(false);
+    const int parts = live ? 32 : 64; if (parts != mEdgeParts) { mEdgeParts = parts; mBuilt = false; }
+  }
+  void SetRefine(bool on) { mRefine = on; mB.halve = mC.halve = mTB.halve = mTC.halve = on; mFinePasses = on ? 4 : 3; }
+  static constexpr double kC38Predict = 1.5;   // refined: c38 seen by the envelope net = last value + this times its last change
+  static constexpr double kC38Tol = 2e-2;      // refined: no further pass once c38 answers within this (V)
+  // Trigger edge steps: a Gauss-Seidel pass reuses the edge solution of the previous pass while the cell nodes it sees moved by less than this (V): the cells are at rest in the first microseconds (11.130)
+  static constexpr double kEdgeReuseVolt = 1e-2;
   static constexpr double kTrigWidth = 2e-3, kTrigEdge = 1e-6, kTrigAmp = 5.0;   // TRIG_CY pulse: 5 V, 1 us edges, 2 ms wide
 
   // Core steps per host sample for a sample rate: the core runs at about 192 kHz (step 5.2 .. 5.7 us). The coupling between the sub-networks is explicit (one unit delay per pass) and becomes unstable
@@ -106,13 +132,13 @@ class CyChain
     mSr = sampleRate; mSub = coreStepsPerSample; mH = 1.0 / (sampleRate * mSub); mDecay = decay; mTone = tone; mVr6 = vr6frac;
     using P = cymodel::pots;
     const double dgDecay = Dg(P::kRvr2Max, decay, P::kRvr2Dump), dgT1 = Dg(P::kVr4Max, tone, P::kVr4Dump), dgT2 = Dg(P::kVr4Max, 1.0 - tone, P::kVr4Dump), dgL = Dg(P::kVr6Max, vr6frac, P::kVr6Dump);
-    mE.Setup(mH, kTheta, [&](auto& n) { n.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); });
+    mE.Setup(mH, kTheta, [&](auto& n) { n.mLimit = mLive; n.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); });
     mE2.Setup(mH, kTheta, [&](auto& n) { n.StampG(cymodel::eg2::kRow_vr2wiper, -1, dgDecay); });
     mB.Setup(mH, kTheta, [](auto&) {});
     mC.Setup(mH, kTheta, [](auto&) {});
     mAD.Setup(mH, kTheta, dgT1, dgT2, dgL);
-    // trigger edges: reduced-Newton network at the edge step, trapezoid rule and tight tolerance (the dense solver is its fallback)
-    mEdge = hhfast::ReducedNet<cymodel::eg>(); mEdge.mTheta = 0.5; mEdge.mTol = 1e-6; mEdge.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); mEdge.Build(mH / kEdgeParts);
+    // trigger edges: reduced-Newton network at the edge step, trapezoid rule and tight tolerance (the dense solver is its fallback); 1e-4 V was tried and gave one 14 V NGSpice cell 0.15 points worse (11.140)
+    mEdge = hhfast::ReducedNet<cymodel::eg>(); mEdge.mTheta = 0.5; mEdge.mTol = 1e-6; mEdge.mLimit = mLive; mEdge.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); mEdge.Build(mH / mEdgeParts);
     // the coarse set for the quiet tail: half the core steps per host sample (about 96 kHz), only with the normal 4 or more
     mSubT = mSub >= 4 ? mSub / 2 : 0; mHT = mSubT > 0 ? 1.0 / (sampleRate * mSubT) : 0.0;
     if (mSubT > 0)
@@ -128,7 +154,7 @@ class CyChain
   // accentVolt: accent stage input (V, velocity / 127 * 4.09); bankOffset / preroll: see Bank::Reset
   void Trigger(double accentVolt, double pitchRatio, double bankOffset, double preroll)
   {
-    mEdgeDense = false; mAccent = accentVolt; mHostN = 0; mT0 = 0.0; mHost0 = 0; mActive = true; mUseE2 = false; mTail = false; mECoarse = false; mEnv = 0.0; mEnvPeak = 0.0;
+    SetRefine(false); mEdgeDense = false; mAccent = accentVolt; mHostN = 0; mT0 = 0.0; mHost0 = 0; mActive = true; mUseE2 = false; mTail = false; mECoarse = false; mEnv = 0.0; mEnvPeak = 0.0;
     mBank.Reset(pitchRatio, bankOffset, preroll); mBank.Advance(0.0);
     double e[16] = {0}, a[16] = {0}, b[16] = {0}, c[16] = {0};
     e[2] = a[2] = b[2] = c[2] = 15.0; e[3] = a[3] = b[3] = c[3] = -15.0; e[5] = accentVolt; a[8] = mBank.Out(0); b[9] = c[9] = mBank.Out(1);
@@ -150,6 +176,7 @@ class CyChain
   bool Retrigger(double accentVolt)
   {
     if (!mActive) return false;
+    SetRefine(mLive); mC38Prev = (mTail ? mTC : mC).V(cymodel::cellc::kRow_c38node);
     if (mTail) { mE2.CopyStateFrom(mTE2); mB.CopyStateFrom(mTB); mC.CopyStateFrom(mTC); mAD.CopyStateFrom(mTAD); mTail = false; }
     else if (mECoarse) mE2.CopyStateFrom(mTE2);
     if (mUseE2)
@@ -215,27 +242,31 @@ class CyChain
     return 0.0;
   }
 
-  // One core step around a trigger edge in kEdgeParts steps (the other fixed nodes run linearly over the core step)
+  // One core step around a trigger edge in mEdgeParts steps (the other fixed nodes run linearly over the core step)
   void EdgeStep(SubNet<cymodel::eg>& nE, double sStart, double sEnd, double h)
   {
     double v[cymodel::eg::kN];
     for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = nE.V(i);
     if (!mEdgeDense) mEdge.SetState(v);
-    for (int q = 0; q < kEdgeParts; ++q)
+    mQ19[0] = nE.V(cymodel::eg::kRow_q19emit);
+    for (int q = 0; q < mEdgeParts; ++q)
     {
-      double x0[16], x1[16]; const double f0 = (double)q / kEdgeParts, f1 = (double)(q + 1) / kEdgeParts;
+      if (q < kEdgeWarmMax) { mEdge.mStart = mEdgeWarm ? mEdgeY[q] : nullptr; mEdge.mFinal = mEdgeY[q]; } else { mEdge.mStart = nullptr; mEdge.mFinal = nullptr; }
+      double x0[16], x1[16]; const double f0 = (double)q / mEdgeParts, f1 = (double)(q + 1) / mEdgeParts;
       for (int i = 0; i < 16; ++i) { x0[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f0; x1[i] = nE.vf0[i] + (nE.vf1[i] - nE.vf0[i]) * f1; }
       x0[4] = Trig(sStart + (sEnd - sStart) * f0); x1[4] = Trig(sStart + (sEnd - sStart) * f1);
       if (!mEdgeDense)
       {
-        if (mEdge.Step(x0, x1)) continue;
+        if (mEdge.Step(x0, x1)) { if (q + 1 == mEdgeParts / 2) mQ19[1] = mEdge.V(cymodel::eg::kRow_q19emit); if (q + 1 == mEdgeParts) mQ19[2] = mEdge.V(cymodel::eg::kRow_q19emit); continue; }
         // a reduced step failed: from here on this hit solves its edges densely (a failed reduced attempt costs more than the dense step)
         mEdgeDense = true;
         for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = mEdge.V(i);
         nE.SetState(v);
       }
       nE.DenseStep(x0, x1, h);
+      if (q + 1 == mEdgeParts / 2) mQ19[1] = nE.V(cymodel::eg::kRow_q19emit); if (q + 1 == mEdgeParts) mQ19[2] = nE.V(cymodel::eg::kRow_q19emit);
     }
+    mEdge.mStart = nullptr; mEdge.mFinal = nullptr; if (!mEdgeDense) mEdgeWarm = true;   // the next pass starts its edge parts from these solutions
     if (mEdgeDense) return;
     for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = mEdge.V(i);
     nE.SetState(v);
@@ -260,21 +291,38 @@ class CyChain
       mUseE2 = true; double v[cymodel::eg::kN]; for (int i = 0; i < cymodel::eg::kN; ++i) v[i] = nE.V(i);
       nE2.SetState(v); for (int i = 0; i < 16; ++i) nE2.vf0[i] = nE.vf0[i];
     }
-    const int passes = sEnd < mFineUntil ? mFinePasses : (hh < 3.5e-6 ? std::max(mPasses, 2) : mPasses);   // steps below 3.5 us need two passes to stay stable
+    const int passes = sEnd < mFineUntil ? (sEnd < mFullUntil ? mFinePasses : 2) : (hh < 3.5e-6 ? std::max(mPasses, 2) : mPasses);   // steps below 3.5 us need two passes to stay stable
     double e0[16];
     if (passes > 1)   // the states are restored only for the further passes
     {
       nE.Save(); nE2.Save(); nAD.Save(); nB.Save(); nC.Save();
       for (int i = 0; i < 16; ++i) e0[i] = mUseE2 ? nE2.vf0[i] : nE.vf0[i];
     }
+    mEdgeWarm = false;
     double n120 = mN120, n112 = mN112;
+    constexpr double edgeThr = kEdgeReuseVolt;
+    double edgeIn[4] = {0, 0, 0, 0}; bool edgeDone = false;
+    double sx = 0.0, sxPrev = 0.0, srPrev = 0.0;
     for (int p = 0; p < passes; ++p)
     {
       // E sees the cell nodes of the previous step (pass 0) or of the previous pass
-      const double in[4] = {nAD.V(cymodel::ad::kRow_d12a), nB.V(cymodel::cellb::kRow_c39node), nB.V(cymodel::cellb::kRow_eg13node), nC.V(cymodel::cellc::kRow_c38node)};
+      double in[4] = {nAD.V(cymodel::ad::kRow_d12a), nB.V(cymodel::cellb::kRow_c39node), nB.V(cymodel::cellb::kRow_eg13node), nC.V(cymodel::cellc::kRow_c38node)};
+      if (mRefine)
+      {   // c38 is the one coupling value the passes converge slowly on: predicted in the first pass, secant step afterwards (E sees x, cell C answers)
+        const double c = in[3];
+        if (p == 0) { in[3] = c + kC38Predict * (c - mC38Prev); mC38Prev = c; sx = in[3]; }
+        else
+        {
+          const double r = c - sx; double xn = c;
+          if (p > 1 && std::fabs(r - srPrev) > 1e-9) { const double t = sx - r * (sx - sxPrev) / (r - srPrev); if (std::fabs(t - c) < 2.0) xn = t; }
+          sxPrev = sx; srPrev = r; sx = xn; in[3] = xn;
+        }
+      }
+      bool skipE = false;
+      if (p > 0 && edge && !mUseE2 && edgeDone && edgeThr > 0.0) { double d = 0.0; for (int i = 0; i < 4; ++i) d = std::max(d, std::fabs(in[i] - edgeIn[i])); skipE = d < edgeThr; }
       if (p > 0)
       {
-        if (mUseE2) { nE2.Restore(); for (int i = 0; i < 16; ++i) nE2.vf0[i] = e0[i]; } else { nE.Restore(); for (int i = 0; i < 16; ++i) nE.vf0[i] = e0[i]; }
+        if (mUseE2) { nE2.Restore(); for (int i = 0; i < 16; ++i) nE2.vf0[i] = e0[i]; } else if (!skipE) { nE.Restore(); for (int i = 0; i < 16; ++i) nE.vf0[i] = e0[i]; }
         nB.Restore(); nC.Restore(); nAD.Restore();
       }
       double e1[16] = {0}; e1[2] = 15.0; e1[3] = -15.0; e1[4] = Trig(sEnd); e1[5] = mAccent; for (int i = 0; i < 4; ++i) e1[10 + i] = in[i];
@@ -292,21 +340,24 @@ class CyChain
       {
         for (int i = 0; i < 16; ++i) nE.vf1[i] = e1[i];
         if (!edge) nE.Step();
-        else EdgeStep(nE, sStart, sEnd, (tEnd - tStart) / kEdgeParts);
+        else if (!skipE) { EdgeStep(nE, sStart, sEnd, (tEnd - tStart) / mEdgeParts); for (int i = 0; i < 4; ++i) edgeIn[i] = in[i]; edgeDone = true; }
         c45 = nE.V(cymodel::eg::kRow_c45node); c40 = nE.V(cymodel::eg::kRow_c40node); q20 = nE.V(cymodel::eg::kRow_q20emit); q19 = nE.V(cymodel::eg::kRow_q19emit);
       }
       nB.vf1[2] = 15.0; nB.vf1[3] = -15.0; nB.vf1[9] = bp2; nB.vf1[10] = c40; nB.vf1[11] = q20; nB.vf1[12] = n120; nB.Step();
-      nC.vf1[2] = 15.0; nC.vf1[3] = -15.0; nC.vf1[9] = bp2; nC.vf1[10] = q19; nC.vf1[11] = n112; nC.Step();
+      nC.vf1[2] = 15.0; nC.vf1[3] = -15.0; nC.vf1[9] = bp2; nC.vf1[10] = q19; nC.vf1[11] = n112; nC.mid = (mRefine && edge && !mUseE2) ? mQ19 : nullptr; nC.Step();
       nAD.vf1[2] = 15.0; nAD.vf1[3] = -15.0; nAD.vf1[8] = bp1; nAD.vf1[10] = c45; nAD.vf1[11] = nC.V(cymodel::cellc::kRow_u5aout); nAD.vf1[12] = nB.V(cymodel::cellb::kRow_u5bout); nAD.Step();
       n120 = nAD.V(cymodel::ad::kRow_n120node); n112 = nAD.V(cymodel::ad::kRow_n112node);
+      if (mRefine && p >= 1 && std::fabs(nC.V(cymodel::cellc::kRow_c38node) - sx) < kC38Tol) break;
     }
     mN120 = n120; mN112 = n112;
     for (int i = 0; i < 16; ++i) { if (mUseE2) nE2.vf0[i] = nE2.vf1[i]; else nE.vf0[i] = nE.vf1[i]; nAD.vf0[i] = nAD.vf1[i]; nB.vf0[i] = nB.vf1[i]; nC.vf0[i] = nC.vf1[i]; }
   }
 
-  bool mECoarse = false;
+  bool mECoarse = false, mLive = false, mRefine = false;
+  double mC38Prev = 0.0, mQ19[3] = {};
   hhfast::ReducedNet<cymodel::eg> mEdge;
-  bool mEdgeDense = false;
+  static constexpr int kEdgeWarmMax = 64;   // edge parts per core step that keep a warm start (mEdgeParts is 32 live, 64 baker)
+  bool mEdgeDense = false, mEdgeWarm = false; double mEdgeY[kEdgeWarmMax][hhfast::ReducedNet<cymodel::eg>::K] = {};
   double mSr = 48000.0, mH = 1.0 / 192000.0, mDecay = 0.5, mTone = 0.5, mVr6 = 0.16, mAccent = 3.681, mOutRest = 0.0, mCyRest = 0.0, mN120 = 0.0, mN112 = 0.0;
   double mEHold[4] = {0.0, 0.0, 0.0, 0.0};   // c45 / c40 / q20 / q19 of the last E step
   double mT0 = 0.0; long mHost0 = 0;

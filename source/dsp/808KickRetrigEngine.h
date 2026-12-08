@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 
 namespace dgg {
 
@@ -24,13 +25,21 @@ public:
 
   // Sub-steps per audio sample while the trigger network is active (first kPhase1Sec).
   int phase1Substeps = 64;        // sub-steps per audio sample around the trigger edges
+  int phase1SubstepsFlam = 48;     // sub-steps around the edges while flamEdges is set (StepWindow)
+  bool flamEdges = false;
   int phase1SubstepsSmooth = 8;   // sub-steps per audio sample elsewhere in the first phase1Sec
+  int edgeLeadSamples = 2;         // StepWindow: fine samples before the falling trigger edge
   int edgeWindowSamples = 3;      // audio samples around each trigger edge that use the fine sub-steps
+  int flamWindowSamples = 2;       // samples after the rising edge on the flam sub-steps (flamEdges); 3 = the former window. 2: 14 V cells against NGSpice at 3 / 6 / 7 ms never worse (largest change +0.006, up to -0.39 points), 1 is worse (11.137)
   double phase1Sec = 0.008;
-  double loadG[2] = {0.0, 0.0};   // load conductance on node loadNode in the fine / smooth trigger-window mode (set before ConfigureFromRest)
+  double loadG[3] = {0.0, 0.0, 0.0};   // load conductance on node loadNode in the fine / smooth / flam trigger-window mode (set before ConfigureFromRest)
   double loadRhs = 0.0;           // source term of that load for the next step
   static constexpr double kRunawayVolt = 25.0;
+  static constexpr int kSmoothCap = 12;           // Newton iterations of a smooth step before the sample is taken on the fine sub-steps instead
+  static constexpr double kThetaSmooth = 0.52;   // theta of all steps except the fine trigger-edge mode
+  static constexpr double kDyShort = 1e-3;   // Newton update below this (V): the iteration ends with the linearised update (AdvanceFast); 1e-3 instead of 1e-5: cells unchanged, output within 8e-5 % of the peak, 9-13 % fewer Newton iterations (11.138)
   bool mStrict = false;             // set after ContinueFrom for the second attempt
+  bool mProbe = false;              // an attempt that is thrown away if it runs away: it stops at once (mLost) instead of calling the dense solver
   bool mLost = false;               // the solution ran away and could not be recovered since the last ContinueFrom
   int loadNode = -1;
   double mStepLoadG = 0.0;         // load conductance of the step being solved (for the fallback solver)
@@ -68,7 +77,7 @@ public:
   // A new trigger on a circuit that is in the state v (node voltages).
   void ContinueFrom(const double* v)
   {
-    mLost = false; mStrict = false;
+    mLost = false; mStrict = false; mPending = false;
     if (v != mV) std::memcpy(mV, v, sizeof(double) * mN);
     mTime = 0.0;
     mActive = true;
@@ -85,19 +94,46 @@ public:
     InitOld(mModes[0], mV, t); InitOld(mModes[3], mV, t);
   }
 
-  // One host sample of the trigger window with the sub-steps of the phase-1 modes; sink(fine) is called after every sub-step (State() is the state at its end).
+  void SetFlamSubsteps(int n) { if (n != phase1SubstepsFlam) { phase1SubstepsFlam = n; mFlamBuilt = false; } }
+  void EnsureFlamMode() { if (!mFlamBuilt) { BuildModes(4, 5); mFlamBuilt = true; } }
+
+  // One host sample of the trigger window with the sub-steps of the phase-1 modes; sink(kind: 0 fine, 1 smooth, 3 flam) is called after every sub-step (State() is the state at its end).
   template <class Pre, class Sink>
   void StepWindow(Pre&& pre, Sink&& sink)
   {
     // trigger low and settled: only the devices of the second phase stay nonlinear (accepted against NGSpice; switching at 4 ms or earlier is not)
-    if (mTime >= retrigLinearSec) { loadRhs = 0.0; if (mMode != 1) { mMode = 1; InitOld(mModes[1], mV, mTime); loadRhs = pre(2); } AdvanceFast(mModes[1]); loadRhs = 0.0; mTime += mModes[1].h; sink(false); return; }
+    if (mTime >= retrigLinearSec) { loadRhs = 0.0; if (mMode != 1) { mMode = 1; InitOld(mModes[1], mV, mTime); loadRhs = pre(2); } AdvanceFast(mModes[1]); loadRhs = 0.0; mTime += mModes[1].h; sink(1); return; }
+    if (mPending) { std::memcpy(mV, mNext, sizeof(mV)); mPending = false; loadRhs = pre(1); sink(1); return; }
     const double T = 1.0 / mSampleRate, w = edgeWindowSamples * T;
-    const bool fine = (mTime < w) || (std::fabs(mTime - triggerWidthSec) < w);
-    const int pm = fine ? 0 : 3;
+    const double wr = (flamEdges ? flamWindowSamples : edgeWindowSamples) * T;   // rising edge: with the flam sub-steps the fine window is flamWindowSamples long
+    const double wrr = wr - 0.5 * T;
+    const bool fine = (mTime < wrr) || (mTime > triggerWidthSec - edgeLeadSamples * T - 1e-9 && mTime < triggerWidthSec + w);
+    const int kind = !fine ? 1 : (flamEdges && mTime < wrr) ? 3 : 0, pm = kind == 1 ? 3 : kind == 3 ? 4 : 0;   // flam sub-steps only at the rising edge: the falling edge is accepted against NGSpice with the normal ones (14 V cells at 1 / 3 / 6 ms)
     Mode& md = mModes[pm];
     if (pm != mP1Mode) { const Mode& prev = mModes[mP1Mode]; for (int i = 0; i < md.k; ++i) { md.fold[i] = prev.fold[i]; md.Qold[i] = prev.Qold[i]; } mP1Mode = pm; }
-    const int sub = fine ? phase1Substeps : phase1SubstepsSmooth;
-    for (int s = 0; s < sub; ++s) { loadRhs = pre(fine ? 0 : 1); AdvanceFast(md); mTime += md.h; sink(fine); }
+    const int sub = kind == 1 ? phase1SubstepsSmooth : kind == 3 ? phase1SubstepsFlam : phase1Substeps;
+    const double lead = triggerWidthSec - edgeLeadSamples * T - 1e-9, end2 = mTime + 2.0 * T;
+    const bool room = !(end2 > lead && mTime <= lead) && end2 <= retrigLinearSec + 1e-9;
+    if (kind == 1 && room && !opAmpClamp)
+    {
+      Mode& m2 = mModes[5];
+      if (mP1Mode != 5) { for (int i = 0; i < m2.k; ++i) { m2.fold[i] = md.fold[i]; m2.Qold[i] = md.Qold[i]; } mP1Mode = 5; }
+      double prev[kMaxN]; std::memcpy(prev, mV, sizeof(prev));
+      loadRhs = pre(1); AdvanceFast(m2); mTime += m2.h; std::memcpy(mNext, mV, sizeof(mNext));
+      for (int i = 0; i < mN; ++i) mV[i] = 0.5 * (prev[i] + mNext[i]);
+      mPending = true; sink(1); return;
+    }
+    if (kind == 1 && sub == 1)
+    {
+      mCap = kSmoothCap; mRetry = false; loadRhs = pre(1); AdvanceFast(md); mCap = 0;
+      if (!mRetry) { mTime += md.h; sink(1); return; }
+      Mode& mf = mModes[0];
+      for (int i = 0; i < mf.k; ++i) { mf.fold[i] = md.fold[i]; mf.Qold[i] = md.Qold[i]; }
+      mP1Mode = 0;
+      for (int s = 0; s < phase1Substeps; ++s) { loadRhs = pre(0); AdvanceFast(mf); mTime += mf.h; sink(0); }
+      return;
+    }
+    for (int s = 0; s < sub; ++s) { loadRhs = pre(kind); AdvanceFast(md); mTime += md.h; sink(kind); }
   }
 
   void Trigger()
@@ -268,6 +304,7 @@ private:
 
   void BuildStatic()
   {
+    mKitN = MakeKit(Npn()); mKitP = MakeKit(Pnp());
     using namespace kickretrignet;
     std::memset(mG, 0, sizeof(mG)); std::memset(mC, 0, sizeof(mC));
     for (int i = 0; i < kNumNodes; ++i) { mIdx[i] = -1; mFixedKind[i] = 0; }
@@ -519,7 +556,7 @@ private:
   friend Dual operator*(Dual x, Dual y) { return {x.v * y.v, x.a * y.v + x.v * y.a, x.b * y.v + x.v * y.b}; }
   friend Dual operator/(Dual x, Dual y) { const double i = 1.0 / y.v; return {x.v * i, (x.a - x.v * i * y.a) * i, (x.b - x.v * i * y.b) * i}; }
   friend Dual operator*(double c, Dual x) { return {c * x.v, c * x.a, c * x.b}; }
-  friend Dual operator/(Dual x, double c) { return {x.v / c, x.a / c, x.b / c}; }
+  friend Dual operator/(Dual x, double c) { const double i = 1.0 / c; return {x.v * i, x.a * i, x.b * i}; }
   friend Dual operator+(Dual x, double c) { return {x.v + c, x.a, x.b}; }
   friend Dual operator+(double c, Dual x) { return {c + x.v, x.a, x.b}; }
   friend Dual operator-(Dual x, double c) { return {x.v - c, x.a, x.b}; }
@@ -534,35 +571,79 @@ private:
   static Dual DPow(Dual x, double p) { const double f = std::pow(x.v, p), df = p * f / x.v; return {f, df * x.a, df * x.b}; }
   static Dual DMax(Dual x, double c) { return x.v >= c ? x : DC(c); }
 
+  // Device kernels of the reduced solver with the constants of the two models computed once (reciprocals of the model parameters, depletion-charge constants): the same operations in the
+  // same order as the plain Dual expressions, without the divisions by run-time constants (bit-identical results)
+  struct JunctionK { double cj0, ivj, om, K, A0, A1, f3, fcvj, m2vj, fc2vj2; };
+  struct BjtKit { double is, ise, inf, inr, ine, ivaf, iikf, ibr, ibf, tf, tr, e40; JunctionK be, bc; };
+  BjtKit mKitN{}, mKitP{};
+  static JunctionK MakeJunction(double cj0, double vj, double m, double fc)
+  {
+    JunctionK j{}; j.cj0 = cj0; if (cj0 <= 0.0) return j;
+    const PowerPair& pp = Powers(m, fc); const double f1 = vj / (1.0 - m) * (1.0 - pp.lo), f2 = pp.hi;
+    j.ivj = 1.0 / vj; j.om = 1.0 - m; j.K = vj * cj0 / (1.0 - m); j.A0 = cj0 * f1; j.A1 = cj0 / f2; j.f3 = 1.0 - fc * (1.0 + m);
+    j.fcvj = fc * vj; j.m2vj = m / (2.0 * vj); j.fc2vj2 = fc * fc * vj * vj; return j;
+  }
+  static BjtKit MakeKit(const BjtModel& m)
+  {
+    BjtKit k{}; k.is = m.is; k.ise = m.ise; k.inf = 1.0 / (m.nf * kVt); k.inr = 1.0 / (m.nr * kVt); k.ine = 1.0 / (m.ne * kVt); k.ivaf = 1.0 / m.vaf; k.iikf = 1.0 / m.ikf;
+    k.ibr = 1.0 / m.br; k.ibf = 1.0 / m.bf; k.tf = m.tf; k.tr = m.tr; k.e40 = std::exp(40.0);
+    k.be = MakeJunction(m.cje, m.vje, m.mje, m.fc); k.bc = MakeJunction(m.cjc, m.vjc, m.mjc, m.fc); return k;
+  }
+  // is * (exp(x) - 1) with the linear continuation above 40, x = {xv, xa, xb}
+  static Dual ScaledExpM1(double is, double e40, double xv, double xa, double xb)
+  {
+    double e, de; if (xv > 40.0) { e = e40 * (1.0 + (xv - 40.0)); de = e40; } else { e = de = std::exp(xv); }
+    return {is * (e - 1.0), is * (de * xa), is * (de * xb)};
+  }
+
   struct BjtShared { Dual cbe, cbc, qb; };
   mutable BjtShared mBjtShared[24];
-  static void BjtCoreD(const BjtModel& m, Dual vbe, Dual vbc, Dual& ic, Dual& ib, BjtShared& sh)
+  void BjtCoreD(const BjtModel& m, Dual vbe, Dual vbc, Dual& ic, Dual& ib, BjtShared& sh) const
   {
-    const Dual cbe = m.is * (DExp(vbe / (m.nf * kVt)) - 1.0);
-    const Dual cbc = m.is * (DExp(vbc / (m.nr * kVt)) - 1.0);
-    const Dual ile = m.ise * (DExp(vbe / (m.ne * kVt)) - 1.0);
-    const Dual q1 = DC(1.0) / DMax(1.0 - vbc / m.vaf, 0.05);
-    const Dual q2 = DMax(cbe, 0.0) / m.ikf;
-    const Dual qb = 0.5 * (q1 * (1.0 + DSqrt(1.0 + 4.0 * q2)));
-    ic = (cbe - cbc) / qb - cbc / m.br;
-    ib = cbe / m.bf + ile + cbc / m.br;
+    const BjtKit& k = (&m == &Npn()) ? mKitN : mKitP;
+    const Dual cbe = ScaledExpM1(k.is, k.e40, vbe.v * k.inf, vbe.a * k.inf, vbe.b * k.inf);
+    const Dual cbc = ScaledExpM1(k.is, k.e40, vbc.v * k.inr, vbc.a * k.inr, vbc.b * k.inr);
+    const Dual ile = ScaledExpM1(k.ise, k.e40, vbe.v * k.ine, vbe.a * k.ine, vbe.b * k.ine);
+    // q1 = 1 / max(1 - vbc / vaf, 0.05)
+    const double yv = 1.0 - vbc.v * k.ivaf, ya = -(vbc.a * k.ivaf), yb = -(vbc.b * k.ivaf);
+    const bool yok = yv >= 0.05; const double mv = yok ? yv : 0.05, ma = yok ? ya : 0.0, mb = yok ? yb : 0.0;
+    const double i1 = 1.0 / mv; const Dual q1 = {1.0 * i1, (0.0 - 1.0 * i1 * ma) * i1, (0.0 - 1.0 * i1 * mb) * i1};
+    // q2 = max(cbe, 0) / ikf
+    const bool cp = cbe.v >= 0.0; const double q2v = cp ? cbe.v * k.iikf : 0.0 * k.iikf, q2a = cp ? cbe.a * k.iikf : 0.0 * k.iikf, q2b = cp ? cbe.b * k.iikf : 0.0 * k.iikf;
+    // qb = 0.5 * (q1 * (1 + sqrt(1 + 4 q2)))
+    const double sx = 1.0 + 4.0 * q2v, sxa = 4.0 * q2a, sxb = 4.0 * q2b; const double sq = std::sqrt(sx), sqa = 0.5 * sxa / sq, sqb = 0.5 * sxb / sq;
+    const double wv = 1.0 + sq, wa = sqa, wb = sqb;
+    const Dual qb = {0.5 * (q1.v * wv), 0.5 * (q1.a * wv + q1.v * wa), 0.5 * (q1.b * wv + q1.v * wb)};
+    // ic = (cbe - cbc) / qb - cbc / br; ib = cbe / bf + ile + cbc / br
+    const double xv = cbe.v - cbc.v, xa = cbe.a - cbc.a, xb = cbe.b - cbc.b; const double i2 = 1.0 / qb.v;
+    ic = {xv * i2 - cbc.v * k.ibr, (xa - xv * i2 * qb.a) * i2 - cbc.a * k.ibr, (xb - xv * i2 * qb.b) * i2 - cbc.b * k.ibr};
+    ib = {cbe.v * k.ibf + ile.v + cbc.v * k.ibr, cbe.a * k.ibf + ile.a + cbc.a * k.ibr, cbe.b * k.ibf + ile.b + cbc.b * k.ibr};
     sh.cbe = cbe; sh.cbc = cbc; sh.qb = qb;
   }
 
-  static Dual DepletionChargeD(Dual v, double cj0, double vj, double m, double fc)
+  static Dual DepletionChargeD(Dual v, const JunctionK& j)
   {
-    if (cj0 <= 0.0) return DC(0.0);
-    if (v.v < fc * vj) return (vj * cj0 / (1.0 - m)) * (1.0 - DPow(1.0 - v / vj, 1.0 - m));
-    const PowerPair& pp = Powers(m, fc); const double f1 = vj / (1.0 - m) * (1.0 - pp.lo);
-    const double f2 = pp.hi, f3 = 1.0 - fc * (1.0 + m);
-    return cj0 * f1 + (cj0 / f2) * (f3 * (v - fc * vj) + (m / (2.0 * vj)) * (v * v - fc * fc * vj * vj));
+    if (j.cj0 <= 0.0) return DC(0.0);
+    if (v.v < j.fcvj)
+    {
+      const double xv = 1.0 - v.v * j.ivj, xa = -(v.a * j.ivj), xb = -(v.b * j.ivj);
+      const double f = std::pow(xv, j.om), df = j.om * f / xv;
+      return {j.K * (1.0 - f), j.K * (-(df * xa)), j.K * (-(df * xb))};
+    }
+    const double a = v.v - j.fcvj, vv = v.v * v.v, vva = v.a * v.v + v.v * v.a, vvb = v.b * v.v + v.v * v.b;
+    const double sv = j.f3 * a + j.m2vj * (vv - j.fc2vj2), sa = j.f3 * v.a + j.m2vj * vva, sb = j.f3 * v.b + j.m2vj * vvb;
+    return {j.A0 + j.A1 * sv, j.A1 * sa, j.A1 * sb};
   }
 
-  static void BjtChargesD(const BjtModel& m, Dual vbe, Dual vbc, Dual& qbe, Dual& qbc, const BjtShared& sh)
+  void BjtChargesD(const BjtModel& m, Dual vbe, Dual vbc, Dual& qbe, Dual& qbc, const BjtShared& sh) const
   {
+    const BjtKit& k = (&m == &Npn()) ? mKitN : mKitP;
     const Dual& cbe = sh.cbe; const Dual& cbc = sh.cbc; const Dual& qb = sh.qb;
-    qbe = m.tf * (DMax(cbe, 0.0) / qb) + DepletionChargeD(vbe, m.cje, m.vje, m.mje, m.fc);
-    qbc = m.tr * cbc + DepletionChargeD(vbc, m.cjc, m.vjc, m.mjc, m.fc);
+    const bool cp = cbe.v >= 0.0; const double xv = cp ? cbe.v : 0.0, xa = cp ? cbe.a : 0.0, xb = cp ? cbe.b : 0.0; const double i = 1.0 / qb.v;
+    const Dual dq = {xv * i, (xa - xv * i * qb.a) * i, (xb - xv * i * qb.b) * i};
+    const Dual de = DepletionChargeD(vbe, k.be), dc = DepletionChargeD(vbc, k.bc);
+    qbe = {k.tf * dq.v + de.v, k.tf * dq.a + de.a, k.tf * dq.b + de.b};
+    qbc = {k.tr * cbc.v + dc.v, k.tr * cbc.a + dc.a, k.tr * cbc.b + dc.b};
   }
 
   void ClearBlock(double (*A)[kMaxN], const int* zS, int zk) const
@@ -620,9 +701,12 @@ private:
       if (opAmpClamp)    // output swing limit of the uPC4558_V3 model: DCLAMP diodes (Is 1e-20, N 1) from n1 to (VCC - 1.61 V) / (VEE + 1.61 V)
       {
         const double vt = kVt, is = 1e-20, lim = kOaClampV; const double x1 = v[o.n1];
-        const double eh = LimExp((x1 - lim) / vt), el = LimExp((-lim - x1) / vt);
-        f[o.n1] += is * (eh - 1.0) - is * (el - 1.0);
-        if (wantJ) J[o.n1][o.n1] += is * (eh + el) / vt;
+        if (!(x1 - lim < -1.0 && -lim - x1 < -1.0))   // inside the limits by more than 1 V both diode currents cancel exactly (exp < 2e-17: exp - 1 = -1)
+        {
+          const double eh = LimExp((x1 - lim) / vt), el = LimExp((-lim - x1) / vt);
+          f[o.n1] += is * (eh - 1.0) - is * (el - 1.0);
+          if (wantJ) J[o.n1][o.n1] += is * (eh + el) / vt;
+        }
       }
       if (wantJ)
       {
@@ -713,12 +797,14 @@ private:
     int S[kMaxN]; int k;
     double AinvS[kMaxN][kMaxN];  // AinvS[i][j] = (A^-1)[i][S[j]]
     double M[kMaxN][kMaxN];      // M[i][j]     = (A^-1)[S[i]][S[j]]
+    double Minv[kMaxN][kMaxN];   // inverse of M: the Newton system in the form Minv y + g(y) - Minv base
     double fold[kMaxN], Qold[kMaxN];
+    double th[kMaxN];            // theta per row: 0.5 trapezoid, kThetaSmooth in all other modes
   };
-  Mode mModes[4];
+  Mode mModes[6];
   // Per-instance scratch matrices. Engines run concurrently (audio thread, bake threads), so nothing here may be static.
   double mScrG[kMaxN][kMaxN], mScrC[kMaxN][kMaxN], mScrJL[kMaxN][kMaxN], mScrCjL[kMaxN][kMaxN];
-  mutable double mScrJr[kMaxN][kMaxN], mScrJg[kMaxN][kMaxN], mScrJ[kMaxN][kMaxN], mScrCj[kMaxN][kMaxN];
+  mutable double mScrJ[kMaxN][kMaxN], mScrCj[kMaxN][kMaxN];
   int mMode = 0;
   double mForceConst[kMaxN]; bool mForceConstValid = false;
   int mP1Mode = 0; // which trigger-phase mode (0 fine, 3 coarse) carried the last step
@@ -744,15 +830,20 @@ private:
     return -1;
   }
 
-  void BuildModes()
+  int mCap = 0; bool mRetry = false;
+  bool mFlamBuilt = false;
+  bool mPending = false; double mNext[20] = {};
+  void BuildModes(int mFirst = 0, int mEnd = 6)
   {
+    if (mFirst == 0) mFlamBuilt = false;
     const double T = 1.0 / mSampleRate;
     double (&G)[kMaxN][kMaxN] = mScrG; double (&C)[kMaxN][kMaxN] = mScrC; double (&JL)[kMaxN][kMaxN] = mScrJL; double (&CjL)[kMaxN][kMaxN] = mScrCjL;
-    for (int m = 0; m < 4; ++m)
+    for (int m = mFirst; m < mEnd; ++m)
     {
+      if (m == 4 && mFirst == 0) continue;   // flam mode: EnsureFlamMode()
       Mode& md = mModes[m];
-      const bool trig = (m == 0 || m == 3);
-      md.h = (m == 0) ? T / phase1Substeps : (m == 3) ? T / std::max(1, phase1SubstepsSmooth) : T;
+      const bool trig = (m == 0 || m == 3 || m == 4 || m == 5);
+      md.h = (m == 5) ? 2.0 * T : (m == 4) ? T / phase1SubstepsFlam : (m == 0) ? T / phase1Substeps : (m == 3) ? T / std::max(1, phase1SubstepsSmooth) : T;
       for (int k = 0; k < 24; ++k) md.devMask[k] = trig;
       md.oaOn = trig;
       if (m == 1 && phase2AllNonlinear) { for (int k = 0; k < 24; ++k) md.devMask[k] = true; md.oaOn = true; }
@@ -774,9 +865,10 @@ private:
           md.c0[i] = fL[i] - jv;
         }
       }
+      for (int i = 0; i < mN; ++i) md.th[i] = (m != 0 && i != mOpN1[0] && i != mOpN1[1]) ? kThetaSmooth : 0.5;   // fine trigger-edge mode and the op-amp nodes: trapezoid
       for (int i = 0; i < mN; ++i) for (int j = 0; j < mN; ++j)
-      { md.lu[i][j] = C[i][j] / md.h + 0.5 * G[i][j]; md.B[i][j] = C[i][j] / md.h - 0.5 * G[i][j]; }
-      if (trig && loadNode >= 0) md.lu[loadNode][loadNode] += 0.5 * loadG[m == 0 ? 0 : 1];
+      { md.lu[i][j] = C[i][j] / md.h + md.th[i] * G[i][j]; md.B[i][j] = C[i][j] / md.h - (1.0 - md.th[i]) * G[i][j]; }
+      if (trig && loadNode >= 0) md.lu[loadNode][loadNode] += 0.5 * loadG[m == 0 ? 0 : m == 4 ? 2 : 1];
       LuFactor(md.lu, md.piv, mN);
       // nonlinear node set S: terminals of active devices (+ op-amp inputs and internal node when nonlinear)
       bool inS[kMaxN] = {false};
@@ -791,6 +883,18 @@ private:
         for (int i = 0; i < mN; ++i) md.AinvS[i][j] = col[i];
       }
       for (int i = 0; i < md.k; ++i) for (int j = 0; j < md.k; ++j) md.M[i][j] = md.AinvS[md.S[i]][j];
+      {
+        const int kk = md.k; double W[kMaxN][2 * kMaxN];
+        for (int i = 0; i < kk; ++i) for (int j = 0; j < kk; ++j) { W[i][j] = md.M[i][j]; W[i][kk + j] = i == j ? 1.0 : 0.0; }
+        for (int c = 0; c < kk; ++c)
+        {
+          int p = c; for (int r = c + 1; r < kk; ++r) if (std::fabs(W[r][c]) > std::fabs(W[p][c])) p = r;
+          if (p != c) for (int j = 0; j < 2 * kk; ++j) std::swap(W[c][j], W[p][j]);
+          const double d = 1.0 / W[c][c]; for (int j = 0; j < 2 * kk; ++j) W[c][j] *= d;
+          for (int r = 0; r < kk; ++r) if (r != c) { const double f = W[r][c]; if (f != 0.0) for (int j = 0; j < 2 * kk; ++j) W[r][j] -= f * W[c][j]; }
+        }
+        for (int i = 0; i < kk; ++i) for (int j = 0; j < kk; ++j) md.Minv[i][j] = W[i][kk + j];
+      }
     }
   }
 
@@ -833,7 +937,7 @@ private:
   void AdvanceFast(Mode& md)
   {
     if (mLost) return;
-    const double h = md.h;
+    const double h = md.h, ih = 1.0 / h;
     double b0[kMaxN], b1[kMaxN], rhs[kMaxN], base[kMaxN], v1[kMaxN];
     const double tConst = triggerWidthSec + 4e-6; // trigger low from here on: the forcing no longer changes
     if (mTime >= tConst)
@@ -843,15 +947,15 @@ private:
     }
     else { Forcing(mTime, b0); Forcing(mTime + h, b1); }
     double bv[kMaxN]; RowSums(md.B, mN, mV, mN, bv);
-    for (int i = 0; i < mN; ++i) rhs[i] = bv[i] + 0.5 * (b0[i] + b1[i]) - md.c0[i];
-    mStepLoadG = loadNode < 0 ? 0.0 : (&md == &mModes[0]) ? loadG[0] : (&md == &mModes[3]) ? loadG[1] : 0.0;
+    for (int i = 0; i < mN; ++i) rhs[i] = bv[i] + (1.0 - md.th[i]) * b0[i] + md.th[i] * b1[i] - md.c0[i];
+    mStepLoadG = loadNode < 0 ? 0.0 : (&md == &mModes[0]) ? loadG[0] : (&md == &mModes[3] || &md == &mModes[5]) ? loadG[1] : (&md == &mModes[4]) ? loadG[2] : 0.0;
     if (loadNode >= 0) rhs[loadNode] += loadRhs;
-    for (int i = 0; i < md.k; ++i) rhs[md.S[i]] += md.Qold[i] / h - 0.5 * md.fold[i];
+    for (int i = 0; i < md.k; ++i) rhs[md.S[i]] += md.Qold[i] * ih - (1.0 - md.th[md.S[i]]) * md.fold[i];
     for (int i = 0; i < mN; ++i) base[i] = rhs[i];
     LuSolve(md.lu, md.piv, base, mN);
     const int k = md.k;
     double y[kMaxN], g[kMaxN], f[kMaxN], Q[kMaxN], r[kMaxN], vt[kMaxN], dy[kMaxN], yt[kMaxN], gt[kMaxN], rt[kMaxN];
-    double (&Jr)[kMaxN][kMaxN] = mScrJr; double (&Jg)[kMaxN][kMaxN] = mScrJg; double (&J)[kMaxN][kMaxN] = mScrJ; double (&Cj)[kMaxN][kMaxN] = mScrCj;
+    double (&J)[kMaxN][kMaxN] = mScrJ; double (&Cj)[kMaxN][kMaxN] = mScrCj;
     for (int i = 0; i < k; ++i) y[i] = mV[md.S[i]];
 
     // residual r(y) = y + M g(y) - base[S]; J and Cj are left at the evaluation point
@@ -859,7 +963,7 @@ private:
       for (int i = 0; i < mN; ++i) vt[i] = base[i];
       for (int i = 0; i < k; ++i) vt[md.S[i]] = yy[i];
       NonlinearA(vt, mTime + h, f, J, true, md.devMask, md.oaOn, md.S, k); ChargesA(vt, mTime + h, Q, Cj, true, md.devMask, md.S, k);
-      for (int i = 0; i < k; ++i) gg[i] = Q[md.S[i]] / h + 0.5 * f[md.S[i]];
+      for (int i = 0; i < k; ++i) gg[i] = Q[md.S[i]] * ih + md.th[md.S[i]] * f[md.S[i]];
       double nrm = 0.0, mg[kMaxN]; RowSums(md.M, k, gg, k, mg);
       for (int i = 0; i < k; ++i)
       {
@@ -870,34 +974,28 @@ private:
 
     ++statSteps; bool converged = false;
     double rn = evaluate(y, g, r);
-    for (int it = 0; it < 60; ++it)
+    for (int it = 0; it < (mCap ? mCap : 60); ++it)
     {
       ++statNewton;
       if (rn < 1e-7) { converged = true; break; }
-      // Jr = I + M * Jg with the (sparse) Jg = Cj/h + J/2 restricted to S
-      int nzRow[kMaxN][kMaxN], nzCount[kMaxN];
-      for (int j = 0; j < k; ++j)
+      // (Minv + Jg) dy = -Minv r with Jg = Cj/h + J/2 restricted to S: the same Newton step as Jr dy = -r with Jr = I + M Jg, without the matrix product
+      double A2[kMaxN][kMaxN], rp[kMaxN];
+      for (int i = 0; i < k; ++i) for (int j = 0; j < k; ++j) A2[i][j] = md.Minv[i][j] + Cj[md.S[i]][md.S[j]] * ih + md.th[md.S[i]] * J[md.S[i]][md.S[j]];
+      RowSums(md.Minv, k, r, k, rp); for (int i = 0; i < k; ++i) dy[i] = -rp[i];
+      if (!SolveDense(A2, dy, k)) break;
       {
-        nzCount[j] = 0;
-        for (int l = 0; l < k; ++l)
-        {
-          const double v = Cj[md.S[l]][md.S[j]] / h + 0.5 * J[md.S[l]][md.S[j]];
-          Jg[l][j] = v; if (v != 0.0) nzRow[j][nzCount[j]++] = l;
+        double dyMax = 0.0; for (int i = 0; i < k; ++i) dyMax = std::max(dyMax, std::fabs(dy[i]));
+        if (dyMax < kDyShort)
+        {   // converged by the size of the update: the last update is taken with the linearisation (f, Q, g at the new point) instead of one more evaluation (same result to 1e-9 V, one evaluation less per step)
+          for (int i = 0; i < k; ++i)
+          {
+            double sf = 0.0, sq = 0.0; for (int j = 0; j < k; ++j) { sf += J[md.S[i]][md.S[j]] * dy[j]; sq += Cj[md.S[i]][md.S[j]] * dy[j]; }
+            f[md.S[i]] += sf; Q[md.S[i]] += sq; g[i] = Q[md.S[i]] * ih + md.th[md.S[i]] * f[md.S[i]];
+          }
+          for (int i = 0; i < k; ++i) y[i] += dy[i];
+          converged = true; break;
         }
       }
-      for (int j = 0; j < k; ++j)
-      {
-        int i = 0;
-        for (; i + 3 < k; i += 4)
-        {
-          double s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
-          for (int q = 0; q < nzCount[j]; ++q) { const int l = nzRow[j][q]; const double v = Jg[l][j]; s0 += md.M[i][l] * v; s1 += md.M[i + 1][l] * v; s2 += md.M[i + 2][l] * v; s3 += md.M[i + 3][l] * v; }
-          Jr[i][j] = s0 + (i == j ? 1.0 : 0.0); Jr[i + 1][j] = s1 + (i + 1 == j ? 1.0 : 0.0); Jr[i + 2][j] = s2 + (i + 2 == j ? 1.0 : 0.0); Jr[i + 3][j] = s3 + (i + 3 == j ? 1.0 : 0.0);
-        }
-        for (; i < k; ++i) { double sum = 0.0; for (int q = 0; q < nzCount[j]; ++q) { const int l = nzRow[j][q]; sum += md.M[i][l] * Jg[l][j]; } Jr[i][j] = sum + (i == j ? 1.0 : 0.0); }
-      }
-      for (int i = 0; i < k; ++i) dy[i] = -r[i];
-      if (!SolveDense(Jr, dy, k)) break;
       double alpha = 1.0;
       for (int i = 0; i < k; ++i)
       {
@@ -915,8 +1013,10 @@ private:
       for (int i = 0; i < k; ++i) { y[i] = yt[i]; g[i] = gt[i]; r[i] = rt[i]; }
       rn = rnNew;
     }
+    if (mCap && !converged) { mRetry = true; return; }   // nothing of the step is taken over
     bool runaway = false;
     if (!converged) for (int i = 0; i < mN && !runaway; ++i) { double x = base[i]; for (int j = 0; j < k; ++j) x -= md.AinvS[i][j] * g[j]; runaway = !(std::fabs(x) < kRunawayVolt); }
+    if (runaway && mProbe) { mLost = true; return; }
     if ((runaway || (mStrict && !converged)) && refFallback)
     {   // the reduced iteration did not converge: take this step with the dense reference solver (the full nonlinear system, 40 Newton iterations, same trapezoid rule) from the unchanged
         // state mV, then refresh the nonlinear memory of the mode (f and Q of its devices at the new state). Steps that converge at once never get here (bit-identical).

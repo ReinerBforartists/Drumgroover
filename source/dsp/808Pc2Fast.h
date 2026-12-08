@@ -204,7 +204,7 @@ class Pc2Fast808
 public:
   struct Knobs { double vr1 = 0.5, vr2 = 0.5, vr3 = 0.5, vr18 = 0.5, vr19 = 0.5, vr20 = 0.5, tm5 = 0.5; int sw2 = 1, sw3 = 1; };
   // optional start state (engine comparisons): E, VCO x / direction, LFO l / direction, coupling capacitor
-  struct StartState { double E, x, l, vcap; int vdir, ldir; bool slow = false; double vc = 0, y = 0, n385 = 0, q[5] = {}; };   // slow: output stage and Q22 ladder given too
+  struct StartState { double E, x, l, vcap; int vdir, ldir; };
 
   Pc2Fast808() { Tables(); SetSampleRate(48000.0); }
 
@@ -237,8 +237,7 @@ public:
     mE = mERest; mHold = 0.0; mWasIdle = false; mIdleRunning = true; mAttacking = true; mI = 0;
     mX = (Rnd() * 2 - 1) * 7.1; mVdir = Rnd() < 0.5 ? 1 : -1; mL = (Rnd() * 2 - 1) * 6.6; mLdir = Rnd() < 0.5 ? 1 : -1;
     mVcap = mSnapVcap; mVc = mSnapVc; mY = mYPrev = mSnapY; mYo = mSnapY * 0.857; mN385 = 0.0; mQ22 = Q22Transient(); mQ22.eOld = mERest;
-    if (st) { mE = st->E; mX = st->x; mVdir = st->vdir; mL = st->l; mLdir = st->ldir; if (st->vcap == st->vcap) mVcap = st->vcap;
-      if (st->slow) { mVc = st->vc; mY = mYPrev = st->y; mYo = st->y * 0.857; mN385 = st->n385; for (int i = 0; i < 5; ++i) mQ22.u[i] = st->q[i]; mQ22.eOld = st->E; } }   // vcap NaN: the steady state
+    if (st) { mE = st->E; mX = st->x; mVdir = st->vdir; mL = st->l; mLdir = st->ldir; if (st->vcap == st->vcap) mVcap = st->vcap; }   // vcap NaN: the steady state
     mEt = AccentTarget(accentVolt); mOldRise = accentVolt <= 4.09 + 1e-9;
     mTTrig = 0.0; mTRise = 0.0; mHpFirst = true; mHpX1 = mHpY1 = 0.0; mActive = true; return true;
   }
@@ -335,14 +334,18 @@ inline double Pc2Fast808::Step()
   if (!mActive) return 0.0;
   const Tabs& T = Tables(); const double dt = mDt, t = mI * dt;
   const bool sw2 = mK.sw2 != 0, sw3 = mK.sw3 != 0;
-  if (mAttacking && t - mTRise < 2e-3 && mE < mEt)
+  if (mAttacking && t - mTTrig < 2e-3 && mE < mEt)
   {   // attack: the engine's rise of E after the trigger (concave, the same for every accent) up to the accent target; engine samples at 48 kHz, linear in time between them and beyond the last one
     const double pos = (t + dt - mTRise) / kRiseDt;   // the first sample is at one sample period after the trigger
     // the velocity range (accent <= 4.09 V) keeps the linear continuation of the first 29 samples it was calibrated with, the accents above use the tabulated rise up to 2 ms
     const int i0 = std::min((int)pos, mOldRise ? 28 : kRiseN - 2); const double rise = pos < 1.0 ? kRise[0] * pos : kRise[i0 - 1] + (kRise[i0] - kRise[i0 - 1]) * (pos - i0);
     mE = std::min(mERest + rise, mEt); mAttacking = mE < mEt;
   }
-  else { mAttacking = false; mE = mERest + (mE - mERest) * mDecay; }
+  else
+  {   // while the 2 ms trigger lasts the capacitor does not fall below the level the trigger stage drives it to (short decay settings would otherwise discharge it)
+    mAttacking = false; mE = mERest + (mE - mERest) * mDecay;
+    if (t - mTTrig < 2e-3) mE = std::max(mE, mEt - 0.07);
+  }
   const double sinceTrig = t - mTTrig;
   const bool idle = !mAttacking && mE < kIdleE && sinceTrig > kIdleAfter;   // inaudible tail: oscillators and OTA are not run, the stage is updated at 1/64 rate
   double v394 = 0;

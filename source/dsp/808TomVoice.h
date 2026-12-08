@@ -30,6 +30,8 @@ class TomVoice808 final : public DrumVoice
 public:
   enum class Articulation { Center, RimShot, RimOnly };
 
+  TomVoice808() { mModel.lazyRing = true; }   // the ring-stage table rows are expanded while they are read (the first block of a hit costs only what that block needs)
+
   // Which circuit this instance is (set once per pool): sheet 0 = LT, 1 = MT, 2 = HT; conga = switch in the Conga position.
   int sheet = 0;
   bool conga = false;

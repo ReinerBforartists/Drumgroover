@@ -4212,19 +4212,7 @@ void DrumGroover::TriggerInstrument(const dgg::InstrumentDef& inst, double veloc
       if (inst.isMute)   // a mute hit chokes the crash of its cymbal
         ForEachCymbalPool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (d.cymbalPos == inst.cymbalPos && !d.isMute) pool.ChokeAll(); });
       break;
-    case dgg::EngineKind::HiHat:
-      // One open and one closed circuit: every sounding hit of the family, of any articulation, is taken over by this one. Exception (open circuit): a weaker accent under a still higher envelope has no effect.
-      if (dgg::StrEq(inst.circuitFamily, "Open"))
-      {
-        bool outlasted = false;
-        ForEachHiHatPool([&outlasted, accent01](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, "Open") && pool.AnyOutlasts(accent01)) outlasted = true; });
-        if (outlasted) break;
-      }
-      ForEachHiHatPool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, inst.circuitFamily)) pool.RetireAll(); });
-      mHiHatPools[inst.poolSlot].SetNextGain(gain); mHiHatPools[inst.poolSlot].SetNextAccent(accent01); mHiHatPools[inst.poolSlot].Trigger(velocity01);
-      if (dgg::StrEq(inst.circuitFamily, "Closed"))   // a closed hit chokes every open hi-hat
-        ForEachHiHatPool([](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, "Open")) pool.ChokeAll(); });
-      break;
+    case dgg::EngineKind::HiHat: mHiHatCircuit.Trigger(mHiHatPools, inst, velocity01, gain, accent01); break;
     case dgg::EngineKind::Kick:
       mKickPools[inst.poolSlot].SetNextGain(gain); mKickPools[inst.poolSlot].SetNextAccent(accent01); mKickPools[inst.poolSlot].Trigger(velocity01);
       break;
@@ -4355,6 +4343,7 @@ void DrumGroover::OnReset()
   for (auto& p : mSnareSdPools) p.SetSampleRate(sr);
   for (auto& p : mSnareRmPools) p.SetSampleRate(sr);
   for (auto& p : mHiHatPools) p.SetSampleRate(sr);
+  mHiHatCircuit.Reset();
   for (auto& p : mCymbalPools) p.SetSampleRate(sr);
   for (auto& p : mRidePools) p.SetSampleRate(sr);
   for (auto& pool : mTomPools) pool.SetSampleRate(sr);
@@ -4692,6 +4681,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
             v.Process(chanBuf[v.TargetChannel()].data() + pos, segLen);
           }
         }
+        mHiHatCircuit.Advance(segLen / GetSampleRate());
       }
 
       pos = nextOffset;

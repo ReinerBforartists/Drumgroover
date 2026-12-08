@@ -136,7 +136,8 @@ public:
       }
       return mxr;
     };
-    for (int it = 0; it < 40; ++it)
+    if (mLimit) { double base0[N]; for (int i = 0; i < N; ++i) base0[i] = gv0[i] + f0[i] - b0[i]; conv = StepLimited(h, vf0, vf1, base0, b0, b1, dq, v1); }
+    for (int it = 0; it < 40 && !conv; ++it)
     {
       Devices(v1, vf1, f1, Jd);
       double mx = 0.0;
@@ -164,7 +165,122 @@ public:
     return conv;
   }
 
+  // Junction limiting as in SPICE: the devices are evaluated at limited junction voltages and linearised from there to the node voltages. Without it a Newton step of a feed-forward transistor chain whose
+  // inner nodes carry no capacitance asks for hundreds of volts and a common step factor stalls the whole network.
+  static double PnjLim(double vn, double vo, double vt, double vc, bool& lim)
+  {
+    if (!(vn > vc && std::fabs(vn - vo) > 2.0 * vt)) return vn;
+    lim = true;
+    if (vo > 0.0) { const double a = 1.0 + (vn - vo) / vt; return a > 0.0 ? vo + vt * std::log(a) : vc; }
+    return vt * std::log(vn / vt);
+  }
+  static void Junctions(const double* v, const double* vf, double (*vj)[2])
+  {
+    for (int k = 0; k < M::kNumDev; ++k)
+    {
+      const double va = Term(v, vf, M::kDev[k][0]), vb = Term(v, vf, M::kDev[k][1]);
+      if (M::kDevType[k] == 'D') { vj[k][0] = va - vb; vj[k][1] = 0.0; continue; }
+      const double s = (M::kDevType[k] == 'N') ? 1.0 : -1.0, ve = Term(v, vf, M::kDev[k][2]);
+      vj[k][0] = s * (vb - ve); vj[k][1] = s * (vb - va);
+    }
+  }
+  // whether DevicesLim would limit any junction at v; if not, vj follows v and the caller may use its plain device code
+  static bool NeedsLim(const double* v, const double* vf, double (*vj)[2])
+  {
+    using namespace detail;
+    static const double vtD = kDiodeN * kVt, vcD = vtD * std::log(vtD / (1.41421356 * kDiodeIs));
+    static const double vtN = Npn().nf * kVt, vcN = vtN * std::log(vtN / (1.41421356 * Npn().is)), vtP = Pnp().nf * kVt, vcP = vtP * std::log(vtP / (1.41421356 * Pnp().is));
+    static const double wtN = Npn().nr * kVt, wcN = wtN * std::log(wtN / (1.41421356 * Npn().is)), wtP = Pnp().nr * kVt, wcP = wtP * std::log(wtP / (1.41421356 * Pnp().is));
+    double now[M::kNumDev][2]; Junctions(v, vf, now); bool lim = false;
+    for (int k = 0; k < M::kNumDev; ++k)
+    {
+      const char t = M::kDevType[k];
+      PnjLim(now[k][0], vj[k][0], t == 'D' ? vtD : t == 'N' ? vtN : vtP, t == 'D' ? vcD : t == 'N' ? vcN : vcP, lim);
+      if (t != 'D') PnjLim(now[k][1], vj[k][1], t == 'N' ? wtN : wtP, t == 'N' ? wcN : wcP, lim);
+    }
+    if (!lim) for (int k = 0; k < M::kNumDev; ++k) { vj[k][0] = now[k][0]; vj[k][1] = now[k][1]; }
+    return lim;
+  }
+  // true: at least one junction was limited (the iterate is not a solution yet)
+  static bool DevicesLim(const double* v, const double* vf, double (*vj)[2], double* f, double (*J)[N])
+  {
+    using namespace detail;
+    bool lim = false;
+    for (int i = 0; i < N; ++i) { f[i] = 0.0; for (int j = 0; j < N; ++j) J[i][j] = 0.0; }
+    for (int k = 0; k < M::kNumDev; ++k)
+    {
+      const int ta = M::kDev[k][0], tb = M::kDev[k][1], tc = M::kDev[k][2];
+      const double va = Term(v, vf, ta), vb = Term(v, vf, tb);
+      if (M::kDevType[k] == 'D')
+      {
+        const double vt = kDiodeN * kVt, vd = va - vb, vl = PnjLim(vd, vj[k][0], vt, vt * std::log(vt / (1.41421356 * kDiodeIs)), lim); vj[k][0] = vl;
+        double de; const double e = LimExp(vl / vt, de); const double gd = kDiodeIs * de / vt, id = kDiodeIs * (e - 1.0) + gd * (vd - vl);
+        if (ta >= 0) { f[ta] += id; J[ta][ta] += gd; if (tb >= 0) J[ta][tb] -= gd; }
+        if (tb >= 0) { f[tb] -= id; J[tb][tb] += gd; if (ta >= 0) J[tb][ta] -= gd; }
+        continue;
+      }
+      const double s = (M::kDevType[k] == 'N') ? 1.0 : -1.0; const BjtModel& m = (M::kDevType[k] == 'N') ? Npn() : Pnp();
+      const double ve = Term(v, vf, tc), x = s * (vb - ve), y = s * (vb - va), vte = m.nf * kVt, vtc = m.nr * kVt;
+      const double xl = PnjLim(x, vj[k][0], vte, vte * std::log(vte / (1.41421356 * m.is)), lim), yl = PnjLim(y, vj[k][1], vtc, vtc * std::log(vtc / (1.41421356 * m.is)), lim);
+      vj[k][0] = xl; vj[k][1] = yl;
+      const BjtI c = Bjt(m, xl, yl);
+      const double Ic = s * (c.ic + c.icx * (x - xl) + c.icy * (y - yl)), Ib = s * (c.ib + c.ibx * (x - xl) + c.iby * (y - yl)), Ie = -(Ic + Ib);
+      const int ix[3] = {ta, tb, tc}; const double cur[3] = {Ic, Ib, Ie};
+      for (int q = 0; q < 3; ++q) if (ix[q] >= 0) f[ix[q]] += cur[q];
+      const double dIc[3] = {-c.icy, c.icx + c.icy, -c.icx}, dIb[3] = {-c.iby, c.ibx + c.iby, -c.ibx};
+      for (int p = 0; p < 3; ++p)
+      {
+        if (ix[p] < 0) continue;
+        const double dcur[3] = {dIc[p], dIb[p], -(dIc[p] + dIb[p])};
+        for (int q = 0; q < 3; ++q) if (ix[q] >= 0) J[ix[q]][ix[p]] += dcur[q];
+      }
+    }
+    return lim;
+  }
+  bool mLimit = false;   // junction-limited Newton in Step (set by the owner of the network)
+
 private:
+  // Step equation solved with junction limiting; the source values move from vf0 to vf1 in one stage, in smaller stages only if a stage does not converge. base0 = gv0 + f0 - b0 of the start state.
+  bool StepLimited(double h, const double* vf0, const double* vf1, const double* base0, const double* b0, const double* b1, const double* dq, double* out)
+  {
+    using namespace detail;
+    double v[N]; for (int i = 0; i < N; ++i) v[i] = mV[i];
+    double vj[M::kNumDev][2], vjs[M::kNumDev][2]; Junctions(mV, vf0, vj);
+    double lam = 0.0, dl = 1.0; int used = 0;
+    while (lam < 1.0)
+    {
+      const double next = std::min(1.0, lam + dl);
+      double vf[kKinds], base[N], x[N], A[N][N], J[N][N], fv[N], r[N];
+      for (int q = 0; q < kKinds; ++q) vf[q] = 0.0;
+      for (int k = 0; k < M::kNumFix; ++k) { const int q = M::kFix[k][1]; if (q != 1) vf[q] = vf0[q] + next * (vf1[q] - vf0[q]); }
+      for (int k = 0; k < M::kNumDev; ++k) for (int t = 0; t < 3; ++t) { const int n = M::kDev[k][t]; if (n < -1) vf[-n] = vf0[-n] + next * (vf1[-n] - vf0[-n]); }
+      for (int i = 0; i < N; ++i) { base[i] = 0.5 * base0[i] - 0.5 * (b0[i] + next * (b1[i] - b0[i])) - next * dq[i] / h; x[i] = v[i]; }
+      for (int k = 0; k < M::kNumDev; ++k) { vjs[k][0] = vj[k][0]; vjs[k][1] = vj[k][1]; }
+      bool ok = false;
+      for (int it = 0; it < 40 && !ok; ++it, ++used)
+      {
+        const bool limited = DevicesLim(x, vf, vj, fv, J);
+        double mx = 0.0;
+        for (int i = 0; i < N; ++i)
+        {
+          double cv = 0.0, gv = 0.0; for (int j = 0; j < N; ++j) { cv += M::kC[i * N + j] * (x[j] - mV[j]); gv += mG[i * N + j] * x[j]; A[i][j] = M::kC[i * N + j] / h + 0.5 * (mG[i * N + j] + J[i][j]); }
+          r[i] = -(cv / h + 0.5 * (gv + fv[i]) + base[i]); mx = std::max(mx, std::fabs(r[i]));
+        }
+        if (mx < 1e-12 && !limited) { ok = true; break; }
+        if (!Solve<N>(A, r)) break;
+        double dmax = 0.0; for (int i = 0; i < N; ++i) dmax = std::max(dmax, std::fabs(r[i]));
+        if (!std::isfinite(dmax)) break;
+        for (int i = 0; i < N; ++i) x[i] += r[i];
+        ok = dmax < 1e-9 && !limited;
+      }
+      if (ok) { lam = next; for (int i = 0; i < N; ++i) v[i] = x[i]; dl *= 2.0; }
+      else { dl *= 0.25; for (int k = 0; k < M::kNumDev; ++k) { vj[k][0] = vjs[k][0]; vj[k][1] = vjs[k][1]; } }
+      if (used > 400 || dl < 1e-7) return false;
+    }
+    for (int i = 0; i < N; ++i) out[i] = v[i];
+    return true;
+  }
+
   static double Kind(const double* vf, int kind) { return kind == 1 ? 0.0 : vf[kind]; }
   static double Term(const double* v, const double* vf, int t) { return t >= 0 ? v[t] : (t == -1 ? 0.0 : vf[-t]); }
 
@@ -282,6 +398,7 @@ public:
     // two sets (current point / trial point) that swap roles on acceptance
     double Y[2][K], F[2][K], JF[2][K][K], R[2][K]; int c = 0;
     for (int i = 0; i < K; ++i) Y[0][i] = mV[M::kS[i]] + mExtrap * (mV[M::kS[i]] - mVprev[i]);   // start: linear extrapolation of the S nodes
+    if (mStart) for (int i = 0; i < K; ++i) Y[0][i] = mStart[i];   // warm start: the S solution of a previous solve of the same step (the Gauss-Seidel passes of the ride trigger edge)
     // the equations of the S nodes in the form  Minv y + theta f(y) = Minv baseS  (Minv = inverse of the S block of the step matrix): no matrix product with the device Jacobian is needed
     auto evaluate = [&](int k) {
       HHP(7); M::template Devices<detail::DevOps, true>(Y[k], vf1, F[k], JF[k]); HHP(3); double nrm = 0.0;
@@ -289,7 +406,36 @@ public:
       return nrm;
     };
     double rn = evaluate(0); bool conv = false; double lastDy = 0.0; ++statSteps; ++statEvals;
-    for (int it = 0; it < 150; ++it)
+    // envelope net with the trigger devices (mLimit): junction-limited Newton on the S nodes, no step factor and no line search; the loop below is the fallback
+    if (mLimit)
+    {
+      double vfull[N], fl[N], J[N][N], vj[M::kNumDev][2], y[K];
+      for (int i = 0; i < N; ++i) vfull[i] = mV[i];
+      DenseNet<M>::Junctions(vfull, vf0, vj);
+      double fs[K], Js[K][K];
+      for (int i = 0; i < K; ++i) y[i] = mStart ? mStart[i] : mV[M::kS[i]];
+      for (int it = 0; it < 60 && !conv; ++it)
+      {
+        ++statIters; ++statEvals;
+        for (int i = 0; i < K; ++i) vfull[M::kS[i]] = y[i];
+        const bool lim = DenseNet<M>::NeedsLim(vfull, vf1, vj);
+        if (lim) { DenseNet<M>::DevicesLim(vfull, vf1, vj, fl, J); for (int i = 0; i < K; ++i) { fs[i] = fl[M::kS[i]]; for (int j = 0; j < K; ++j) Js[i][j] = J[M::kS[i]][M::kS[j]]; } }
+        else M::template Devices<detail::DevOps, true>(y, vf1, fs, Js);
+        double A[K][K], dy[K];
+        for (int i = 0; i < K; ++i) { double s = 0.0; for (int j = 0; j < K; ++j) { s += mMinv[i][j] * y[j]; A[i][j] = mMinv[i][j] + mTheta * Js[i][j]; } dy[i] = -(s + mTheta * fs[i] - cS[i]); }
+        if (!M::NewtonSolve(A, dy)) break;
+        double mxd = 0.0; for (int i = 0; i < K; ++i) mxd = std::max(mxd, std::fabs(dy[i]));
+        if (!std::isfinite(mxd)) break;
+        lastDy = mxd;
+        if (mxd < mTol && !lim)
+        {
+          for (int i = 0; i < K; ++i) { Y[c][i] = y[i] + dy[i]; double s = fs[i]; for (int j = 0; j < K; ++j) s += Js[i][j] * dy[j]; F[c][i] = s; }
+          conv = true;
+        }
+        else for (int i = 0; i < K; ++i) y[i] += dy[i];
+      }
+    }
+    for (int it = 0; it < 150 && !conv; ++it)
     {
       ++statIters;
       double A[K][K], dy[K];
@@ -317,6 +463,7 @@ public:
     HHP(5);   // Newton bookkeeping
     const double* f = F[c];
     mLastRn = lastDy;
+    if (mFinal) for (int i = 0; i < K; ++i) mFinal[i] = Y[c][i];   // the S solution, for the warm start of the next pass
     double vn[N]; M::Recon(mS1, base, f, vn); bool finite = true; for (int i = 0; i < N; ++i) finite = finite && std::isfinite(vn[i]);
     if (!conv && (!finite || !(lastDy < 1e-2))) return false;   // a failed step does not touch the state: the caller repeats it with shorter steps
     HHP(6);   // Recon
@@ -332,6 +479,8 @@ public:
   void Restore(const Snap& sn) { for (int i = 0; i < N; ++i) mV[i] = sn.v[i]; for (int i = 0; i < K; ++i) mVprev[i] = sn.p[i]; mHaveF0 = false; }
   void CopyStateFrom(const ReducedNet& o) { for (int i = 0; i < N; ++i) mV[i] = o.mV[i]; for (int i = 0; i < K; ++i) mVprev[i] = o.mVprev[i]; mHaveF0 = false; }
   bool Finite() const { for (int i = 0; i < N; ++i) if (!std::isfinite(mV[i])) return false; return true; }
+  bool mLimit = false;   // junction-limited Newton in Step (set by the owner of the network)
+  const double* mStart = nullptr; double* mFinal = nullptr;   // optional: Newton start value / where to store the solution (K values)
   double mExtrap = 1.0, mTol = 6e-3, mLastRn = 0.0, mTheta = 0.52;   // theta of the trapezoid rule: 0.52 takes a little of the ringing of the stiff nodes out; with 6 core steps per host sample this is the best of 0.50 .. 0.60 against NGSpice (OH -32.3, CH -31 dB), 0.50 gives -31 / -29.5
 
 private:

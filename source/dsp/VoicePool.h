@@ -26,6 +26,7 @@ public:
 
   void SetSampleRate(double sr)
   {
+    mSampleRate = sr; mHasHit = false;
     for (auto& v : mVoices) v.SetSampleRate(sr);
   }
 
@@ -103,6 +104,7 @@ public:
   // Sums the output of all active voices (up to mPolyphony) into the given buffer.
   void Process(double* out, int nFrames)
   {
+    mClock += (uint64_t)nFrames;
     const int poly = mPolyphony.load(std::memory_order_relaxed);
     for (int i = 0; i < poly; i++)
     {
@@ -153,6 +155,8 @@ private:
   void Start(int idx, Args&&... args)
   {
     mVoices[idx].SetAccent(mNextAccent);
+    if (mHasHit && mSampleRate > 0.0) mVoices[idx].SetPreviousHit((double)(mClock - mHitClock) / mSampleRate, mHitAccent);
+    mHasHit = true; mHitClock = mClock; mHitAccent = mNextAccent;
     mNextAccent = 0.0;
     mVoices[idx].Trigger(std::forward<Args>(args)...);
     mGain[idx] = mNextGain;
@@ -168,6 +172,9 @@ private:
   std::array<double, kScratchFrames> mScratch{};
   std::array<uint64_t, N> mTriggerOrder{};   // per‑voice trigger counter
   uint64_t mNextOrder = 0;
+  double mSampleRate = 0.0, mHitAccent = 0.0;   // the previous hit (see DrumVoice::SetPreviousHit); the clock counts the samples processed
+  uint64_t mClock = 0, mHitClock = 0;
+  bool mHasHit = false;
   std::atomic<int> mPolyphony{ N };
 };
 

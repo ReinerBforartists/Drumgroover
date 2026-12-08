@@ -16,6 +16,7 @@
 #include "808SnareTables.h"
 #include "808SnareTone.h"
 #include "808SnareEarly.h"
+#include "808SnareRetrig.h"
 #include "808SnareSub.h"
 #include "808SnareAccentTables.h"
 #include <algorithm>
@@ -182,6 +183,10 @@ public:
   void SetSeed(uint64_t seed) { mRng.Seed(seed); }
   double noiseScale = 1.0, subScale = 1.0;   // test hooks: noiseScale scales the statistical noise component only (0 = the deterministic part alone); subScale scales the first-sample correction
 
+  // The previous hit on the same circuit as seen by the NEXT Start() / StartAccent() (age in s, < 0: none; accent 0..1): its charge on the trigger branch changes the
+  // coupling into the noise path (808SnareRetrig.h). The tone resonators add up linearly, so the sum of two voices plus this term is the circuit's double hit.
+  void SetPreviousHit(double secondsAgo, double accent01) { mPrevGap = secondsAgo; mPrevVolt = kAccentFullScaleVolt + std::clamp(accent01, 0.0, 1.0) * (14.0 - kAccentFullScaleVolt); }
+
   // Starts a hit: MIDI velocity (the accent voltage is vel / 127 * 4.09 V), the three pots as rotation positions 0..1. False (silent) for velocity 0.
   bool Start(int vel127, double tone01, double snappy01, double level01)
   {
@@ -218,6 +223,7 @@ public:
       for (int k = 0; k < kEarlySamples; ++k)
         mEarly[k] = fade * ((1 - wv2) * ((1 - wa2) * kEarlyN73[ev][ea][k] + wa2 * kEarlyN73[ev][ea + 1][k]) + wv2 * ((1 - wa2) * kEarlyN73[ev + 1][ea][k] + wa2 * kEarlyN73[ev + 1][ea + 1][k]));
     }
+    AddPreviousHit(acc, snappy01);
     {   // what the first sample's trigger spike does inside the sample, which the straight line of the step does not see (n31 / n33; n73 stays within 1 mV there)
       int sa; double sw; Locate(kSubAccents, kSubNumAccents, acc, sa, sw);
       const double fade = acc < kSubAccents[0] ? acc / kSubAccents[0] : 1.0; if (acc < kSubAccents[0]) sw = 0.0;
@@ -269,6 +275,7 @@ public:
       for (int k = 0; k < kEarlySamples; ++k)
         mEarly[k] = (1 - wv2) * ((1 - f) * ea(ev, j, k) + f * ea(ev, j + 1, k)) + wv2 * ((1 - f) * ea(ev + 1, j, k) + f * ea(ev + 1, j + 1, k));
     }
+    AddPreviousHit(kAccentFullScaleVolt + accent01 * (14.0 - kAccentFullScaleVolt), snappy01);
     {   // what the first sample's trigger spike does inside the sample
       double dev[kSubSteps][3], devEnd[kSubSteps][3];
       for (int m = 0; m < kSubSteps; ++m)
@@ -317,6 +324,24 @@ public:
   }
 
 private:
+  // the term of a further hit, linear in ln(gap), both accent voltages and VR9; consumed by this start. Below the first accent proportional to the accent.
+  void AddPreviousHit(double volt, double snappy01)
+  {
+    using namespace detail;
+    const double gap = mPrevGap, prev = mPrevVolt; mPrevGap = -1.0;
+    if (!(gap >= 0.0) || !(gap < kRetrigGap[kRetrigNumGap - 1])) return;
+    int ig, ip, ia, iv; double wg, wp, wa, wv;
+    Locate(kRetrigGap, kRetrigNumGap, gap, ig, wg); if (gap > kRetrigGap[0] && gap < kRetrigGap[kRetrigNumGap - 1]) wg = std::log(gap / kRetrigGap[ig]) / std::log(kRetrigGap[ig + 1] / kRetrigGap[ig]);
+    Locate(kRetrigPrev, kRetrigNumPrev, prev, ip, wp); Locate(kRetrigAcc, kRetrigNumAcc, volt, ia, wa); Locate(kRetrigVr9, kRetrigNumVr9, snappy01, iv, wv);
+    const double fade = volt < kRetrigAcc[0] ? volt / kRetrigAcc[0] : 1.0;
+    for (int m = 0; m < 16; ++m)
+    {
+      const double w = fade * (m & 1 ? wg : 1.0 - wg) * (m & 2 ? wp : 1.0 - wp) * (m & 4 ? wa : 1.0 - wa) * (m & 8 ? wv : 1.0 - wv);
+      if (w == 0.0) continue;
+      const float* t = kRetrigN73[(((ig + (m & 1)) * kRetrigNumPrev + ip + ((m >> 1) & 1)) * kRetrigNumAcc + ia + ((m >> 2) & 1)) * kRetrigNumVr9 + iv + ((m >> 3) & 1)];
+      for (int k = 0; k < kRetrigSamples && k < kEarlySamples; ++k) mEarly[k] += w * t[k];
+    }
+  }
   static void Locate(const double* grid, int n, double x, int& i, double& w)
   {
     if (x <= grid[0]) { i = 0; w = 0; return; }
@@ -324,6 +349,7 @@ private:
     i = 1; while (x > grid[i]) ++i; --i; w = (x - grid[i]) / (grid[i + 1] - grid[i]);
   }
 
+  double mPrevGap = -1.0, mPrevVolt = kAccentFullScaleVolt;
   detail::Rng mRng; detail::Stage mStage; bool mStageValid = false, mActive = false; double mTone = -1, mLevel = -1;
   double mCoef[kToneModes] = {}, mEarly[kEarlySamples] = {}, mSubState[6] = {}, mSubEndState[6] = {}, mEnv[kNoiseNumBins] = {}, mRing[2 * kNoiseFirTaps] = {}; int mPos = 0, mK = 0;
 };

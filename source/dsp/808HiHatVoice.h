@@ -129,8 +129,14 @@ public:
   // An accented hit plays from its own set of the variant pool (key with the Accent amount in steps of 1 %), baked on demand; until a variant exists it is synthesised live with the accent voltage on the accent stage of the envelope generator.
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
 
+  // Seconds since the last hit of the closed circuit, for the NEXT Trigger() of an open voice: a recent closed hit still chokes the new open one (kAfterClosed).
+  void SetClosedAge(double sec) { mClosedAge = sec; }
+
   void Trigger(double velocity01, Articulation art)
   {
+    const double closedAge = mClosedAge; mClosedAge = kNoClosedHit;
+    mAfterClosed = circuitFamily == CircuitFamily::Open && art == Articulation::Metal && closedAge < kAfterClosedGapMs[kAfterClosedRows - 1] * 1e-3;
+    if (mAfterClosed) SetAfterClosedCurve(1000.0 * closedAge);
     mVelocity = velocity01;
     mActive = true;
     mArt = art;
@@ -209,6 +215,14 @@ public:
         const double db = a[1] + (b[1] - a[1]) * (ms - a[0]) / (b[0] - a[0]);   // beyond the last point the last slope goes on
         if (db < kChokeFloorDb) { mActive = false; break; }
         acOut *= std::pow(10.0, db / 20.0);
+      }
+
+      if (mAfterClosed)
+      {
+        const double ms = 1000.0 * (double)mAfterSamples++ / mSampleRate;
+        while (mAfterSegment + 2 < kChokePoints && ms > kChokeCurve[mAfterSegment + 1][0]) ++mAfterSegment;
+        const double t0 = kChokeCurve[mAfterSegment][0], t1 = kChokeCurve[mAfterSegment + 1][0], w = std::min(1.0, (ms - t0) / (t1 - t0));   // holds beyond the last point
+        acOut *= std::pow(10.0, (mAfterDb[mAfterSegment] + w * (mAfterDb[mAfterSegment + 1] - mAfterDb[mAfterSegment])) / 20.0);
       }
 
       double g = mVelocity;
@@ -294,6 +308,26 @@ private:
   // {ms after the closed hit, level of the choked open hat re the unchoked one in dB}; below kChokeFloorDb the voice ends
   static constexpr double kChokeCurve[kChokePoints][2] = {{0.0, 0.0}, {1.5, -0.15}, {6.5, -0.98}, {15.0, -2.33}, {30.0, -4.86}, {60.0, -11.17}, {115.0, -19.99}, {200.0, -24.30}, {325.0, -34.81}, {400.0, -41.1}};
   static constexpr double kChokeFloorDb = -50.0;
+
+  // Open hat triggered shortly after a closed hit: level re the open hat alone in dB, NGSpice (choh sequences), per gap since the closed hit (rows) at the times of kChokeCurve; linear between the gaps,
+  // gaps below the first row use it, from the last row on nothing is left. Measured at the nominal decay and the normal accent.
+  static constexpr int kAfterClosedRows = 6;
+  static constexpr double kAfterClosedGapMs[kAfterClosedRows] = {1.0, 10.0, 25.0, 50.0, 70.0, 100.0};
+  static constexpr double kAfterClosedDb[kAfterClosedRows][kChokePoints] = {
+    {0.0, -0.04, -0.72, -1.93, -4.56, -11.07, -17.97, -19.81, -27.34, -31.86},
+    {0.0, -0.03, -0.62, -2.14, -4.56, -10.67, -13.90, -15.24, -20.61, -23.83},
+    {0.0, -0.05, -0.60, -1.93, -4.52, -8.62, -8.90, -9.82, -12.82, -14.63},
+    {0.0, -0.01, -0.76, -2.07, -3.00, -3.09, -3.16, -3.46, -4.36, -4.89},
+    {0.0, -0.03, -0.14, -0.21, -0.24, -0.24, -0.25, -0.27, -0.33, -0.36},
+    {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0}};
+  static constexpr double kNoClosedHit = 1e9;
+  void SetAfterClosedCurve(double gapMs)
+  {
+    int r = 0; while (r + 2 < kAfterClosedRows && gapMs > kAfterClosedGapMs[r + 1]) ++r;
+    const double w = std::clamp((gapMs - kAfterClosedGapMs[r]) / (kAfterClosedGapMs[r + 1] - kAfterClosedGapMs[r]), 0.0, 1.0);
+    for (int i = 0; i < kChokePoints; ++i) mAfterDb[i] = kAfterClosedDb[r][i] + w * (kAfterClosedDb[r + 1][i] - kAfterClosedDb[r][i]);
+    mAfterSamples = 0; mAfterSegment = 0;
+  }
   static constexpr double kRetireSec = 0.0005;
   static constexpr double kPrerollSec = 0.4;                       // the BP2 runs this long from rest before the hit
   static constexpr double kDcBlockR = 0.9995;                       // DC blocker (the rectified signal shifts the coupling capacitors), ~4 Hz corner
@@ -348,6 +382,8 @@ private:
   bool mSynthesising = false;
   long mRetireSteps = -1, mRetireLength = 48;
   bool mChoking = false; long mChokeSamples = 0; int mChokeSegment = 0;
+  double mClosedAge = kNoClosedHit, mAfterDb[kChokePoints] = {};
+  bool mAfterClosed = false; long mAfterSamples = 0; int mAfterSegment = 0;
 
   std::unique_ptr<hhfast::HhChain<true>> mOpen;
   std::unique_ptr<hhfast::HhChain<false>> mClosed;

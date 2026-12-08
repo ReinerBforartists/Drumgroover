@@ -46,12 +46,14 @@ public:
   }
 
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
+  void SetPreviousHit(double secondsAgo, double accent01) override { mGapSec = secondsAgo; mPrevAccent = std::clamp(accent01, 0.0, 1.0); }
   // The velocity is the loudness of this note (it scales the output linearly, as in the Lo-Fi engine). The circuit runs at the trigger amplitude of the accent set by
   // SetAccent (the Accent lane and the Accent amount): 0 = the normal note, 4.09 V, the reference point every level and the Yocto2 comparison are calibrated at;
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
   void Trigger(double velocity01) override
   {
     mActive = false;
+    mModel.SetPreviousHit(mGapSec, mPrevAccent); mGapSec = -1.0;
     const int vel = Velocity127(velocity01);
     if (vel <= 0) return;
     mVelGain = (double)vel / 127.0;
@@ -112,7 +114,7 @@ private:
   }
   static inline std::atomic<uint32_t> gVoiceCounter{1};
 
-  double mVelGain = 1.0, mAccent = 0.0;
+  double mVelGain = 1.0, mAccent = 0.0, mGapSec = -1.0, mPrevAccent = 0.0;   // mGapSec < 0: no previous hit
   snarefast::SnareFast808 mModel;
   bool mActive = false, mDirect = true;
   double mHostRatio = 1.0, mRate = 1.0, mFrac = 0.0, mWinSq = 0.0, mLast = 0.0, mY[4] = {};
