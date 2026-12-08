@@ -174,7 +174,6 @@ public:
     {
       PrepareLive();
       mFast.p->adaptiveTail = fastAdaptiveTail;
-      mFast.p->SetLiveCost(tapVariantBake == nullptr);   // the baker keeps its settings
       mFast.p->Prepare(mSampleRate, fastCoreSteps > 0 ? fastCoreSteps : dgg::cyfast::CyChain::CoreStepsFor(mSampleRate), decayKnob01, toneKnob, Vr6Fraction(levelKnob));
       mFast.p->Trigger(kAccentRefVolt + mAccent * (kAccentMaxVolt - kAccentRefVolt), pitchRatio, kFastBankOffsetSec + mFastBankWarmupSec, kFastPrerollSec);
       mFastActive = true;

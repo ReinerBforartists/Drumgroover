@@ -92,22 +92,14 @@ class CyChain
  public:
   using Bank = hhbank::BankT<cymodel::bp>;
   static constexpr double kTheta = 0.51;             // trapezoid rule with a trace of damping (at exactly 0.5 the residual of the algebraic nodes does not decay)
-  double mFineUntil = 3e-3;                          // seconds after the trigger with mFinePasses Gauss-Seidel passes (study hooks: public members)
+  double mFineUntil = 0.3e-3;                         // seconds after the trigger with mFinePasses Gauss-Seidel passes (study hooks: public members)
   int mFinePasses = 3, mPasses = 1;                  // passes during / after the fine phase
   static constexpr double kSwitchE = 6e-3;           // from here on the trigger devices Q2 / Q6 / Q19 are taken out (eg2)
   static constexpr double kECoarseSec = 10e-3;       // from here on the envelope generators (E net, time constants >= 10 us) are stepped once per host sample (the set of the quiet tail), the cells keep their core steps
-  int mEdgeParts = 64;                               // steps per core step around the trigger edges
-  double mFullUntil = 3e-3;                          // seconds after the trigger with mFinePasses; from here to mFineUntil 2 passes
-  // Live synthesis on the audio thread (set before Prepare()): the first block of a hit fits a 128-sample buffer; retrigger cells against NGSpice as with the baker settings.
-  // live: 3 passes up to 0.3 ms, then 1 (no 2-pass phase: against NGSpice the retrigger cells are equal or better, 11.129)
-  // In live synthesis a retriggered chain also halves the steps of cells B and C and solves their coupling through c38 by a secant step (SetRefine): closer to NGSpice after the retrigger.
-  // A single hit is not affected.
-  void SetLiveCost(bool live)
-  {
-    mFineUntil = live ? 0.3e-3 : 3e-3; mFullUntil = live ? 0.3e-3 : 3e-3;
-    mLive = live; SetRefine(false);
-    const int parts = live ? 32 : 64; if (parts != mEdgeParts) { mEdgeParts = parts; mBuilt = false; }
-  }
+  int mEdgeParts = 32;                               // steps per core step around the trigger edges
+  double mFullUntil = 0.3e-3;                         // seconds after the trigger with mFinePasses; from here to mFineUntil 2 passes
+  // One setting for live synthesis and cache baking. A retriggered chain also halves the steps of cells B and C and solves their coupling through c38 by a secant step (SetRefine): closer to NGSpice
+  // after the retrigger. A single hit is not affected.
   void SetRefine(bool on) { mRefine = on; mB.halve = mC.halve = mTB.halve = mTC.halve = on; mFinePasses = on ? 4 : 3; }
   static constexpr double kC38Predict = 1.5;   // refined: c38 seen by the envelope net = last value + this times its last change
   static constexpr double kC38Tol = 2e-2;      // refined: no further pass once c38 answers within this (V)
@@ -132,13 +124,13 @@ class CyChain
     mSr = sampleRate; mSub = coreStepsPerSample; mH = 1.0 / (sampleRate * mSub); mDecay = decay; mTone = tone; mVr6 = vr6frac;
     using P = cymodel::pots;
     const double dgDecay = Dg(P::kRvr2Max, decay, P::kRvr2Dump), dgT1 = Dg(P::kVr4Max, tone, P::kVr4Dump), dgT2 = Dg(P::kVr4Max, 1.0 - tone, P::kVr4Dump), dgL = Dg(P::kVr6Max, vr6frac, P::kVr6Dump);
-    mE.Setup(mH, kTheta, [&](auto& n) { n.mLimit = mLive; n.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); });
+    mE.Setup(mH, kTheta, [&](auto& n) { n.mLimit = true; n.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); });
     mE2.Setup(mH, kTheta, [&](auto& n) { n.StampG(cymodel::eg2::kRow_vr2wiper, -1, dgDecay); });
     mB.Setup(mH, kTheta, [](auto&) {});
     mC.Setup(mH, kTheta, [](auto&) {});
     mAD.Setup(mH, kTheta, dgT1, dgT2, dgL);
     // trigger edges: reduced-Newton network at the edge step, trapezoid rule and tight tolerance (the dense solver is its fallback); 1e-4 V was tried and gave one 14 V NGSpice cell 0.15 points worse (11.140)
-    mEdge = hhfast::ReducedNet<cymodel::eg>(); mEdge.mTheta = 0.5; mEdge.mTol = 1e-6; mEdge.mLimit = mLive; mEdge.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); mEdge.Build(mH / mEdgeParts);
+    mEdge = hhfast::ReducedNet<cymodel::eg>(); mEdge.mTheta = 0.5; mEdge.mTol = 1e-6; mEdge.mLimit = true; mEdge.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); mEdge.Build(mH / mEdgeParts);
     // the coarse set for the quiet tail: half the core steps per host sample (about 96 kHz), only with the normal 4 or more
     mSubT = mSub >= 4 ? mSub / 2 : 0; mHT = mSubT > 0 ? 1.0 / (sampleRate * mSubT) : 0.0;
     if (mSubT > 0)
@@ -176,7 +168,7 @@ class CyChain
   bool Retrigger(double accentVolt)
   {
     if (!mActive) return false;
-    SetRefine(mLive); mC38Prev = (mTail ? mTC : mC).V(cymodel::cellc::kRow_c38node);
+    SetRefine(true); mC38Prev = (mTail ? mTC : mC).V(cymodel::cellc::kRow_c38node);
     if (mTail) { mE2.CopyStateFrom(mTE2); mB.CopyStateFrom(mTB); mC.CopyStateFrom(mTC); mAD.CopyStateFrom(mTAD); mTail = false; }
     else if (mECoarse) mE2.CopyStateFrom(mTE2);
     if (mUseE2)
@@ -353,10 +345,10 @@ class CyChain
     for (int i = 0; i < 16; ++i) { if (mUseE2) nE2.vf0[i] = nE2.vf1[i]; else nE.vf0[i] = nE.vf1[i]; nAD.vf0[i] = nAD.vf1[i]; nB.vf0[i] = nB.vf1[i]; nC.vf0[i] = nC.vf1[i]; }
   }
 
-  bool mECoarse = false, mLive = false, mRefine = false;
+  bool mECoarse = false, mRefine = false;
   double mC38Prev = 0.0, mQ19[3] = {};
   hhfast::ReducedNet<cymodel::eg> mEdge;
-  static constexpr int kEdgeWarmMax = 64;   // edge parts per core step that keep a warm start (mEdgeParts is 32 live, 64 baker)
+  static constexpr int kEdgeWarmMax = 64;   // edge parts per core step that keep a warm start
   bool mEdgeDense = false, mEdgeWarm = false; double mEdgeY[kEdgeWarmMax][hhfast::ReducedNet<cymodel::eg>::K] = {};
   double mSr = 48000.0, mH = 1.0 / 192000.0, mDecay = 0.5, mTone = 0.5, mVr6 = 0.16, mAccent = 3.681, mOutRest = 0.0, mCyRest = 0.0, mN120 = 0.0, mN112 = 0.0;
   double mEHold[4] = {0.0, 0.0, 0.0, 0.0};   // c45 / c40 / q20 / q19 of the last E step
