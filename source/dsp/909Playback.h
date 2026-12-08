@@ -120,7 +120,7 @@ public:
   void Trigger(double velocity01) override
   {
     std::vector<float> carry; if (mBankSrc && mPos < mLiveBuf.size()) carry.assign(mLiveBuf.begin() + static_cast<std::ptrdiff_t>(mPos), mLiveBuf.end());   // samples this voice had computed but not played: a retrigger of the same voice keeps them
-    EndHit();
+    EndHit(); mAge = 0; mFadeIn = false; mFadeOutFrom = -1;
     SetKey909 k; k.voice = mVoice; k.params = Params(); k.noise = mNoise; k.sampleRateHz = static_cast<int>(std::lround(mSampleRate));
     k.accentCode = CodeForVelocity909(mVoice, velocity01);
     if (IsPcmVoice909(mVoice))   // hi-hats, crash, ride: computed live by a source of the bank, no cache (falls back to the cache path while the bank is not ready or all its sources are busy)
@@ -159,6 +159,34 @@ public:
   }
   void Process(double* out, int nFrames) override
   {
+    if (!mFadeIn && mFadeOutFrom < 0) { Render(out, nFrames); mAge += nFrames; return; }
+    // handover between two hits of one circuit: linear from kHandover0 to kHandover1 after the trigger of the new hit; the hand clap and the PCM voices start at once, so they switch at the trigger
+    const bool atOnce = mVoice == Voice909::Hc || IsPcmVoice909(mVoice);
+    const double from = atOnce ? -1.0 : kHandover0 * mSampleRate, span = atOnce ? 1.0 : (kHandover1 - kHandover0) * mSampleRate;
+    for (int pos = 0; pos < nFrames && IsActive(); )
+    {
+      double tmp[64] = {}; const int n = std::min(64, nFrames - pos);
+      Render(tmp, n);
+      for (int i = 0; i < n; ++i)
+      {
+        double g = mFadeIn ? std::clamp((static_cast<double>(mAge + i) - from) / span, 0.0, 1.0) : 1.0;
+        if (mFadeOutFrom >= 0) g *= 1.0 - std::clamp((static_cast<double>(mAge + i - mFadeOutFrom) - from) / span, 0.0, 1.0);
+        out[pos + i] += g * tmp[i];
+      }
+      mAge += n; pos += n;
+      if (mFadeOutFrom >= 0 && static_cast<double>(mAge - mFadeOutFrom) >= from + span) EndHit();
+    }
+  }
+  // A new hit of the same circuit replaces this one (Retire: this hit hands over) or this hit replaces another one (TakeOver).
+  void Retire() { if (mFadeOutFrom < 0) mFadeOutFrom = mAge; }
+  void TakeOver() { mFadeIn = true; }
+  // The circuit of this voice replaces a sounding hit at a retrigger (shown against NGSpice for bass drum, snare, hand clap, hi-hats, crash and ride); the toms sum their hits.
+  static bool ReplacesOnRetrigger(Voice909 v) { return v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Hc || IsPcmVoice909(v); }
+private:
+  static constexpr double kHandover0 = 0.3e-3, kHandover1 = 1.0e-3;   // seconds after the new trigger
+  long mAge = 0, mFadeOutFrom = -1; bool mFadeIn = false;
+  void Render(double* out, int nFrames)
+  {
     const float* b; size_t n; bool complete;
     if (mBuf) { b = mBuf->data(); n = mBuf->size(); complete = true; }
     else if (mLiveOn)
@@ -196,6 +224,7 @@ public:
     }
     if (mPos >= n && complete) EndHit();
   }
+public:
   bool IsActive() const override { return mBuf != nullptr || mLiveOn; }
   void Choke() { EndHit(); }
   // Variant slot of a trigger at stream position `sample`: voices triggered at the same sample get the same slot (the same stretch of the shared noise stream, StreamKnot909), other positions an independent one.
@@ -260,5 +289,16 @@ private:
   std::shared_ptr<const std::vector<float>> mBuf; std::vector<float> mLiveBuf; bool mLiveOn = false, mLiveDone = false; size_t mPos = 0; unsigned mMisses = 0;
   double mFrac = 0.0, mRate = 1.0;
 };
+
+// After pool.Trigger returned `idx`: if that hit sounds and its circuit replaces on a retrigger, it takes over from every other sounding hit of the pools of this circuit (`others` calls its argument once per pool).
+template <class Pool, class ForEachPool>
+inline void HandOver909(Pool& pool, int idx, ForEachPool&& others)
+{
+  CachedVoice909& next = pool.Voices()[static_cast<size_t>(idx)];
+  if (!next.IsActive() || !CachedVoice909::ReplacesOnRetrigger(next.voice())) return;
+  bool replaced = false;
+  others([&](Pool& p) { for (auto& v : p.Voices()) if (&v != &next && v.IsActive()) { v.Retire(); replaced = true; } });
+  if (replaced) next.TakeOver();
+}
 
 }  // namespace dgg

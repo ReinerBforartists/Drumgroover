@@ -4105,7 +4105,8 @@ void DrumGroover::TriggerCustom(int k, double velocity01, double gain, bool acce
   {
     auto& pool = m909CustomPools[k];
     pool.SetNextGain(gain);
-    pool.Trigger(velocity01);
+    const int hit = pool.Trigger(velocity01);
+    dgg::HandOver909(pool, hit, [&](auto&& f) { f(pool); });   // Hand Clap: one circuit per instrument
     return;
   }
   const double accent01 = AccentFor(accent);
@@ -4303,8 +4304,10 @@ void DrumGroover::Trigger909(const dgg::InstrumentDef& inst, double velocity01, 
   const int i = static_cast<int>(&inst - dgg::kInstruments);
   if (i < 0 || i >= dgg::kNumInstruments) return;
   m909Pools[i].SetNextGain(gain);
-  m909Pools[i].Trigger(velocity01);
+  const int hit = m909Pools[i].Trigger(velocity01);
   dgg::Voice909 v;
+  if (dgg::VoiceForInstrument909(inst, v))   // the rows of one voice are one circuit
+    dgg::HandOver909(m909Pools[i], hit, [&](auto&& f) { for (int j = 0; j < dgg::kNumInstruments; ++j) { dgg::Voice909 w; if (dgg::VoiceForInstrument909(dgg::kInstruments[j], w) && w == v) f(m909Pools[j]); } });
   if (dgg::VoiceForInstrument909(inst, v) && v == dgg::Voice909::Hh)   // a closed hit chokes every open hi-hat (as in the 808 path)
     for (int j = 0; j < dgg::kNumInstruments; ++j)
     {
