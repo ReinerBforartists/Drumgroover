@@ -37,7 +37,7 @@ class PartNet {
     Wave wf, wfPrev, vl;   // vl: NOISE voltage at the steps of the last run (E-03: the line voltage the block solved)
     std::vector<double> ts; std::vector<std::vector<double>> pv;   // steps of the present pass: time, probe values
     std::vector<int> ifNode, ifIdx; std::vector<Wave> ifW;   // per secondary interface: node in this net (-1: not used), index of the VIF source (non-owner) / IFI current source (owner), waveform (owner: node voltage, other: current drawn)
-    std::vector<double> vdPrev, vdPrev2; bool passive = false, frozenIdle = false, liveHit = false, fineEvents = false, modal = false; PortModel pm; PortModel::State pmWin, pmEnd; std::vector<char> fineMask; double hAd = 0.0; bool lastAd = false; long qFixed = 0, qAd = 0; long nHold = 0, nPred = 0, nStat = 0; std::vector<long> predBy, statBy; double qFixedT = 0.0, qAdT = 0.0;   // quiet-run step statistics   // passive: the voice of the block is not played: coarse event-controlled step, coarse step. frozenIdle: not stepped in the idle run before the trigger (stays at the stored state). modal (E-03): in the noisy windows the block is not stepped, its load on the NOISE line is its linear port model pm (Net909Modal.h)
+    std::vector<double> vdPrev, vdPrev2; bool passive = false, frozenIdle = false, liveHit = false, fineEvents = false, modal = false; PortModel pm; PortModel::State pmWin, pmEnd, pmT, pmTWin, pmTEnd; bool pmTInit = false; Wave dwf; std::vector<char> fineMask; double hAd = 0.0; bool lastAd = false; long qFixed = 0, qAd = 0; long nHold = 0, nPred = 0, nStat = 0; std::vector<long> predBy, statBy; double qFixedT = 0.0, qAdT = 0.0;   // quiet-run step statistics   // passive: the voice of the block is not played: coarse event-controlled step, coarse step. frozenIdle: not stepped in the idle run before the trigger (stays at the stored state). modal (E-03): in the noisy windows the block is not stepped, its load on the NOISE line is its linear port model pm (Net909Modal.h)
      std::vector<signed char> sat; double holdUntil = -1.0, hLast = 0.0; std::vector<double> vdPrevS, vdPrev2S; std::vector<signed char> satS; double holdUntilS = -1.0, hLastS = 0.0;   // event-controlled stepping (quiet windows): comparator input differences of the last two steps, saturation, fine-step hold
   };
   // Secondary interface nodes (splitToms): nodes shared by blocks that are not the NOISE line. The owner block keeps the node and receives the loads of the other blocks as a current source; every other block
@@ -48,6 +48,11 @@ class PartNet {
   std::vector<Iface> ifaces; std::set<std::string> extraRails;
   std::vector<std::unique_ptr<Block>> blocks;
   Net master; int noiseNode = -1; std::string noiseName = "NOISE";
+  // Tangent run (hybrid run of the played block): the noise source stays at its idle level and its deviation (tanNoise, 0 before the trigger) is propagated as the linear response of the circuit (Net::tangentStep);
+  // the probes record the sum of both. Valid until tanCutAbs, the response is dropped after that (the tangent of the relaxation oscillators does not stay bounded across comparator flips).
+  bool tanOn = false, tanAdd = false; double tanCutAbs = 1e30; std::function<double(double)> tanNoise; double dIhM = 0.0;
+  double dTh(double t) const { double g = 0.0; for (const auto& p : thev) if (master.vs[p.first].name == "Vnz") g += p.second; return tanNoise ? g * tanNoise(t) : 0.0; }
+  double probeV(const Net& s, int node) const { return s.V(node) + (tanAdd && s.tanOn && node > 0 && (int)s.tdx.size() >= node ? s.tdx[(size_t)node - 1] : 0.0); }
   std::vector<std::pair<int, double>> thev; double gLoadFix = 0.0, gTot = 0.0;   // master: (source index, conductance) behind the NOISE line; fixed leak
   std::string fullText;
   // run parameters
@@ -268,6 +273,9 @@ class PartNet {
   std::function<bool()> abort;   // polled between windows; true stops the run (run() returns false)
   double recordFrom = -1.0;      // probe samples are kept from this time on (the idle phase before a hit is not recorded)
   // current the block draws from the NOISE line at its present state (the branch current of the interface source is the current into the source node: minus the load)
+  static double dLoadCurrent(const Block& b) { if (b.ifSrc < 0 || !b.net.tanOn) return 0.0; const size_t k = (size_t)(b.net.nNodes - 1 + b.net.vs[(size_t)b.ifSrc].br); return k < b.net.tdx.size() ? -b.net.tdx[k] : 0.0; }
+  double dOthF(double t, const Block* self) const { double sum = 0.0; for (auto& q : blocks) if (q.get() != self && !q->modal) sum += q->dwf.at(t); return sum; }
+  void ensurePmT() { for (auto& q : blocks) if (q->modal && !q->pmTInit) { q->pmTInit = true; q->pmT = q->pm.st; for (auto& c : q->pmT.m1) c = 0.0; for (auto& c : q->pmT.m2) c = 0.0; for (auto& c : q->pmT.m) c = 0.0; q->pmT.uPrev = 0.0; } }
   static double loadCurrent(const Block& b) { if (b.ifSrc < 0) return 0.0; return -b.net.x[b.net.nNodes - 1 + b.net.vs[b.ifSrc].br]; }
 
   // ---------------------------------------------------------------- run
@@ -322,17 +330,20 @@ class PartNet {
   void runBlock(Block& b, double t0, double t1) {
     Net& s = b.net;
     s.stepPre = nullptr; s.stepPost = nullptr;
+    s.tanVs.clear(); s.tanOn = tanOn && !b.passive; s.tanCutAbs = tanCutAbs;
     if (b.ifSrc >= 0) {
       if (inB == &b && modalRun) {   // the line is solved inside this block; the port models of the passive blocks are Norton equivalents per step: V = (Th - loads of the other blocks - Ih) / (gTot + g), series resistance 1 / (gTot + g)
         s.vs[b.ifSrc].f = [this](double t) { return (theveninAt(t) - iOth.at(t) - ihM) / (gTot + gM); };
-        s.stepPre = [this, &b, &s](double, double h) { double g = 0.0, ih = 0.0; for (auto& q : blocks) if (q->modal) { double gj, ihj; q->pm.norton(h, gj, ihj); g += gj; ih += ihj; } gM = g; ihM = ih; s.setSrcRs(static_cast<size_t>(b.ifSrc), 1.0 / (gTot + g)); };
-        s.stepPost = [this, &b, &s](double, double h) { const double v = s.V(s.vs[static_cast<size_t>(b.ifSrc)].p); for (auto& q : blocks) if (q->modal) q->pm.advance(h, v); };
+        if (tanOn) { ensurePmT(); s.tanVs.push_back({b.ifSrc, [this, &b](double t) { return (dTh(t) - dOthF(t, &b) - dIhM) / (gTot + gM); }}); }
+        s.stepPre = [this, &b, &s](double, double h) { double g = 0.0, ih = 0.0; for (auto& q : blocks) if (q->modal) { double gj, ihj; q->pm.norton(h, gj, ihj); g += gj; ih += ihj; } gM = g; ihM = ih; s.setSrcRs(static_cast<size_t>(b.ifSrc), 1.0 / (gTot + g)); if (tanOn) { double dih = 0.0; for (auto& q : blocks) if (q->modal) { const auto sv = q->pm.st; const double v0 = q->pm.V0, i0 = q->pm.I0; q->pm.st = q->pmT; q->pm.V0 = 0.0; q->pm.I0 = 0.0; double gj, ihj; q->pm.norton(h, gj, ihj); q->pm.st = sv; q->pm.V0 = v0; q->pm.I0 = i0; dih += ihj; } dIhM = dih; } };
+        s.stepPost = [this, &b, &s](double, double h) { const double v = s.V(s.vs[static_cast<size_t>(b.ifSrc)].p); for (auto& q : blocks) if (q->modal) q->pm.advance(h, v); if (tanOn) { const int pn = s.vs[static_cast<size_t>(b.ifSrc)].p; const double dv = (pn > 0 && (int)s.tdx.size() >= pn) ? s.tdx[(size_t)pn - 1] : 0.0; for (auto& q : blocks) if (q->modal) { const auto sv = q->pm.st; const double v0 = q->pm.V0; q->pm.st = q->pmT; q->pm.V0 = 0.0; q->pm.advance(h, dv); q->pmT = q->pm.st; q->pm.st = sv; q->pm.V0 = v0; } } };
       }
-      else if (inB == &b) s.vs[b.ifSrc].f = [this](double t) { return (theveninAt(t) - iOth.at(t)) / gTot; };   // inB: the NOISE line is solved inside this block (Thevenin source with series resistance 1 / gTot, the loads of the other blocks as a known current)
+      else if (inB == &b) { s.vs[b.ifSrc].f = [this](double t) { return (theveninAt(t) - iOth.at(t)) / gTot; }; if (tanOn) s.tanVs.push_back({b.ifSrc, [this, &b](double t) { return (dTh(t) - dOthF(t, &b)) / gTot; }}); }   // inB: the NOISE line is solved inside this block (Thevenin source with series resistance 1 / gTot, the loads of the other blocks as a known current)
       else s.vs[b.ifSrc].f = [this](double t) { return vAt(t); };
     }
     b.ts.clear(); b.wf.t.clear(); b.wf.v.clear(); b.vl.t.clear(); b.vl.v.clear(); b.pv.assign(probes.size(), {});
     b.wf.t.push_back(t0); b.wf.v.push_back(b.wf.hold);   // I at the window start (the state's)
+    b.dwf.t.clear(); b.dwf.v.clear(); b.dwf.t.push_back(t0); b.dwf.v.push_back(b.dwf.hold);
     // secondary interfaces: the owner draws the summed load current of the other blocks (source IFI) and records its node voltage; the others follow the owner's voltage (source VIF) and record the current they draw
     auto recIf = [&](double tt) { for (size_t g = 0; g < ifaces.size(); ++g) if (b.ifNode[g] >= 0) { Wave& w = b.ifW[g]; w.t.push_back(tt); w.v.push_back(ifaces[g].owner >= 0 && blocks[static_cast<size_t>(ifaces[g].owner)].get() == &b ? s.V(b.ifNode[g]) : -s.x[static_cast<size_t>(s.nNodes - 1 + s.vs[static_cast<size_t>(b.ifIdx[g])].br)]); } };
     for (size_t g = 0; g < ifaces.size(); ++g) if (b.ifNode[g] >= 0) { b.ifW[g].t.clear(); b.ifW[g].v.clear();
@@ -341,7 +352,7 @@ class PartNet {
     recIf(t0);
     double t = t0; double h = b.hCur;
     if (freezeIdle && b.frozenIdle && ((quietUntil > 0.0 && t1 <= quietUntil + 1e-12) || (freezeHit && !b.modal && !b.liveHit)))   // E-02: the blocks of the voices that are not played are not stepped in the idle run before the trigger (their state stays at the stored state, load current held); their phases do not matter for the hit
-    { b.wf.t.push_back(t1); b.wf.v.push_back(b.wf.hold); recIf(t1); b.ts.push_back(t1); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(0.0); b.hLast = 0.0; b.hCur = h; return; }
+    { b.wf.t.push_back(t1); b.wf.v.push_back(b.wf.hold); b.dwf.t.push_back(t1); b.dwf.v.push_back(b.dwf.hold); recIf(t1); b.ts.push_back(t1); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(0.0); b.hLast = 0.0; b.hCur = h; return; }
     const bool quiet = fixedDt > 0 && eventHMax > fixedDt && (b.passive || (quietUntil > 0.0 && t1 <= quietUntil + 1e-12) || (tailEvHMax > 0.0 && tailDt > 0.0 && t0 >= tailFrom - 1e-12));
     if (quiet) {
       const size_t NO = s.op.size(); auto vd = [&](size_t i) { return s.V(s.op[i].inp) - s.V(s.op[i].inn); };
@@ -362,9 +373,9 @@ class PartNet {
           hh = hAcc; b.hAd = hNext; b.lastAd = true; ++b.qAd; b.qAdT += hh;
         }
         else { b.lastAd = false; if (!s.advance(t, hh)) { b.net.x = b.st.x; break; } ++b.qFixed; b.qFixedT += hh; }
-        t += hh; b.hLast = hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
+        t += hh; b.hLast = hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); b.dwf.t.push_back(t); b.dwf.v.push_back(dLoadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
         for (size_t i = 0; i < NO; ++i) { b.vdPrev2[i] = b.vdPrev[i]; b.vdPrev[i] = vd(i); const signed char st = sgn3(s.V(s.op[i].out)); if (st != b.sat[i]) b.holdUntil = t + eventHold; b.sat[i] = st; }
-        b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? s.V(probes[k].node) : 0.0);
+        b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? probeV(s, probes[k].node) : 0.0);
       }
       b.hCur = fixedDt; return;
     }
@@ -379,9 +390,9 @@ class PartNet {
         double hh = (t < b.holdUntil || tev <= (fineMargin >= 0.0 ? fineMargin : eventMargin)) ? (t >= fineLateFrom && fineLateDt > 0.0 ? fineLateDt : fineEventDt) : fixedDt;   // from fineLateFrom on the event step is fineLateDt
         hh = std::min(hh, std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t));
         if (!s.advance(t, hh)) { b.net.x = b.st.x; break; }
-        t += hh; b.hLast = hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
+        t += hh; b.hLast = hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); b.dwf.t.push_back(t); b.dwf.v.push_back(dLoadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
         for (size_t i = 0; i < NO; ++i) { b.vdPrev2[i] = b.vdPrev[i]; b.vdPrev[i] = vd(i); const signed char st = sgn3(s.V(s.op[i].out)); if (st != b.sat[i] && (!masked || b.fineMask[i])) b.holdUntil = t + (fineHold >= 0.0 ? fineHold : eventHold); b.sat[i] = st; }
-        b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? s.V(probes[k].node) : 0.0);
+        b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? probeV(s, probes[k].node) : 0.0);
       }
       b.hCur = fixedDt; return;
     }
@@ -395,8 +406,8 @@ class PartNet {
         h = (clipped && hn >= hh) ? std::max(hn, h) : hn; if (h > hMax) h = hMax;
         b.steps = s.nAccepted; b.rejected = s.nRejected;
       }
-      t += hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
-      b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? s.V(probes[k].node) : 0.0);
+      t += hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); b.dwf.t.push_back(t); b.dwf.v.push_back(dLoadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
+      b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? probeV(s, probes[k].node) : 0.0);
     }
     b.hCur = h;
   }
@@ -413,11 +424,12 @@ class PartNet {
     const int nb = (int)blocks.size(); Block& h = *ins[0]; int hi = -1; for (int i = 0; i < nb; ++i) if (blocks[static_cast<size_t>(i)].get() == &h) hi = i;
     auto isIns = [&](const Block* b) { return std::find(ins.begin(), ins.end(), b) != ins.end(); };
     if (!quietW && modalOn && !modalBuilt) buildModels(t0);
+    if (tanOn && !quietW) ensurePmT();
     auto isModal = [&](const Block* b) { return b->modal && !quietW; };
     bool anyModal = false; for (auto& b : blocks) if (isModal(b.get())) anyModal = true;
     modalRun = anyModal;
     auto iterated = [&](const Block* b) { return isIns(b) || !b->passive; };   // blocks that run again in the later passes: the ones that solve the line and the played one
-    for (auto& b : blocks) { if (isModal(b.get())) { b->pmWin = b->pm.st; continue; } saveWindowStart(*b); if (b->ifSrc >= 0) b->net.setSrcRs(static_cast<size_t>(b->ifSrc), isIns(b.get()) ? 1.0 / gTot : 0.0); }
+    for (auto& b : blocks) { if (isModal(b.get())) { b->pmWin = b->pm.st; b->pmTWin = b->pmT; continue; } saveWindowStart(*b); if (b->ifSrc >= 0) b->net.setSrcRs(static_cast<size_t>(b->ifSrc), isIns(b.get()) ? 1.0 / gTot : 0.0); }
     prepareThevenin(t0, t1);
     iHoldSum = 0.0; for (auto& b : blocks) if (!isModal(b.get())) iHoldSum += b->wf.hold; vAnalytic = true; vUse = Wave();
     for (Iface& f : ifaces) { f.V = Wave(); f.V.hold = f.vHold; f.I = Wave(); f.I.hold = f.iHold; }
@@ -438,8 +450,8 @@ class PartNet {
       w.hold = hold; if (!tg.empty()) { w.t = tg; w.v.assign(tg.size(), 0.0); for (size_t k = 0; k < tg.size(); ++k) { double s = 0.0; for (auto& b : blocks) if (b.get() != &self && !isModal(b.get())) s += b->wf.at(tg[k]); w.v[k] = s; } } return w; };
     for (; it < maxIt; ++it) {
       double vMis = 0.0;
-      for (int i : order) { Block& b = *blocks[static_cast<size_t>(i)]; if (it > 0 && !iterated(&b)) continue; if (it > 0) restoreWindowStart(b); const bool in = isIns(&b); if (in) { iOth = buildOth(b); if (&b == &h) iOthUsed = iOth; inB = &b; for (auto& q : blocks) if (isModal(q.get())) q->pm.st = q->pmWin; } else inB = nullptr; runBlock(b, t0, t1);
-        if (in && &b == prim) for (auto& q : blocks) if (isModal(q.get())) q->pmEnd = q->pm.st;
+      for (int i : order) { Block& b = *blocks[static_cast<size_t>(i)]; if (it > 0 && !iterated(&b)) continue; if (it > 0) restoreWindowStart(b); const bool in = isIns(&b); if (in) { iOth = buildOth(b); if (&b == &h) iOthUsed = iOth; inB = &b; for (auto& q : blocks) if (isModal(q.get())) { q->pm.st = q->pmWin; q->pmT = q->pmTWin; } } else inB = nullptr; runBlock(b, t0, t1);
+        if (in && &b == prim) for (auto& q : blocks) if (isModal(q.get())) { q->pmEnd = q->pm.st; q->pmTEnd = q->pmT; }
         for (size_t g = 0; g < ifaces.size(); ++g) if (ifaces[g].owner == i && b.ifNode[g] >= 0) { const Wave& nw = b.ifW[g]; if (iterated(&b)) { double lo = 1e30, hi2 = -1e30, mv = 0.0; for (size_t k = 0; k < nw.t.size(); ++k) { lo = std::min(lo, nw.v[k]); hi2 = std::max(hi2, nw.v[k]); mv = std::max(mv, std::fabs(nw.v[k] - ifaces[g].V.at(nw.t[k]))); } vMis = std::max(vMis, mv - ifTolV - ifRelV * (hi2 - lo)); } ifaces[g].V = nw; } }
       ++passes;
       std::vector<double> tg; for (auto& b : blocks) if (!isModal(b.get())) tg.insert(tg.end(), b->wf.t.begin(), b->wf.t.end());
@@ -456,14 +468,14 @@ class PartNet {
           const double gSec = (vhi - vlo) > 1e-9 ? (ihi - ilo) / (vhi - vlo) : 0.0; if (gSec * dvMax / gTot > tol) lineOk = false; } }
       if (nzInside == 2 ? (ins.size() == 1 || it >= 1 || lineOk) : (!anyRel || ifOk)) { conv = true; ++it; break; }   // mode 2: one pass for a single block that solves the line, two passes for several (they see each other's current of the first pass)
     }
-    inB = nullptr; if (anyModal) for (auto& q : blocks) if (isModal(q.get())) q->pm.st = q->pmEnd; modalRun = false;
+    inB = nullptr; if (anyModal) for (auto& q : blocks) if (isModal(q.get())) { q->pm.st = q->pmEnd; q->pmT = q->pmTEnd; } modalRun = false;
     if (!conv) ++unconverged;
     ++windows; ++insideWindows; ++itHist[std::min(it, 7)];
     // line voltage at the steps of h and the load conductance seen at the line (secant over the window): they start the prediction of the blocks that do not solve the line in the next window
     { const Wave& w = h.wf; double sdi = 0.0, sdv = 0.0, vPrev = 0.0, iPrev = 0.0; for (size_t k = 0; k < w.t.size(); ++k) { const double itot = iOthUsed.at(w.t[k]) + w.v[k]; const double v = (theveninAt(w.t[k]) - itot) / gTot; if (k > 0) { sdi += (itot - iPrev) * (v - vPrev); sdv += (v - vPrev) * (v - vPrev); } vPrev = v; iPrev = itot; if (k + 1 == w.t.size()) { vEnd = v; haveVEnd = true; } }
       if (sdv > 1e-18) gCarry = std::min(std::max(sdi / sdv, 0.0), 1.0); }
     for (size_t k = 0; k < probes.size(); ++k) { Probe& p = probes[k]; Block& b = *blocks[static_cast<size_t>(p.block)]; if (p.t.empty() && t0 >= recordFrom) { p.t.push_back(t0); p.v.push_back(b.st.x.empty() ? 0.0 : (p.node > 0 ? b.st.x[static_cast<size_t>(p.node - 1)] : 0.0)); } for (size_t j = 0; j < b.ts.size(); ++j) { if (b.ts[j] < recordFrom) continue; p.t.push_back(b.ts[j]); p.v.push_back(b.pv[k][j]); } }
-    for (auto& b : blocks) if (!isModal(b.get())) b->wf.hold = b->wf.v.back();
+    for (auto& b : blocks) if (!isModal(b.get())) { b->wf.hold = b->wf.v.back(); if (!b->dwf.v.empty()) b->dwf.hold = b->dwf.v.back(); }
     for (size_t g = 0; g < ifaces.size(); ++g) { Iface& f = ifaces[g]; if (!f.V.v.empty()) f.vHold = f.V.v.back(); if (!f.I.v.empty()) f.iHold = f.I.v.back(); }
     T = t1; return true;
   }
@@ -508,7 +520,7 @@ class PartNet {
     ++windows; ++itHist[std::min(it, 7)];
     // commit: probes, current at the end of the window as the next starting current
     for (size_t k = 0; k < probes.size(); ++k) { Probe& p = probes[k]; Block& b = *blocks[p.block]; if (p.t.empty() && t0 >= recordFrom) { p.t.push_back(t0); p.v.push_back(b.st.x.empty() ? 0.0 : (p.node > 0 ? b.st.x[p.node - 1] : 0.0)); } for (size_t j = 0; j < b.ts.size(); ++j) { if (b.ts[j] < recordFrom) continue; p.t.push_back(b.ts[j]); p.v.push_back(b.pv[k][j]); } }
-    for (auto& b : blocks) b->wf.hold = b->wf.v.back();
+    for (auto& b : blocks) { b->wf.hold = b->wf.v.back(); if (!b->dwf.v.empty()) b->dwf.hold = b->dwf.v.back(); }
     for (size_t g = 0; g < ifaces.size(); ++g) { Iface& f = ifaces[g]; if (!f.V.v.empty()) f.vHold = f.V.v.back(); if (!f.I.v.empty()) f.iHold = f.I.v.back(); }
     T = t1; return true;
   }

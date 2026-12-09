@@ -54,6 +54,10 @@ class Net {
   int nq = 0;       // charge states
   std::vector<double> x, xprev1;   // solution, previous
   std::vector<double> q1, q2;      // charge history
+  // Tangent (linear response) of the sources in tanVs along the converged trajectory: after every accepted step A dx = dB with the matrix assembled at the converged solution and dB from the history of the
+  // deviation charges (dq = C dx) and the deviation of the sources; one solve on the factorisation of the last Newton iteration. Off (tanOn false) the net is bit-identical to a run without it.
+  bool tanOn = false; double tanCutAbs = 1e30; std::vector<std::pair<int, std::function<double(double)>>> tanVs;   // tanVs: (index of the voltage source, deviation of its value at the time)
+  std::vector<double> tdx, tdb, tdq1, tdq2, cNow; std::vector<int> slotA, slotB;   // dx of the last step, right-hand side, deviation charge history, capacitance and nodes of every charge slot
   double hPrev = 0;   // spacing between the stored charges q2 and q1 (the step size of the last accepted step)
   bool varStepBdf2 = std::getenv("N909_FIXEDBDF2") == nullptr;   // default: variable-step coefficients; N909_FIXEDBDF2=1 restores the fixed 1.5 / -2 / 0.5
   double dt = 2.5e-6; int stepIndex = 0; bool dcMode = true; double srcScale = 1.0;
@@ -121,10 +125,10 @@ class Net {
   void setSrcRs(size_t i, double rs) { if (vs[i].rs != rs) { vs[i].rs = rs; luValid = false; linAValid = false; } }   // series resistance of a Thevenin source (needs thv); the stored factorisation no longer fits
   Vsrc* source(const std::string& nm) { for (auto& v : vs) if (v.name == nm) return &v; return nullptr; }
   // Circuit state for continuing a run (free-running oscillators and slow RC states are part of the circuit): unknowns, charge history of the integrator, step history.
-  struct State { std::vector<double> x, q1, q2; int stepIndex = 0; double hPrev = 0; };
-  State saveState() const { State st; st.x = x; st.q1 = q1; st.q2 = q2; st.stepIndex = stepIndex; st.hPrev = hPrev; return st; }
-  void saveStateInto(State& st) const { st.x = x; st.q1 = q1; st.q2 = q2; st.stepIndex = stepIndex; st.hPrev = hPrev; }   // same as saveState() without reallocating the vectors of st
-  bool restoreState(const State& st) { linBDirty = true; if (st.x.size() != x.size() || st.q1.size() != q1.size() || st.q2.size() != q2.size()) return false; x = st.x; xprev1 = x; q1 = st.q1; q2 = st.q2; stepIndex = st.stepIndex; hPrev = st.hPrev; dcMode = false; srcScale = 1.0; rampT = 0.0; gminExtra = 0.0; opGain = 1.0; vdState.clear();
+  struct State { std::vector<double> x, q1, q2, tdx, tdq1, tdq2; int stepIndex = 0; double hPrev = 0; };
+  State saveState() const { State st; st.x = x; st.q1 = q1; st.q2 = q2; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; return st; }
+  void saveStateInto(State& st) const { st.x = x; st.q1 = q1; st.q2 = q2; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; }   // same as saveState() without reallocating the vectors of st
+  bool restoreState(const State& st) { linBDirty = true; if (st.x.size() != x.size() || st.q1.size() != q1.size() || st.q2.size() != q2.size()) return false; x = st.x; xprev1 = x; q1 = st.q1; q2 = st.q2; if (tanOn && !st.tdx.empty()) { tdx = st.tdx; tdq1 = st.tdq1; tdq2 = st.tdq2; } stepIndex = st.stepIndex; hPrev = st.hPrev; dcMode = false; srcScale = 1.0; rampT = 0.0; gminExtra = 0.0; opGain = 1.0; vdState.clear();
     for (Rec& r : recDio) r.valid = false; for (Rec& r : recBjt) r.valid = false; for (Rec& r : recOp) r.valid = false; for (Rec& r : recInv) r.valid = false; for (Rec& r : recCmp) r.valid = false; for (Rec& r : recOta) r.valid = false;   // bypass records and diode limiting memory belong to the run before: the restored state starts a run of its own
     patDirty = true; luValid = false; linAValid = false; luAge = 0;   // the pivot order and the factorisation of the run before is not reused (Jacobian reuse / chord)
     for (Diode& d : dio) d.vdLast = 0.0; return true; }
@@ -188,8 +192,9 @@ class Net {
     const double g = a0 * c0 / dt; const double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[c.slot] + a2 * q2[c.slot]) / dt;
     if (c.iaa >= 0) A[(size_t)c.iaa] += g; if (c.ibb >= 0) A[(size_t)c.ibb] += g; if (c.iab >= 0) A[(size_t)c.iab] += -g; if (c.iba >= 0) A[(size_t)c.iba] += -g;
     if (c.ra >= 0) B[(size_t)c.ra] += -ieq; if (c.rb >= 0) B[(size_t)c.rb] += ieq;
-    qNow[c.slot] = q0;
+    qNow[c.slot] = q0; if (tanOn) recordSlot(c.slot, c.a, c.b, c0);
   }
+  void recordSlot(int slot, int a, int b, double c0) { if ((int)cNow.size() <= slot) { cNow.resize((size_t)slot + 1, 0.0); slotA.resize((size_t)slot + 1, 0); slotB.resize((size_t)slot + 1, 0); } cNow[(size_t)slot] = c0; slotA[(size_t)slot] = a; slotB[(size_t)slot] = b; }
   void chargeStamp(int a, int b, int slot, double q0, double c0) {
     if (dcMode) return;
     const double vNow = V(a) - V(b);
@@ -200,7 +205,7 @@ class Net {
     double a0, a1, a2; stepCoefs(a0, a1, a2);   // variable-step BDF2 (r = h / h_prev; r = 1 gives 1.5, -2, 0.5): after a halved step the history is not equally spaced
     double g = a0 * c0 / dt; double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[slot] + a2 * q2[slot]) / dt;
     conduct(a, b, g); rhs(a, -ieq); rhs(b, ieq);
-    qNow[slot] = q0;
+    qNow[slot] = q0; if (tanOn) recordSlot(slot, a, b, c0);
   }
   std::vector<double> qNow;
 
@@ -850,11 +855,25 @@ class Net {
     stepIndex = 0; return advance(t + h / 2, h / 2, depth + 1);
   }
   std::function<void(double, double)> stepPre, stepPost;   // E-03: called before every Newton attempt of a step (time at the start, step size; also for the halves of a subdivided step) and after the step was accepted (time at the end, step size): coupled linear port models (Net909Modal.h) set their Norton equivalent and advance their state
+  void tangentStep(double tNow) {
+    const int nu = nUnk;
+    if (tNow > tanCutAbs) { std::fill(tdx.begin(), tdx.end(), 0.0); std::fill(tdq1.begin(), tdq1.end(), 0.0); std::fill(tdq2.begin(), tdq2.end(), 0.0); return; }
+    double a0, a1, a2; stepCoefs(a0, a1, a2);
+    if ((int)tdx.size() != nu) { tdx.assign((size_t)nu, 0.0); tdb.assign((size_t)nu, 0.0); }
+    if (tdq1.size() != cNow.size()) { tdq1.assign(cNow.size(), 0.0); tdq2.assign(cNow.size(), 0.0); }
+    std::fill(tdb.begin(), tdb.end(), 0.0);
+    for (size_t k = 0; k < cNow.size(); ++k) { const double h = (a1 * tdq1[k] + a2 * tdq2[k]) / dt; if (slotA[k] > 0) tdb[(size_t)slotA[k] - 1] -= h; if (slotB[k] > 0) tdb[(size_t)slotB[k] - 1] += h; }
+    for (auto& q : tanVs) tdb[(size_t)(nNodes - 1 + vs[(size_t)q.first].br)] += q.second(tNow);
+    if (useSparse && sp.ok && luValid) spSolve(tdb, tdx); else solveSystem(nwM, tdb, tdx);
+    for (size_t k = 0; k < cNow.size(); ++k) { const double dv = (slotA[k] > 0 ? tdx[(size_t)slotA[k] - 1] : 0.0) - (slotB[k] > 0 ? tdx[(size_t)slotB[k] - 1] : 0.0); tdq2[k] = tdq1[k]; tdq1[k] = cNow[k] * dv; }
+  }
   bool step(double tNow) {   // advance to time tNow (uses dt)
     std::vector<double>& xs = stepXs; xs = x;
     if (stepPre) stepPre(tNow - dt, dt);
     if (!newton(tNow)) { x = xs; return false; }
-    q2 = q1; linBDirty = true; if (reassembleCharges) assemble(tNow); q1 = qNow; ++stepIndex; hPrev = dt;  // qNow of the converged solution (assemble evaluated charges at x); without the extra assembly qNow is the one of the last Newton iteration (evaluated one update before the converged x)
+    q2 = q1; linBDirty = true; if (reassembleCharges) assemble(tNow);
+    if (tanOn) tangentStep(tNow);
+    q1 = qNow; ++stepIndex; hPrev = dt;  // qNow of the converged solution (assemble evaluated charges at x); without the extra assembly qNow is the one of the last Newton iteration (evaluated one update before the converged x)
     if (stepPost) stepPost(tNow, dt);
     return true;
   }
