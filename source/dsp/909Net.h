@@ -18,6 +18,12 @@
 #include <string>
 #include <vector>
 
+#include "909NetLu.h"
+#ifndef N909_LU_STRUCTURE   // tool hooks (gen_lu_kernels.py collects the LU structures with them)
+#define N909_LU_STRUCTURE(sp)
+#define N909_LU_REFACTOR(sp)
+#endif
+
 namespace n909 {
 
 constexpr double kVt = 0.025852;
@@ -604,7 +610,17 @@ class Net {
   const char* envJF = std::getenv("N909_JF"); const char* envDebug = std::getenv("N909_DEBUG");   // read once, not per Newton iteration
   struct SparseLU {
     int n = 0; bool ok = false; std::vector<int> q, pinv, acp, ari, lp, li, up, ui; std::vector<double> lx, ux, d, w, y;
+    uint64_t hash = 0; const LuKernel* kernel = nullptr;   // kernel: generated code for exactly this structure (909NetLu.h), same operations as the loops below
   } sp;
+  void spBindKernel() {   // FNV-1a over n and the index arrays; structures without generated code run in the loops
+    uint64_t h = 1469598103934665603ull;
+    const auto add = [&h](int x) { for (int b = 0; b < 4; ++b) { h ^= (static_cast<uint32_t>(x) >> (8 * b)) & 0xffu; h *= 1099511628211ull; } };
+    add(sp.n);
+    for (const std::vector<int>* v : {&sp.q, &sp.pinv, &sp.acp, &sp.ari, &sp.lp, &sp.li, &sp.up, &sp.ui}) { add(static_cast<int>(v->size())); for (int x : *v) add(x); }
+    sp.hash = h; sp.kernel = nullptr;
+    for (const LuKernel& k : kLuKernels) if (k.hash == h && k.n == sp.n) { sp.kernel = &k; break; }
+    N909_LU_STRUCTURE(sp);
+  }
   long spRebuilds = 0, spRepivots = 0; bool anDirty = true;   // the pattern changed since the last column order (touch())
   void spAnalyze() {   // pattern -> column order, column pointers (CSC of the pattern)
     int n = nUnk; sp.n = n; sp.ok = false; ++spRebuilds;
@@ -642,9 +658,11 @@ class Net {
       for (int i = k + 1; i < n; ++i) if (S[i][k]) sp.li.push_back(i);
       sp.up[k + 1] = (int)sp.ui.size(); sp.lp[k + 1] = (int)sp.li.size();
     }
-    sp.lx.assign(sp.li.size(), 0.0); sp.ux.assign(sp.ui.size(), 0.0); sp.d.assign(n, 0.0); sp.w.assign(n, 0.0); sp.y.assign(n, 0.0); sp.ok = true; return true;
+    sp.lx.assign(sp.li.size(), 0.0); sp.ux.assign(sp.ui.size(), 0.0); sp.d.assign(n, 0.0); sp.w.assign(n, 0.0); sp.y.assign(n, 0.0); sp.ok = true; spBindKernel(); return true;
   }
   bool spRefactor() {   // false: a pivot became small (or zero) in the fixed structure
+    N909_LU_REFACTOR(sp);
+    if (sp.kernel) return sp.kernel->refactor(A.data(), sp.lx.data(), sp.ux.data(), sp.d.data());
     int n = sp.n; double* w = sp.w.data();
     for (int k = 0; k < n; ++k) {
       int c = sp.q[k];
@@ -687,6 +705,7 @@ class Net {
   }
   void spSolve(const std::vector<double>& b, std::vector<double>& sol) {
     int n = sp.n; double* y = sp.y.data(); sol.assign(n, 0.0);
+    if (sp.kernel) { sp.kernel->solve(b.data(), sp.lx.data(), sp.ux.data(), sp.d.data(), sol.data()); return; }
     for (int i = 0; i < n; ++i) y[sp.pinv[i]] = b[i];
     for (int k = 0; k < n; ++k) { double yk = y[k]; if (yk != 0) for (int f = sp.lp[k]; f < sp.lp[k + 1]; ++f) y[sp.li[f]] -= sp.lx[f] * yk; }
     for (int k = n - 1; k >= 0; --k) { y[k] /= sp.d[k]; double yk = y[k]; for (int e = sp.up[k]; e < sp.up[k + 1]; ++e) y[sp.ui[e]] -= sp.ux[e] * yk; }
