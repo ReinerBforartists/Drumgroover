@@ -51,9 +51,11 @@ inline int ValidCodes909(Voice909 v, int out[kMaxAccentCode909 + 1])
 // The accent codes a voice plays are spread over its validated codes, not over 0..127: the velocity range 0..1 covers exactly the supported
 // accent range (the quietest hit is the lowest validated code, the loudest code 127) and the level rises steadily with the velocity, without a
 // jump into a range that has no model. The velocity is quantised to kVelocityLevels909 levels, so a voice uses at most that many sets.
+// The PCM voices do not depend on the code (kPcmAccentInputVolts909): every velocity plays the one set at code 127.
 constexpr int kVelocityLevels909 = 8;
 inline int CodeForVelocity909(Voice909 v, double velocity01)
 {
+  if (IsPcmVoice909(v)) return kMaxAccentCode909;
   int codes[kMaxAccentCode909 + 1]; const int n = ValidCodes909(v, codes);
   const int level = static_cast<int>(std::lround(std::clamp(velocity01, 0.0, 1.0) * (kVelocityLevels909 - 1)));
   return codes[static_cast<int>(std::lround(static_cast<double>(level) * (n - 1) / (kVelocityLevels909 - 1)))];

@@ -1,6 +1,6 @@
 // TR-909 fast voices: the sets that are baked at the start and protected from eviction.
 //
-// Per voice the accent codes of all velocity levels (CodeForVelocity909), so that every hit finds its set once the start bake is done.
+// Per voice the accent codes of all velocity levels (CodeForVelocity909; one code for a PCM voice), so that every hit finds its set once the start bake is done.
 // Knob state and noise path are those of the models (fixed knob positions, 5 us reference source).
 #pragma once
 #include "909Playback.h"
