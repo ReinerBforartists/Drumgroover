@@ -251,15 +251,24 @@ class PartNet {
   // Circuit state of all blocks (continuing a run: free-running oscillators and slow RC states belong to the circuit); time restarts at 0.
   struct Snapshot { std::vector<Net::State> st; std::vector<double> hold; };
   Snapshot snapshot() const { Snapshot sn; for (auto& b : blocks) { sn.st.push_back(b->net.saveState()); sn.hold.push_back(b->wf.hold); } return sn; }
+  // Copies of the block nets as built (before any run). restore() starts every run from them: a net collects things while it runs (matrix pattern and column order, limiter memory), which would make a hit depend on the hits before it.
+  std::vector<Net> asBuilt;
+  void keepAsBuilt() { asBuilt.clear(); for (auto& b : blocks) asBuilt.push_back(b->net); }
   bool restore(const Snapshot& sn) {
     if (sn.st.size() != blocks.size()) return false;
     for (size_t i = 0; i < blocks.size(); ++i) {
-      Block& b = *blocks[i]; if (!b.net.restoreState(sn.st[i])) return false;
+      Block& b = *blocks[i];
+      if (i < asBuilt.size()) { Net n = asBuilt[i]; for (const Net::PotLeg& pl : n.potLegs) n.res[static_cast<size_t>(pl.res)].g = b.net.res[static_cast<size_t>(pl.res)].g; for (size_t k = 0; k < n.vs.size(); ++k) { n.vs[k].f = b.net.vs[k].f; n.vs[k].dc = b.net.vs[k].dc; } b.net = std::move(n); }   // pot positions and sources are set by the caller
+      if (!b.net.restoreState(sn.st[i])) return false;
       b.xA.clear(); b.xB.clear(); b.net.xA.clear(); b.net.xB.clear(); b.net.hAB = 0.0; b.hAB = 0.0; b.hCur = std::min(fixedDt > 0 ? fixedDt : 1e-6, hMax);
       b.net.nwAtolV = nwAtolV; b.net.nwAtolI = nwAtolI; b.net.predictorStart = predictor; b.net.reassembleCharges = reassemble; b.net.bypassTol = bypassTol; b.net.jacReuseMax = jacReuse; b.net.prestamp = prestamp; b.net.compactRec = compactRec; b.net.partialLU = partialLU;
       b.wf.t.clear(); b.wf.v.clear(); b.wf.hold = sn.hold[i]; b.hLast = 0.0;
     }
-    T = 0.0; haveVEnd = false; gCarry = 0.0; modalBuilt = false; modalRun = false; for (auto& b : blocks) b->modal = false; return true;
+    // Everything else a run leaves behind (event-step history, comparator limiter memory, waveforms, tangent port states, source cache): a run from a restored state is the same on a used net as on a new one.
+    for (auto& bp : blocks) { Block& b = *bp; b.modal = false; b.pmTInit = false; b.holdUntil = -1.0; b.holdUntilS = -1.0; b.hLastS = 0.0; b.hAd = 0.0; b.lastAd = false; b.hCurSave = 1e-6;
+      b.vdPrev.clear(); b.vdPrev2.clear(); b.sat.clear(); b.vdPrevS.clear(); b.vdPrev2S.clear(); b.satS.clear(); b.fineMask.clear(); b.wfPrev = Wave(); b.vl = Wave(); b.dwf = Wave(); b.wf = Wave(); b.wf.hold = sn.hold[static_cast<size_t>(&bp - blocks.data())]; }
+    thGrid.clear(); thDt = 0.0; thLastT = -1e300; thLastV = 0.0; gM = 0.0; ihM = 0.0; dIhM = 0.0; vEnd = 0.0;
+    T = 0.0; haveVEnd = false; gCarry = 0.0; modalBuilt = false; modalRun = false; return true;
   }
   void clearProbes() { probes.clear(); }
   std::function<void(double)> afterWindow;   // E-02: called with the time reached after every window of run() (recording of the idle trajectory)

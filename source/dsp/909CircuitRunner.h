@@ -291,7 +291,7 @@ private:
     if (!net_->loadFullState(st)) { net_.reset(); return false; }
     net_->bypassTol = 1e-4;   // device bypass (Net909.h): validated over full 350 ms hits against NGSpice and the run without bypass (plan, section S4 faster circuit)
     if (const char* bp = std::getenv("DGG_PART_BYPASS")) net_->bypassTol = std::atof(bp);   // test hook: other tolerance, 0 = off
-    nominal_ = net_->snapshot(); net_->abort = abort_;
+    nominal_ = net_->snapshot(); net_->keepAsBuilt(); net_->abort = abort_;
     ready_ = true; return true;
   }
   // Run settings of the net (step plan, relaxation, idle-run and fine-step controls, block roles) back to those of a runner that has not rendered a hit: the settle and calibration runs of a hit then do not depend on the hit
@@ -301,7 +301,9 @@ private:
     net.bypassTol = kBypassTolBase; net.fixedDt = dt_; net.maxIt = 6; net.ifRel = 1e-6; net.bpOrigin = 0.0; net.bpStep = 0.0; net.kfDt = 0.0; net.kfWidth = 0.0;
     net.quietUntil = -1.0; net.eventHMax = 3e-6; net.eventMargin = 20e-6; net.eventHold = 12e-6; net.quietH = 60e-6; net.qaRtol = 0.0; net.qaAtol = 1e-5; net.qaHmax = 1e-4; net.statR = 0.0; net.freezeIdle = false;
     net.fineEventDt = 0.0; net.fineMargin = -1.0; net.fineHold = -1.0; net.fineNodes.clear(); net.afterWindow = nullptr; net.recordFrom = -1.0;
-    for (auto& bp : net.blocks) { bp->passive = false; bp->frozenIdle = false; bp->fineEvents = false; }
+    net.bpEnd = 1e30; net.tailFrom = 1e30; net.tailDt = 0.0; net.tailEvHMax = 0.0; net.tailKnotsFrom = 1e30; net.quietKnotCap = false; net.quietKnotCapFrom = 0.0; net.qkDt = 0.0; net.qkWidth = 0.0; net.quietEvDt = 0.0;
+    net.kfTailFrom = 1e30; net.kfTailDt = 0.0; net.kfTailWidth = -1.0; net.freezeHit = false; net.tanOn = false; net.tanAdd = false; net.tanCutAbs = 1e30; net.tanNoise = nullptr; net.fineLateFrom = 1e30; net.fineLateDt = 0.0;
+    for (auto& bp : net.blocks) { bp->passive = false; bp->frozenIdle = false; bp->liveHit = false; bp->fineEvents = false; bp->net.clampSkipV = -1.0; }
   }
   bool Render(Voice909 v, uint64_t params, int accentCode, uint64_t seed, double seconds, int fs, std::vector<float>& out, uint64_t streamKnot = pcmfast::HitNoise::kNoStream)
   {

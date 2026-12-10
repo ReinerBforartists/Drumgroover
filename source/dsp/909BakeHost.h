@@ -6,6 +6,10 @@
 // model run is made.
 #pragma once
 #include "909AccentPlan.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <deque>
 #include <vector>
 
 namespace dgg {
@@ -28,10 +32,6 @@ public:
   virtual ~ModelRunner909() = default;
   // Renders one hit; false when the model cannot be run (no model for this voice/anchor, solver failure).
   virtual bool Run(const RunRequest909& req, std::vector<float>& out) = 0;
-  // Number of hits of one model that RunGroup renders at once for this voice on this machine (1: no group engine).
-  virtual int GroupSize(Voice909 voice) const { (void)voice; return 1; }
-  // Renders the hits with the noise seeds seeds[0..n-1] (n <= GroupSize) at once, out[i] for seed i; false when the group engine is not available or failed (the caller renders the hits one by one).
-  virtual bool RunGroup(const RunRequest909& req, const uint64_t* seeds, int n, std::vector<float>* out) { (void)req; (void)seeds; (void)n; (void)out; return false; }
 };
 
 // Streaming side of a model runner: one hit at a time, produced block by block while it plays.
@@ -54,7 +54,28 @@ public:
 
 enum class BakeResult909 { Ok, AccentNotValidated, RunFailed };
 
-// Bakes variant k (noise seed = k) of the set `key`. `out` is empty unless the result is Ok.
+// The request of one model run of variant k (noise seed = k) of the set `key`.
+inline RunRequest909 RunRequestFor909(const SetKey909& key, int anchorCode, int variantIndex)
+{
+  RunRequest909 r; r.voice = key.voice; r.params = key.params; r.anchorCode = anchorCode; r.noise = key.noise;
+  r.noiseSeed = NoiseSeed909(variantIndex); r.streamKnot = StreamKnot909(variantIndex); r.sampleRateHz = key.sampleRateHz; r.seconds = HitSeconds909(key.voice);
+  return r;
+}
+
+// Output of a set from its one or two runs (b is not read for one run); the shorter run is continued with silence (a hit that has already decayed).
+inline void MixAccentRuns909(const AccentRun909* runs, int n, const std::vector<float>& a, const std::vector<float>& b, std::vector<float>& out)
+{
+  if (n == 1) { out = a; return; }
+  const size_t len = std::max(a.size(), b.size());
+  out.assign(len, 0.0f);
+  for (size_t i = 0; i < len; ++i)
+  {
+    const double x = i < a.size() ? a[i] : 0.0, y = i < b.size() ? b[i] : 0.0;
+    out[i] = static_cast<float>(runs[0].weight * x + runs[1].weight * y);
+  }
+}
+
+// Bakes variant k of the set `key`. `out` is empty unless the result is Ok.
 inline BakeResult909 BakeVariant909(const SetKey909& key, int variantIndex, ModelRunner909& runner, std::vector<float>& out)
 {
   out.clear();
@@ -63,52 +84,87 @@ inline BakeResult909 BakeVariant909(const SetKey909& key, int variantIndex, Mode
   if (n == 0) return BakeResult909::AccentNotValidated;
   std::vector<float> y[2];
   for (int i = 0; i < n; ++i)
-  {
-    RunRequest909 r; r.voice = key.voice; r.params = key.params; r.anchorCode = runs[i].anchorCode; r.noise = key.noise;
-    r.noiseSeed = NoiseSeed909(variantIndex); r.streamKnot = StreamKnot909(variantIndex); r.sampleRateHz = key.sampleRateHz; r.seconds = HitSeconds909(key.voice);
-    if (!runner.Run(r, y[i]) || y[i].empty()) return BakeResult909::RunFailed;
-  }
-  if (n == 1) { out = std::move(y[0]); return BakeResult909::Ok; }
-  // the shorter run is continued with silence (a hit that has already decayed)
-  const size_t len = std::max(y[0].size(), y[1].size());
-  out.assign(len, 0.0f);
-  for (size_t i = 0; i < len; ++i)
-  {
-    const double a = i < y[0].size() ? y[0][i] : 0.0, b = i < y[1].size() ? y[1][i] : 0.0;
-    out[i] = static_cast<float>(runs[0].weight * a + runs[1].weight * b);
-  }
+    if (!runner.Run(RunRequestFor909(key, runs[i].anchorCode, variantIndex), y[i]) || y[i].empty()) return BakeResult909::RunFailed;
+  MixAccentRuns909(runs, n, y[0], y[1], out);
   return BakeResult909::Ok;
 }
 
-// Bakes the variants variantIndex[0..n-1] of the set `key` (n <= 4); outs[i] / results[i] as for BakeVariant909. Runs the group engine of the runner when it has one for the voice
-// and falls back to single hits otherwise or when the group engine refuses (failure, stop request), so a group never delivers less than its single hits would.
-inline void BakeVariantGroup909(const SetKey909& key, const int* variantIndex, int n, ModelRunner909& runner, std::vector<float>* outs, BakeResult909* results)
+// The bake of many set variants. The accent codes of one pot state blend the same anchor runs, so each run (voice, pot state, anchor, noise path, rate, variant)
+// is rendered once and every output that needs it is mixed from it; the samples are those of BakeVariant909. Add all outputs first (runs are numbered in the
+// order of their first use), then call Execute once for every run, from any threads, each with its own runner.
+class BakePlan909
 {
-  for (int i = 0; i < n; ++i) { outs[i].clear(); results[i] = BakeResult909::RunFailed; }
-  AccentRun909 runs[2];
-  const int nr = AccentRuns909(key.voice, key.accentCode, runs);
-  if (nr == 0) { for (int i = 0; i < n; ++i) results[i] = BakeResult909::AccentNotValidated; return; }
-  bool grouped = n > 1 && n <= runner.GroupSize(key.voice);
-  std::vector<float> y[2][4];
-  for (int r = 0; grouped && r < nr; ++r)
+public:
+  // False when the accent of the set is not validated: nothing is added.
+  bool Add(const SetKey909& key, int variantIndex)
   {
-    RunRequest909 rq; rq.voice = key.voice; rq.params = key.params; rq.anchorCode = runs[r].anchorCode; rq.noise = key.noise; rq.sampleRateHz = key.sampleRateHz; rq.seconds = HitSeconds909(key.voice);
-    uint64_t seeds[4]; for (int i = 0; i < n; ++i) seeds[i] = NoiseSeed909(variantIndex[i]);
-    if (!runner.RunGroup(rq, seeds, n, y[r])) grouped = false;
-    for (int i = 0; grouped && i < n; ++i) if (y[r][i].empty()) grouped = false;
-  }
-  if (!grouped) { for (int i = 0; i < n; ++i) results[i] = BakeVariant909(key, variantIndex[i], runner, outs[i]); return; }
-  for (int i = 0; i < n; ++i)
-  {
-    if (nr == 1) { outs[i] = std::move(y[0][i]); results[i] = BakeResult909::Ok; continue; }
-    const size_t len = std::max(y[0][i].size(), y[1][i].size());
-    outs[i].assign(len, 0.0f);
-    for (size_t s = 0; s < len; ++s)
+    AccentRun909 acc[2];
+    const int n = AccentRuns909(key.voice, key.accentCode, acc);
+    if (n == 0) return false;
+    outputs_.emplace_back();
+    Output& o = outputs_.back();
+    o.key = key; o.variant = variantIndex; o.n = n; o.open.store(n);
+    for (int i = 0; i < n; ++i)
     {
-      const double a = s < y[0][i].size() ? y[0][i][s] : 0.0, b = s < y[1][i].size() ? y[1][i][s] : 0.0;
-      outs[i][s] = static_cast<float>(runs[0].weight * a + runs[1].weight * b);
+      o.acc[i] = acc[i]; o.run[i] = FindOrAddRun(key, acc[i].anchorCode, variantIndex);
+      runs_[o.run[i]].outputs.push_back(static_cast<int>(outputs_.size()) - 1);
     }
-    results[i] = BakeResult909::Ok;
+    return true;
   }
-}
+
+  int RunCount() const { return static_cast<int>(runs_.size()); }
+  int OutputCount() const { return static_cast<int>(outputs_.size()); }
+  const SetKey909& Key(int o) const { return outputs_[o].key; }
+  int Variant(int o) const { return outputs_[o].variant; }
+
+  // Renders run r. `ready` receives the outputs whose last missing run this was (every output exactly once over all calls).
+  void Execute(int r, ModelRunner909& runner, std::vector<int>& ready)
+  {
+    ready.clear();
+    Run& run = runs_[r];
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!runner.Run(run.req, run.y)) run.y.clear();
+    run.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    for (int o : run.outputs)
+      if (outputs_[o].open.fetch_sub(1) == 1) ready.push_back(o);
+  }
+
+  // The samples of an output that Execute reported ready.
+  BakeResult909 Mix(int o, std::vector<float>& out) const
+  {
+    out.clear();
+    const Output& q = outputs_[o];
+    for (int i = 0; i < q.n; ++i) if (runs_[q.run[i]].y.empty()) return BakeResult909::RunFailed;
+    MixAccentRuns909(q.acc, q.n, runs_[q.run[0]].y, runs_[q.run[q.n - 1]].y, out);
+    return BakeResult909::Ok;
+  }
+
+  // Share of the render time of a ready output: every run is split over the outputs that use it.
+  double Milliseconds(int o) const
+  {
+    const Output& q = outputs_[o];
+    double ms = 0.0;
+    for (int i = 0; i < q.n; ++i) ms += runs_[q.run[i]].ms / static_cast<double>(runs_[q.run[i]].outputs.size());
+    return ms;
+  }
+
+private:
+  struct Run { RunRequest909 req; std::vector<float> y; double ms = 0.0; std::vector<int> outputs; };
+  struct Output { SetKey909 key; int variant = 1, n = 0, run[2] = {0, 0}; AccentRun909 acc[2]; std::atomic<int> open{0}; };
+
+  int FindOrAddRun(const SetKey909& key, int anchorCode, int variantIndex)
+  {
+    const RunRequest909 req = RunRequestFor909(key, anchorCode, variantIndex);
+    for (size_t i = 0; i < runs_.size(); ++i)
+    {
+      const RunRequest909& q = runs_[i].req;
+      if (q.voice == req.voice && q.params == req.params && q.anchorCode == req.anchorCode && q.noise == req.noise && q.noiseSeed == req.noiseSeed && q.sampleRateHz == req.sampleRateHz) return static_cast<int>(i);
+    }
+    runs_.emplace_back(); runs_.back().req = req;
+    return static_cast<int>(runs_.size()) - 1;
+  }
+
+  std::deque<Run> runs_;
+  std::deque<Output> outputs_;
+};
 }  // namespace dgg

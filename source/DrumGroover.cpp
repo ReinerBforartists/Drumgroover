@@ -816,7 +816,8 @@ bool DragActive909()
 void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Release909Preview(dgg::Voice909 voice);
 void Clear909PreviewFiles();
-void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete, bool rebakeAll = false);
+void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete);
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
 void Set909RimParam(dgg::RimLiveVoice909& v, const std::string& p, double val)
 {
   if (p == "levelKnob") v.levelKnob = val;
@@ -3033,8 +3034,8 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
       const dgg::CachedVoice909& v0 = pool.Voices()[0];
       if (v0.Params() != 0) return;   // a pot state set with a knob is not baked into the cache: its temporary sample (memory) stays and serves the following hits
       Release909Preview(v0.voice());
-      for (const dgg::SetKey909& k : dgg::KeysForParams909(v0.voice(), v0.Params(), static_cast<int>(std::lround(GetSampleRate()))))
-        Enqueue909Set(k, mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true);
+      Enqueue909Sets(dgg::KeysForParams909(v0.voice(), v0.Params(), static_cast<int>(std::lround(GetSampleRate()))),
+        mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
     };
     if (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
     {
@@ -3411,100 +3412,91 @@ void EnqueueHiHatSet(const dgg::VariantKey128808& key, int target, bool loadIfCo
   EnqueueMissingVariants("hihat", dgg::HiHatVariantPool808::Instance(), key, baseName, target, loadIfComplete, render, rebakeAll);
 }
 
-// TR-909 fast voices: the variants of a set are separate bake jobs like the 808 sets. Variant k is rendered with the noise seed k (909BakeHost.h),
-// so a bake can be repeated and the variants of a set differ only in the noise. A set whose accent is not validated is never baked. Each baker
-// thread keeps its own model runner, so the propagators of a model are built once per thread.
-void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete, bool rebakeAll)
+// TR-909 fast voices: the missing variants of all given sets are baked together (909BakeHost.h BakePlan909): one baker job per model run, a set variant is stored
+// as soon as its runs are rendered. Variant k is rendered with the noise seed k, so a bake can be repeated and the variants of a set differ only in the noise.
+// A set whose accent is not validated is never baked. Each baker thread keeps its own model runner, so the propagators of a model are built once per thread.
+// cancelGen: the cancel generation the caller works for; nothing more is queued once it has changed.
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen)
 {
-  dgg::AccentRun909 runs[2];
-  if (dgg::AccentRuns909(key.voice, key.accentCode, runs) == 0)
-  {
-    DGG_Log("Enqueue909Set: " + dgg::SetBaseName909(key) + " not validated, not baked");
-    return;
-  }
-  const std::string baseName = dgg::SetBaseName909(key);
+  auto& baker = dgg::VariantPoolBaker808::Instance();
   dgg::VariantPool909& pool = dgg::VariantPool909::Instance();
   pool.SetTargetVariantCount(target);
   const unsigned abortGen = dgg::BakeAbortCounter().load();   // jobs queued here die with the next Pause / Close
-  std::vector<int> missing;
-  if (rebakeAll)
+  std::vector<std::pair<dgg::SetKey909, int>> missing;
+  for (const dgg::SetKey909& key : keys)
   {
-    for (int k = 1; k <= dgg::VariantTarget909(key.voice, target); k++) missing.push_back(k);
-    pool.ClearKey(key);
-  }
-  else
-  {
-    missing = MissingVariantSlots(baseName, dgg::VariantTarget909(key.voice, target));
-    if (missing.empty() && !loadIfComplete) return;
+    if (baker.CancelGeneration() != cancelGen) return;
+    dgg::AccentRun909 runs[2];
+    const std::string baseName = dgg::SetBaseName909(key);
+    if (dgg::AccentRuns909(key.voice, key.accentCode, runs) == 0)
+    {
+      DGG_Log("Enqueue909Sets: " + baseName + " not validated, not baked");
+      continue;
+    }
+    const std::vector<int> slots = MissingVariantSlots(baseName, dgg::VariantTarget909(key.voice, target));
+    if (slots.empty() && !loadIfComplete) continue;
     LoadExistingVariantsIntoPool(pool, key, baseName);
+    int queued = 0;
+    for (int k : slots) if (TryMarkSlotInFlight(baseName, k, abortGen)) { missing.emplace_back(key, k); ++queued; }
+    if (queued > 0) DGG_Log("EnqueueVariantBake: " + baseName + " missing=" + std::to_string(queued) + "/" + std::to_string(target));
   }
-  missing.erase(std::remove_if(missing.begin(), missing.end(),
-    [&](int k) { return !TryMarkSlotInFlight(baseName, k, abortGen); }), missing.end());
   if (missing.empty()) return;
 
-  DGG_Log("EnqueueVariantBake: " + baseName + " missing=" + std::to_string(missing.size()) + "/" + std::to_string(target));
+  // variant 1 of every set first, so every set becomes playable early
+  std::stable_sort(missing.begin(), missing.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+  auto plan = std::make_shared<dgg::BakePlan909>();
+  int early = 0;   // runs of the first two variants
+  for (const auto& m : missing) { plan->Add(m.first, m.second); if (m.second <= 2) early = plan->RunCount(); }
+  baker.PlanUnits(plan->OutputCount());
 
-  const int total = (int)missing.size();
-  dgg::VariantPoolBaker808::Instance().PlanUnits(total);
-  // Variants are baked in groups when the runner of the voice offers a group engine (909BakeHost.h BakeVariantGroup909); one or two left over are baked singly (a group of
-  // fewer than three hits is not faster than the single hits). The units of the progress display stay the variants.
-  const int groupSize = dgg::BakeRunner909().GroupSize(key.voice);   // the circuit engine and the PCM models render single hits
-  std::vector<std::vector<int>> groups;
-  for (size_t i = 0; i < missing.size();)
-  {
-    const size_t left = missing.size() - i; const size_t take = (groupSize > 1 && left >= 3) ? std::min<size_t>(groupSize, left) : 1;
-    groups.emplace_back(missing.begin() + i, missing.begin() + i + take); i += take;
-  }
-  const int jobs = (int)groups.size();
-  const int immediate = std::max(1, std::min(jobs, std::max(2, dgg::VariantPoolBaker808::Instance().FreeThreads())));
+  const int jobs = plan->RunCount();
+  const int immediate = std::max(1, std::min(jobs, std::max({ 2, early, baker.FreeThreads() })));
   auto remainingImmediate = std::make_shared<std::atomic<int>>(immediate);
-  const uint64_t cancelGen = dgg::VariantPoolBaker808::Instance().CancelGeneration();
 
-  auto bakeSlot = [=](int slot) {
+  auto bakeRun = [=](int r) {
     return [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
-      const std::vector<int>& ks = groups[slot]; const int cnt = (int)ks.size();
-      for (int k : ks) MarkSlotStarted(baseName, k);
       const dgg::BakeScope bakeScope(abortGen);   // Pause and Close raise the counter: a hit being rendered then stops and is not stored
       thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });   // the complete circuit (Net909) renders the hit; the PCM voices have their own models
-      std::vector<float> taps[4]; dgg::BakeResult909 results[4];
-      const auto t0 = std::chrono::steady_clock::now();
-      if (dgg::BakeAborted()) { for (int i = 0; i < cnt; ++i) results[i] = dgg::BakeResult909::RunFailed; }
-      else if (cnt == 1) results[0] = dgg::BakeVariant909(key, ks[0], runner, taps[0]);
-      else dgg::BakeVariantGroup909(key, ks.data(), cnt, runner, taps, results);
-      const double msAll = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), ms = msAll / cnt;
+      std::vector<int> ready;
+      if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
       const bool aborted = dgg::BakeAborted();
-      for (int i = 0; i < cnt; ++i)
+      for (int o : ready)
       {
-        const int k = ks[i]; const dgg::BakeResult909 res = results[i]; std::vector<float>& tap = taps[i];
+        const dgg::SetKey909& key = plan->Key(o); const int k = plan->Variant(o); const std::string baseName = dgg::SetBaseName909(key);
+        std::vector<float> tap; const dgg::BakeResult909 res = plan->Mix(o, tap); const double ms = plan->Milliseconds(o);
         dgg::VariantPoolBaker808::Instance().RecordBake(ms);
         const auto path = VariantFilePath(baseName, k);
-        if (!aborted && res == dgg::BakeResult909::Ok && (rebakeAll || !VariantFileValid(path)) && !tap.empty())
+        if (!aborted && res == dgg::BakeResult909::Ok && !VariantFileValid(path) && !tap.empty())
         {
           if (SaveVariantToDisk(path, tap)) dgg::VariantPool909::Instance().AddVariantAt(key, k, std::vector<float>(tap));
           EvictCacheIfOverBudget();
         }
         DGG_Log("BakeTiming: " + baseName + " v" + std::to_string(k) + " took " + std::to_string(ms) + "ms ("
-          + std::to_string(tap.size()) + " samples, result=" + std::to_string(static_cast<int>(res)) + (cnt > 1 ? ", group of " + std::to_string(cnt) : std::string()) + ")");
-        DggAppLog("909 bake " + baseName + " v" + std::to_string(k) + ": " + (aborted ? "stopped (Pause or Close, not stored)" : res == dgg::BakeResult909::Ok ? "Ok" : res == dgg::BakeResult909::AccentNotValidated ? "AccentNotValidated" : "RunFailed")
-          + ", " + std::to_string(tap.size()) + " samples, " + std::to_string(static_cast<int>(ms)) + " ms" + (cnt > 1 ? " (group of " + std::to_string(cnt) + ")" : std::string()));
+          + std::to_string(tap.size()) + " samples, result=" + std::to_string(static_cast<int>(res)) + ")");
+        DggAppLog("909 bake " + baseName + " v" + std::to_string(k) + ": " + (aborted ? "stopped (Pause or Close, not stored)" : res == dgg::BakeResult909::Ok ? "Ok" : "RunFailed")
+          + ", " + std::to_string(tap.size()) + " samples, " + std::to_string(static_cast<int>(ms)) + " ms");
+        dgg::VariantPoolBaker808::Instance().FinishUnits(aborted ? 0 : 1);
+        UnmarkSlotInFlight(baseName, k, abortGen);
       }
-      report(cnt, cnt);
-      dgg::VariantPoolBaker808::Instance().FinishUnits(aborted ? 0 : cnt);
-      for (int k : ks) UnmarkSlotInFlight(baseName, k, abortGen);
+      report(1, 1);
     };
   };
 
-  for (int s = 0; s < immediate; s++)
+  for (int r = 0; r < immediate; r++)
   {
-    auto job = bakeSlot(s);
-    dgg::VariantPoolBaker808::Instance().Enqueue("909",
+    auto job = bakeRun(r);
+    baker.Enqueue("909",
       [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
         job(report);
         if (remainingImmediate->fetch_sub(1) == 1 && dgg::VariantPoolBaker808::Instance().CancelGeneration() == cancelGen)
           for (int j = immediate; j < jobs; j++)
-            dgg::VariantPoolBaker808::Instance().Enqueue("909", bakeSlot(j));
+            dgg::VariantPoolBaker808::Instance().Enqueue("909", bakeRun(j));
       });
   }
+}
+void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete)
+{
+  Enqueue909Sets({ key }, target, loadIfComplete, dgg::VariantPoolBaker808::Instance().CancelGeneration());
 }
 // The preview sample of a knob drag (PreviewSample909, not part of the cache): one per voice, one hit of the pot state the knob is at, baked in the background and also kept in "909tmp_<Voice>_v1.f32"; the next position of the knob
 // replaces it. It is independent of the cache sets: the release removes the file, the sample stays active until the next drag replaces it.
@@ -3565,11 +3557,7 @@ void Enqueue909Preview(const dgg::SetKey909& key)
 // check "Cancel" would drop the queue and the rest of the default sets would be queued again right behind it.
 void Enqueue909FactoryDefaults(double sr, int target, uint64_t cancelGen)
 {
-  for (const dgg::SetKey909& k : dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(sr))))
-  {
-    if (dgg::VariantPoolBaker808::Instance().CancelGeneration() != cancelGen) return;
-    Enqueue909Set(k, target, /*loadIfComplete=*/true);
-  }
+  Enqueue909Sets(dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(sr))), target, /*loadIfComplete=*/true, cancelGen);
 }
 
 // The factory-default entries of the instrument table's Ride, HiHat and Cymbal rows, in bake order (ride, hi-hat, cymbal).
@@ -3722,15 +3710,17 @@ int CountMissingFiles(const std::vector<dgg::VariantBakeTarget>& targets, int va
 
 void EnqueueTargets(const std::vector<dgg::VariantBakeTarget>& targets, int value)
 {
+  std::vector<dgg::SetKey909> keys909;
   for (const auto& t : targets)
   {
     switch (t.kind)
     {
       case 1: EnqueueHiHatSet(t.key, value, /*loadIfComplete=*/true); break;
-      case 12: Enqueue909Set(t.key909, value, /*loadIfComplete=*/true); break;
+      case 12: keys909.push_back(t.key909); break;
       default: EnqueueRideSet(t.kind == 0 ? "ride" : "cymbal", t.key, value, /*loadIfComplete=*/true); break;
     }
   }
+  Enqueue909Sets(keys909, value, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
 }
 }  // namespace
 
