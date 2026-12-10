@@ -63,13 +63,13 @@
 #define RMF_KRELAX_J 11   // step 2^RMF_KRELAX_J base steps while a finished voice relaxes
 #endif
 #ifndef RMF_KEDGE_STEPS
-#define RMF_KEDGE_STEPS 8
+#define RMF_KEDGE_STEPS 2   // steps per 10 us trigger edge (1 leaves Newton failures on retriggers)
 #endif
 #ifndef RMF_KHOLD_SPLIT
-#define RMF_KHOLD_SPLIT 768
+#define RMF_KHOLD_SPLIT 192   // base steps of the trigger plateau taken with RMF_KHOLD_DEFAULT (0.5 ms), the rest with RMF_KHOLD2
 #endif
 #ifndef RMF_KHOLD2
-#define RMF_KHOLD2 4
+#define RMF_KHOLD2 8
 #endif
 #ifndef RMF_KHOLD_DEFAULT
 #define RMF_KHOLD_DEFAULT 4
@@ -171,7 +171,7 @@ public:
       else { c.m->Prepare(1e-5 / kEdgeSteps); for (const Step& s : sched) c.m->Prepare(s.h); }
       for (int j = 0; j <= kRelaxJ; ++j) pj[j] = c.m->Prepare(kHc * (double)(1 << j));
       // retry chain of a step that does not converge: half and quarter step sizes
-      { const double he = 1e-5 / kEdgeSteps; const int h1 = c.m->Prepare(he * 0.5), h2 = c.m->Prepare(he * 0.25); c.m->SetHalf(pe, h1); c.m->SetHalf(h1, h2); }
+      { const double he = 1e-5 / kEdgeSteps; const int h1 = c.m->Prepare(he * 0.5), h2 = c.m->Prepare(he * 0.25), h3 = c.m->Prepare(he * 0.125); c.m->SetHalf(pe, h1); c.m->SetHalf(h1, h2); c.m->SetHalf(h2, h3); }
       { const int u1 = c.m->Prepare(kHc * 0.5), u2 = c.m->Prepare(kHc * 0.25); c.m->SetHalf(pj[0], u1); c.m->SetHalf(u1, u2); }
       for (int j = 1; j <= kRelaxJ; ++j) c.m->SetHalf(pj[j], pj[j - 1]);
       { const Step& last = sched.back(); if (std::fabs(last.h - 1e-5 / kEdgeSteps) > 1e-15) { const int hp = c.m->Prepare(last.h * 0.5); c.m->SetHalf(last.pi, hp); } }
