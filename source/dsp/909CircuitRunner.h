@@ -323,6 +323,8 @@ private:
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VACCENT_") + t, 2.4);   // the accent of the stored idle state on the sheets of the other voices (the previous hit of the runner left its own)
     net.setSourceDc("VACCENT_" + tag, AccentVolts909(accentCode));
     pcmfast::HitNoise noise; if (streamKnot == pcmfast::HitNoise::kNoStream) noise.Start(seed, 5e-6, 0.0); else noise.StartAt(pcmfast::HitNoise::kStreamSeed, streamKnot, 5e-6, 0.0);   // shared noise stream at the trigger position of the hit (E-18), else the sequence of the seed; the noise of the hit starts at knot 10000 of the sequence (50 ms) when the trigger arrives
+    // The sources below read `noise`, which lives in this call: they are taken off the net on every way out, because the settle and calibration runs of the next hit step the same net.
+    struct DetachNoise { n909::PartNet& n; ~DetachNoise() { n.setSourceDc("Vnz", 7.5); n.tanOn = false; n.tanAdd = false; n.tanNoise = nullptr; } } detachNoise{net};
     const bool tanRun = v == Voice909::Bd && !silentNoise && !(std::getenv("DGG_PART_BDTAN") && std::atoi(std::getenv("DGG_PART_BDTAN")) == 0);
     net.tanOn = tanRun; net.tanAdd = tanRun; net.tanCutAbs = t0 + kBdTanCut; net.tanNoise = nullptr;
     if (tanRun) net.tanNoise = [&noise, t0](double t) { return t < t0 ? 0.0 : noise.At(kNoiseAtTrigger + (t - t0)) - 7.5; };
