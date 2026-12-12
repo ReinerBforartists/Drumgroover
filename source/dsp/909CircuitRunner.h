@@ -91,7 +91,8 @@ public:
   // SD-03: from kSdTailFromT after the trigger the step after a noise knot is kSdTailKnotDt (uniform over the knot interval) instead of 0.25 x the base step (0.625 us): windows 100-350 ms against NGSpice within 0.3 dB of before (accents 4.064 / 0.8 V, seeds 1 / 2), -16 % hit time; 1.667 us (-22 %) and 2.5 us worsen the windows 100-350 ms by 1.7-5 dB
   static constexpr double kSdTailFromT = 0.1, kSdTailKnotDt = 1.25e-6;
   static constexpr double kFineHitDt = 1e-6;   // LT / MT / HT: base step of the hit; the oscillator periods and the output windows against NGSpice need 1 us (2.5 us: period errors HT 2.2e-4, LT 1.9e-4, MT 1.05e-4)
-  static constexpr double HitDt(Voice909 v) { return (v == Voice909::Ht || v == Voice909::Mt || v == Voice909::Lt) ? kFineHitDt : kHitDt; }
+  static constexpr double kHtHitDt = 1.25e-6;   // HT: 4 steps per 5 us noise knot; hit time -13...-16 % vs 1 us, windows against converged NGSpice within +/-1 dB of 1 us except Tune pot extremes late (<= 2.4 dB, still <= -34 dB)
+  static constexpr double HitDt(Voice909 v) { return v == Voice909::Ht ? kHtHitDt : (v == Voice909::Mt || v == Voice909::Lt) ? kFineHitDt : kHitDt; }
   static constexpr double kHitDt = 2.5e-6;   // Z-01: base step of the hit for BD / SD (a divisor of the 5 us noise knots; 12-25 % faster than 1 us, window errors against NGSpice within -4...+2 dB of 1 us); idle run, calibration and settle keep dt_
   // Z-02: BD tail plan (accent code >= kBdTailMinCode). The noise source keeps running (the earlier freeze of the source from 60 ms on was 30-39 dB off against NGSpice at decay pot >= 0.5). Until kBdTailT after the trigger the regime of the hit continues (steps end at the 5 us knots, fine steps after every knot: mean step 0.83 us); from kBdTailT the base step is kBdTailDt with event-controlled steps up to kBdTailEvHMax between comparator flips and the steps end at the knots, at most kBdTailKnotDt for kBdTailKnotWidth after each knot (kBdTailKnotWidth = the knot interval: uniform 1.25 us steps; a 1.25 + 1.25 + 2.5 us pattern made the op-amp outputs ring in saturation, DETAILS Z-02 addendum 23). BD-03: the 100-400 Hz error of the output in 200-350 ms came from the BDF2 step error of the passive noise network (N_76 ... N_82, CJC of QQ6 into the base N_77); it falls with the square of the step (2.5 -> 1.25 us: 4.6x at N_77, N_82 and the output), uniform 0.625 us steps cost +51 % Newton iterations, 1.25 us +15 %. kBdTailKnotsT = kBdTailT: the knots never stop ending the steps (switching to 2.5 us steps at 60 ms, or 20 us steps between 60 and 100 ms, gave a seed difference at the output 24-35 dB above NGSpice, DETAILS BD-03).
   static constexpr double kBdTailT = 0.15, kBdTailFromT = 0.2, kBdTailDt = 5e-6, kBdTailEvHMax = 20e-6, kBdTailKnotsT = 0.2, kBdTailKnotDt = 1.25e-6, kBdTailKnotWidth = 5e-6, kBdTailEvDt = 2.5e-7; static constexpr int kBdTailMinCode = 63;   // kBdTailEvDt: step cap around the comparator flips of the tail (the 3 us edge of IC12B drives the response of N_26 / N_33 / N_39: with 1.25 us steps 21 % too large, with 0.25 us -0.7 %; +6 % steps)
@@ -162,7 +163,11 @@ public:
     const bool ok = net.run(kPhaseCalSeconds); net.afterWindow = nullptr; net.quietUntil = -1.0; net.quietH = qh; net.freezeIdle = false; net.fixedDt = dt_;
     if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d calibration: run %s, %zu samples\n", which, ok ? "ok" : "FAILED", sp.rt.size());
     const bool fitted = ok && sp.fit();
-    if (std::getenv("DGG_PART_PHASELOG") && fitted) if (sp.orbit) fprintf(stderr, "   orbit: period %.4f ms, %zu samples\n", 1e3 * sp.TL, sp.NL); for (const auto& o : sp.osc) fprintf(stderr, "   osc: xlo %.4f xhi %.4f su %.2f sd %.2f f %.4f Hz\n", o.xlo, o.xhi, o.su, o.sd, 1.0 / o.period());
+    if (std::getenv("DGG_PART_PHASELOG") && fitted)
+    {
+      if (sp.orbit) fprintf(stderr, "   orbit: period %.4f ms, %zu samples\n", 1e3 * sp.TL, sp.NL);
+      for (const auto& o : sp.osc) fprintf(stderr, "   osc: xlo %.4f xhi %.4f su %.2f sd %.2f f %.4f Hz\n", o.xlo, o.xhi, o.su, o.sd, 1.0 / o.period());
+    }
     return fitted;
   }
   bool ApplyPhase(Voice909 v, uint64_t params, uint64_t seed, double timeShift = -1.0)
