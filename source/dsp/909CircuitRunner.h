@@ -108,10 +108,10 @@ public:
   // SD-04: from 1 ms after the trigger the fine event step around comparator flips is coarser for SD / LT / MT / HT (the 20 ns steps are 42 % of the steps of the SD hit): window errors against NGSpice (accents 4.064 / 0.8 V) equal to or within 0.4 dB of 20 ns, oscillator frequency error against NGSpice 2.5-6.9e-5 instead of 5.9-12.9e-5 (SD); hit time SD -40 %, LT -27 %, MT -27 %, HT -34 %; BD: no effect on time, unchanged
   static constexpr double kFineLateFromT = 1e-3;
   static double FineLateDt(Voice909 v) { switch (v) { case Voice909::Sd: return 1e-7; case Voice909::Lt: return 7e-8; case Voice909::Mt: return 1e-7; case Voice909::Ht: return 7e-8; default: return 0.0; } }
-  // HC: base step 0.2 us (2026-11-14, report Nachtrag 19 continuation 6): against the NGSpice reference with the production noise start dt 1 us exceeds -30 dB in 0-1 ms at 4.064 V (seeds 2, 3: -23 dB), dt 0.2 us is at or below -37 dB in all six cases. About 3x the compute time; provisional accuracy step, not an optimisation.
-  static constexpr double kHcDt = 2e-7;
-  // HC-01: staircase of the base step after the trigger (the first stage is kHcDt): 0.2 us to 20 ms, 0.5 us to 60 ms, 1 us to 100 ms, 2.5 us after. Against the NGSpice window errors of the constant 0.2 us the cells to 60 ms change by at most 0.3 dB (accents 4.064 / 0.8 V, seeds 1-3); the windows from 60 ms (no NGSpice reference) are at or below -33 dB against the 0.2 us run (that run is within -54 dB of 0.1 us there), 0.8 V ... 4.064 V, seeds, Level pot 0.1 / 0.9. 5 us from 100 ms: -24 dB.
-  static constexpr int kHcStages = 3; static constexpr double kHcStageT[kHcStages] = {0.02, 0.06, 0.1}, kHcStageDt[kHcStages] = {5e-7, 1e-6, 2.5e-6};
+  // HC: staircase of the base step: 1 us (kHcDt) to 20 ms after the trigger, 2.5 us to 100 ms, 5 us (one step per noise knot) after. The HC has no oscillator and its comparators switch last at 32 ms. Against the converged
+  // NGSpice reference (0.8 / 4.064 V, seed 1) all windows <= -36.8 dB, octave band levels within 0.5 dB.
+  static constexpr double kHcDt = 1e-6;
+  static constexpr int kHcStages = 2; static constexpr double kHcStageT[kHcStages] = {0.02, 0.1}, kHcStageDt[kHcStages] = {2.5e-6, 5e-6};
   static bool RunHcStaged(n909::PartNet& net, double t0, double tEnd)
   {
     bool ok = net.run(std::min(t0 + kHcStageT[0], tEnd));
