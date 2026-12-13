@@ -118,8 +118,9 @@ public:
     for (int i = 0; ok && i < kHcStages && t0 + kHcStageT[i] < tEnd; ++i) { net.fixedDt = kHcStageDt[i]; for (auto& bl : net.blocks) bl->hCur = kHcStageDt[i]; ok = net.run(i + 1 < kHcStages ? std::min(t0 + kHcStageT[i + 1], tEnd) : tEnd); }
     return ok;
   }
-  // SD-03: from kSdTailFromT after the trigger the step after a noise knot is kSdTailKnotDt (uniform over the knot interval) instead of 0.25 x the base step (0.625 us): windows 100-350 ms against NGSpice within 0.3 dB of before (accents 4.064 / 0.8 V, seeds 1 / 2), -16 % hit time; 1.667 us (-22 %) and 2.5 us worsen the windows 100-350 ms by 1.7-5 dB
-  static constexpr double kSdTailFromT = 0.1, kSdTailKnotDt = 1.25e-6;
+  // From kSdTailFromT after the trigger the step after a noise knot is kSdTailKnotDt (uniform over the knot interval) instead of 0.25 x the base step (0.625 us). The coarser step detunes the SD oscillators slightly;
+  // starting at 0.1 s the accumulated phase error moves a grazing comparator edge near 0.17 s (accent 0.8 V, window 200-350 ms -20.8 dB against the converged NGSpice reference). From 0.2 s: all windows <= -34.1 dB.
+  static constexpr double kSdTailFromT = 0.2, kSdTailKnotDt = 1.25e-6;
   static constexpr double kFineHitDt = 1e-6;   // LT / MT / HT: base step of the hit; the oscillator periods and the output windows against NGSpice need 1 us (2.5 us: period errors HT 2.2e-4, LT 1.9e-4, MT 1.05e-4)
   static constexpr double kHtHitDt = 1.25e-6;   // HT: 4 steps per 5 us noise knot; hit time -13...-16 % vs 1 us; against the converged NGSpice reference (nominal 0.8 / 4.064 V, seeds 1-3, start state of the reference run) all windows <= -39.5 dB, at most 3.7 dB worse than 1 us
   static constexpr double kLtHitDt = 1.25e-6;   // LT: as HT; hit time -12...-13 % vs 1 us; against the converged NGSpice reference (nominal 0.8 / 4.064 V, seeds 1-3, start state of the reference run) all windows <= -41.5 dB, at most 11 dB worse than 1 us
