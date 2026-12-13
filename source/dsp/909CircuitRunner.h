@@ -19,13 +19,43 @@
 #include "909OutputFilter.h"
 #include "909_circuit_all7_net.h"
 #include "909_circuit_all7_state.h"
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
 namespace dgg {
+
+// Idle work of a hit that depends only on the circuit and the pot state (settled idle state, oscillator automaton of a sheet): computed once per process and shared by all runners / threads; a second
+// thread that asks for the same entry waits for the first result. A failed (aborted) computation is not stored. The oldest entry is dropped beyond `cap` (a runner that still holds it keeps it alive).
+template <class T> class SharedOnce909
+{
+public:
+  using Key = std::array<uint64_t, 3>;
+  explicit SharedOnce909(size_t cap) : cap_(cap) {}
+  template <class Make> std::shared_ptr<const T> Get(const Key& key, const std::function<bool()>& abort, Make make)
+  {
+    std::shared_ptr<Entry> e;
+    {
+      std::lock_guard<std::mutex> guard(m_); auto it = map_.find(key);
+      if (it == map_.end()) { if (order_.size() >= cap_) { map_.erase(order_.front()); order_.pop_front(); } it = map_.emplace(key, std::make_shared<Entry>()).first; order_.push_back(key); }
+      e = it->second;
+    }
+    std::unique_lock<std::timed_mutex> own(e->m, std::defer_lock);
+    while (!own.try_lock_for(std::chrono::milliseconds(20))) if (abort && abort()) return nullptr;
+    if (!e->value) { auto v = std::make_shared<T>(); if (!make(*v)) return nullptr; e->value = std::move(v); }
+    return e->value;
+  }
+private:
+  struct Entry { std::timed_mutex m; std::shared_ptr<const T> value; };
+  std::mutex m_; std::map<Key, std::shared_ptr<Entry>> map_; std::deque<Key> order_; size_t cap_;
+};
 
 class CircuitRunner909 : public ModelRunner909
 {
@@ -152,7 +182,7 @@ public:
   bool CalibrateSheet(int which, uint64_t ownParams, n909::SheetPhase& sp)
   {
     n909::PartNet& net = *net_; const Voice909 sv = VoiceOfSheet(which); if (!SetPots(sv, ownParams)) return false;
-    const std::vector<double>* table = nullptr; if (!net.restore(StateFor(sv, ownParams, table))) return false;
+    std::shared_ptr<const Settled> hold; if (!net.restore(StateFor(sv, ownParams, hold))) return false;
     if (!sp.setup(net, SheetPairs(which))) return false; sp.wantOrbit = (which == 1) && std::getenv("DGG_PART_NOORBIT") == nullptr;   // SD: the two oscillators are coupled and locked (22:15): orbit mode
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VTRIG_") + t, 0.0);
     net.setSourceDc("Vnz", 7.5); for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VACCENT_") + t, 2.4);
@@ -175,16 +205,17 @@ public:
   {
     if (!Ready()) return false; n909::PartNet& net = *net_; std::vector<int> sheets;
     if (v == Voice909::Hc) { sheets = {0, 1}; } else { const int w = SheetOfVoice(v); if (w < 0) return true; sheets = {w}; }
-    std::vector<n909::SheetPhase*> sp; const auto cur = net.snapshot(); bool calibrated = false;
+    std::vector<std::shared_ptr<const n909::SheetPhase>> sp; const auto cur = net.snapshot();
     for (int w : sheets) {
-      const uint64_t own = (SheetOfVoice(v) == w) ? params : 0; const uint64_t key = ((own << 3) ^ static_cast<uint64_t>(w)) * 8u + static_cast<uint64_t>(w); auto it = sheets_.find(key);
-      if (it == sheets_.end()) { n909::SheetPhase s; if (!CalibrateSheet(w, own, s)) { if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, s.why.c_str()); SetPots(v, params); net.restore(cur); return false; } calibrated = true; if (sheets_.size() >= 16) sheets_.erase(sheets_.begin()); it = sheets_.emplace(key, std::move(s)).first; }
-      sp.push_back(&it->second);
+      const uint64_t own = (SheetOfVoice(v) == w) ? params : 0;
+      auto p = SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
+      if (!p) { SetPots(v, params); net.restore(cur); return false; }
+      sp.push_back(std::move(p));
     }
-    if (calibrated || true) { if (!SetPots(v, params)) return false; if (!net.restore(cur)) return false; }
+    if (!SetPots(v, params)) return false; if (!net.restore(cur)) return false;   // a calibration run leaves the net at its sheet and pot state
     static const double alpha[3] = {0.8191725133961645, 0.6710436067037893, 0.5497004779019703};   // 1 / g^k, g = 1.2207440846057596 (generalised golden ratio, 3 dimensions)
     int kk = 0;
-    for (n909::SheetPhase* p : sp) {
+    for (const auto& p : sp) {
       std::vector<double> dts(p->osc.size());
       for (size_t i = 0; i < p->osc.size(); ++i, ++kk) { if (timeShift >= 0.0) dts[i] = timeShift; else { const double r = 0.5 + static_cast<double>(seed) * alpha[kk % 3]; dts[i] = (r - std::floor(r)) * p->osc[i].period(); } }
       std::vector<double> x0 = net.blocks[static_cast<size_t>(p->block)]->net.x, xn;
@@ -230,7 +261,6 @@ private:
   }
   // Idle state for the pot state: the stored state belongs to nominal pots; for another pot state the circuit idles on for kSettle seconds with the pots set (the slow RC states of the pot networks follow;
   // 2 us steps, only the state is wanted), kept per pot state of the runner.
-  std::map<uint64_t, n909::SheetPhase> sheets_;   // E-02: oscillator automata per sheet and pot state
   struct Settled { n909::PartNet::Snapshot snap; std::vector<double> table; };   // idle state of a pot state and its Preroll table (empty: use the fixed table)
   static const char* const* OscNodes() { static const char* const n[kOscillators] = {"bd_N_60", "sd_N_115", "sd_N_106", "lt_N_197", "lt_N_177", "lt_N_187", "mt_N_333", "mt_N_313", "mt_N_323", "ht_N_630", "ht_N_689", "ht_N_699"}; return n; }
   // Frequency of an oscillator node from the upward crossings of its mid level (first to last crossing); false if it does not oscillate.
@@ -243,12 +273,25 @@ private:
     for (size_t k = 1; k < p.t.size(); ++k) if (p.v[k - 1] < mid && p.v[k] >= mid) { const double tc = p.t[k - 1] + (mid - p.v[k - 1]) * (p.t[k] - p.t[k - 1]) / (p.v[k] - p.v[k - 1]); if (n++ == 0) tFirst = tc; tLast = tc; }
     if (n < 4) return false; f = (n - 1) / (tLast - tFirst); return true;
   }
-  const n909::PartNet::Snapshot& StateFor(Voice909 v, uint64_t params, const std::vector<double>*& table)
+  // Stores of the process (SharedOnce909). The key holds everything of a runner that the result depends on: the base step, the layout of the network (the noise sheet as a block of its own changes the blocks and their unknowns),
+  // whether the oscillator automaton is used (length of the settle run, Preroll table), the sheet or voice and its pot state.
+  static SharedOnce909<Settled>& SettledStore() { static SharedOnce909<Settled> s(32); return s; }
+  static SharedOnce909<n909::SheetPhase>& SheetStore() { static SharedOnce909<n909::SheetPhase> s(32); return s; }
+  SharedOnce909<Settled>::Key SharedKey(int which, uint64_t params) const
   {
-    table = nullptr;
+    uint64_t dtBits = 0; std::memcpy(&dtBits, &dt_, sizeof dtBits);
+    return {dtBits, (static_cast<uint64_t>(which) << 2) | (net_->splitNoise ? 2u : 0u) | (UsePhase() ? 1u : 0u), params};
+  }
+  // Idle state of the pot state (the nominal one for nominal pots, and if the settle run is aborted); `hold` keeps a shared state and its Preroll table alive. SetPots of the pot state comes before.
+  const n909::PartNet::Snapshot& StateFor(Voice909 v, uint64_t params, std::shared_ptr<const Settled>& hold)
+  {
+    hold.reset();
     if (params == 0) return nominal_;
-    const uint64_t key = (params << 3) ^ static_cast<uint64_t>(v);
-    auto it = settled_.find(key); if (it != settled_.end()) { table = it->second.table.empty() ? nullptr : &it->second.table; return it->second.snap; }
+    hold = SettledStore().Get(SharedKey(static_cast<int>(v), params), abort_, [&](Settled& st) { return Settle(v, st); });
+    return hold ? hold->snap : nominal_;
+  }
+  bool Settle(Voice909 v, Settled& st)
+  {
     n909::PartNet& net = *net_; net.restore(nominal_);
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VTRIG_") + t, 0.0);
     net.setSourceDc("Vnz", 7.5);
@@ -262,9 +305,8 @@ private:
     FILE* slog = nullptr; if (const char* sl = std::getenv("DGG_PART_SETTLELOG")) { slog = fopen(sl, "w"); const int sb = net.blockOfNodeName(std::string(Tag(v) == std::string("BD") ? "bd" : Tag(v) == std::string("SD") ? "sd" : Tag(v) == std::string("LT") ? "lt" : Tag(v) == std::string("MT") ? "mt" : "ht") + "_" + Tag(v) + "_OUT");   // test hook: own block, all unknowns every 5 ms of the settle run
       if (slog && sb >= 0) { static double nextLog = 0.0; nextLog = 0.0; { const n909::Net& bn = net.blocks[static_cast<size_t>(sb)]->net; fprintf(slog, "# names"); for (int ni = 1; ni < bn.nNodes; ++ni) fprintf(slog, " %s", bn.nodeName[static_cast<size_t>(ni)].c_str()); fprintf(slog, "\n"); } net.afterWindow = [&net, sb, slog](double t) { if (t + 1e-12 < nextLog) return; nextLog += 5e-3; const auto& xv = net.blocks[static_cast<size_t>(sb)]->net.x; fprintf(slog, "%.6f", t); for (double q : xv) fprintf(slog, " %.7g", q); fprintf(slog, "\n"); }; } }
     const bool ok = net.run(settleSec); net.quietUntil = -1.0; net.fixedDt = dt_; if (slog) { fclose(slog); net.afterWindow = nullptr; }
-    if (settled_.size() >= 8) settled_.erase(settled_.begin());
-    if (!ok) { net.clearProbes(); return nominal_; }   // aborted: the caller sees the abort in the hit itself
-    Settled st; st.snap = net.snapshot();
+    if (!ok) { net.clearProbes(); return false; }   // aborted: the caller sees the abort in the hit itself
+    st.snap = net.snapshot();
     if (probesOk && net.probes.size() == static_cast<size_t>(kOscillators))
     {
       double f[kOscillators]; bool all = true; for (int k = 0; k < kOscillators; ++k) all = CrossingFrequency(net.probes[static_cast<size_t>(k)], f[k]) && all;
@@ -272,7 +314,7 @@ private:
         if (std::getenv("DGG_PART_STATS")) { fprintf(stderr, "pot state oscillators (Hz):"); for (int k = 0; k < kOscillators; ++k) fprintf(stderr, " %.2f", f[k]); fprintf(stderr, "\n"); } }
     }
     net.clearProbes();
-    Settled& ref = settled_[key] = std::move(st); table = ref.table.empty() ? nullptr : &ref.table; return ref.snap;
+    return true;
   }
   static const char* Tag(Voice909 v)   // sheet tag of the netlist (node and source names)
   {
@@ -316,8 +358,9 @@ private:
     n909::PartNet& net = *net_;
     ResetRunSettings(net);
     if (!SetPots(v, params)) return false;
-    const std::vector<double>* table = nullptr;
-    if (!net.restore(StateFor(v, params, table))) return false;
+    std::shared_ptr<const Settled> hold;
+    if (!net.restore(StateFor(v, params, hold))) return false;
+    const std::vector<double>* table = hold && !hold->table.empty() ? &hold->table : nullptr;
     const bool usePhase = UsePhase();   // E-02: phases from the oscillator automaton instead of the idle Preroll
     if (usePhase && !ApplyPhase(v, params, seed, std::getenv("DGG_PART_PHASETIME") ? std::atof(std::getenv("DGG_PART_PHASETIME")) : -1.0)) return false;
     { double bt = (v == Voice909::Hc || v == Voice909::Bd) ? kBypassTolBase : kBypassTolHit; if (const char* bp = std::getenv("DGG_PART_BYPASS")) bt = std::atof(bp);   // device bypass of the hit run per voice (E-12); the settle and calibration runs above use the base tolerance (shared by all voices)
@@ -380,7 +423,6 @@ private:
   static constexpr double kTriggerDelay = 0.05;   // minimum idle before the trigger: the accent (a held level in the sequencer) and the pot states settle as in the NGSpice decks (50 ms)
   static constexpr double kNoiseAtTrigger = 0.05;   // the noise sequence of a hit is read from 50 ms on when the trigger arrives
   static constexpr double kSettle = 0.5, kSettlePhase = 0.05;
-  std::map<uint64_t, Settled> settled_;
   double dt_; std::function<bool()> abort_;
   std::unique_ptr<n909::PartNet> net_; n909::PartNet::Snapshot nominal_; bool ready_ = false; bool splitNoise_ = false;
 };
