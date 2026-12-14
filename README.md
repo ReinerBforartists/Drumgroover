@@ -98,6 +98,28 @@ cmake --build . --config Release
 
 The first configure downloads the WebView2 SDK and WIL (header only), so it needs internet access.
 
+### Profile-guided build (optional)
+
+Sound baking gets about 4 % faster with identical output. All commands run in `build/`; `cmake` remembers the option, so set it back to `OFF` for a normal build.
+
+1. Instrumented build:
+
+   ```bash
+   cmake -DDGG_PGO=INSTRUMENT ..
+   cmake --build . --config Release
+   ```
+
+2. The instrumented plugin needs `pgort140.dll` (in the Visual Studio folder `VC\Tools\MSVC\<version>\bin\Hostx64\x64`). Copy it next to the `DrumGroover.vst3` DLL that your host loads (folder `Contents\x86_64-win` of the plugin bundle; the build deploys a copy to `%LOCALAPPDATA%\Programs\Common\VST3`). If the host still cannot load the plugin, add that Visual Studio folder to `PATH` before starting the host.
+3. Training run. Code that is not executed here is optimised for size and can end up slower, so use as much of the plugin as possible: open it in the host, press **Clear Default Cache** in the Drum Engine tab and wait until all sounds are baked again; then play every instrument of every engine (including accents, edited controls and the mixer effects). Close the host normally: the counts are written to `build/pgo/*.pgc` when the plugin is unloaded. The instrumented plugin is noticeably slower.
+4. Optimised build:
+
+   ```bash
+   cmake -DDGG_PGO=OPTIMIZE ..
+   cmake --build . --config Release
+   ```
+
+   The link step reports how many functions were covered by the profile. Remove the copied `pgort140.dll` afterwards. After changes to the DSP code, repeat all steps.
+
 The web view's developer tools (right-click, Inspect) are off by default; switch them on with Options > Developer tools.
 
 During development you can point the plugin to the web files on disk instead of the embedded copy: set the environment variable `DGG_WEB_ROOT` to the `resources/web` folder, then JavaScript, CSS and HTML changes take effect without a rebuild.
