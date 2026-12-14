@@ -118,9 +118,10 @@ public:
     for (int i = 0; ok && i < kHcStages && t0 + kHcStageT[i] < tEnd; ++i) { net.fixedDt = kHcStageDt[i]; for (auto& bl : net.blocks) bl->hCur = kHcStageDt[i]; ok = net.run(i + 1 < kHcStages ? std::min(t0 + kHcStageT[i + 1], tEnd) : tEnd); }
     return ok;
   }
-  // From kSdTailFromT after the trigger the step after a noise knot is kSdTailKnotDt (uniform over the knot interval) instead of 0.25 x the base step (0.625 us). The coarser step detunes the SD oscillators slightly;
-  // starting at 0.1 s the accumulated phase error moves a grazing comparator edge near 0.17 s (accent 0.8 V, window 200-350 ms -20.8 dB against the converged NGSpice reference). From 0.2 s: all windows <= -34.1 dB.
-  static constexpr double kSdTailFromT = 0.2, kSdTailKnotDt = 1.25e-6;
+  // SD hit: the charges of the SD block are integrated with the trapezoidal rule from kSdTrapLead before the trigger on (Net::trapFrom); its smaller phase error allows the coarser stages below (with BDF2 they reach -20 dB
+  // against the converged NGSpice reference). The idle run, calibration and settle stay BDF2. From kSdTailFromT after the trigger the step after a noise knot is kSdTailKnotDt (uniform over the knot interval) instead of 0.5 x the base step; from 0.1 s on
+  // a grazing comparator edge moves at code 25, Tune 1, Tone 0 (window 200-350 ms -19 dB against converged runs, from 0.2 s -33 dB).
+  static constexpr double kSdTrapLead = 2e-4, kSdTailFromT = 0.2, kSdTailKnotDt = 2.5e-6;
   // Toms: base step of the hit, LT 2.5 us, MT / HT 1.25 us (HT at 2.5 us: windows -29.4 dB against the converged NGSpice reference).
   static constexpr double kMtHitDt = 1.25e-6;   // MT: hit time -13...-14 % vs 1 us; against the 1 us output all windows <= -43 dB (nominal 0.8 / 4.064 V, seeds 1-3), <= -38.9 dB at the tune / decay extremes (not compared against NGSpice)
   static constexpr double kHtHitDt = 1.25e-6;   // HT: 4 steps per 5 us noise knot; hit time -13...-16 % vs 1 us; against the converged NGSpice reference (nominal 0.8 / 4.064 V, seeds 1-3, start state of the reference run) all windows <= -39.5 dB, at most 3.7 dB worse than 1 us
@@ -129,8 +130,8 @@ public:
   static constexpr double kHitDt = 2.5e-6;   // Z-01: base step of the hit for BD / SD (a divisor of the 5 us noise knots; 12-25 % faster than 1 us, window errors against NGSpice within -4...+2 dB of 1 us); idle run, calibration and settle keep dt_
   // BD tail plan: from kBdTailFromT after the trigger (every accent code) the base step is kBdTailDt with event-controlled steps up to kBdTailEvHMax between comparator flips and at most kBdTailEvDt around them; the noise tangent (kBdTanCut) has ended by then. Against a tail from 0.2 s the output windows are <= -44.9 dB and the octave levels within 0.93 dB (accent codes 25-127, pot extremes). Only a run with the noise on the line (silentNoise, DGG_PART_BDTAN=0) has noise knots: its steps end at them until kBdTailT and again from kBdTailKnotsT, at most kBdTailKnotDt for kBdTailKnotWidth after each knot.
   static constexpr double kBdTailT = 0.15, kBdTailFromT = 0.05, kBdTailDt = 5e-6, kBdTailEvHMax = 20e-6, kBdTailKnotsT = 0.2, kBdTailKnotDt = 1.25e-6, kBdTailKnotWidth = 5e-6, kBdTailEvDt = 2.5e-7;   // kBdTailEvDt: the 3 us edge of IC12B drives the response of N_26 / N_33 / N_39 (with 1.25 us steps 21 % too large, with 0.25 us -0.7 %)
-  // Finer step after every noise knot (kfDt = rel * base step for the first base step): only SD and BD need it (SD without: -28.5 / -32.1 dB against NGSpice, BD 0.8 V window 200-350 ms -30.0 dB).
-  static double KnotFineRel(Voice909 v) { return (v == Voice909::Sd || v == Voice909::Bd) ? 0.25 : 0.0; }
+  // Finer step after every noise knot (kfDt = rel * base step for the first base step): only SD (trapezoidal, 1.25 us) and BD (0.625 us; 0.8 V window 200-350 ms without it -30.0 dB against NGSpice) need it.
+  static double KnotFineRel(Voice909 v) { return v == Voice909::Sd ? 0.5 : (v == Voice909::Bd ? 0.25 : 0.0); }
   // Z-05: clamp diode threshold of the op-amp stages (Net::clampSkipV); MT evaluates them always: with the skip its windows 1-20 ms at 0.8 V go from -30.6...-32.7 dB to -28.3...-29.9 dB against NGSpice
   static double ClampSkipV(Voice909 v) { return v == Voice909::Mt ? 0.0 : -1.0; }
   // Z-09: the passive non-modal blocks of the voices that are not played are not stepped during the hit (load current held). The noise sheet block steps in the HC hit only (liveHit, Render); the BD noise reaches the output through the tangent with that block at rest.
@@ -350,7 +351,7 @@ private:
     net.fineEventDt = 0.0; net.fineMargin = -1.0; net.fineHold = -1.0; net.fineNodes.clear(); net.afterWindow = nullptr; net.recordFrom = -1.0;
     net.bpEnd = 1e30; net.tailFrom = 1e30; net.tailDt = 0.0; net.tailEvHMax = 0.0; net.tailKnotsFrom = 1e30; net.quietKnotCap = false; net.quietKnotCapFrom = 0.0; net.qkDt = 0.0; net.qkWidth = 0.0; net.quietEvDt = 0.0;
     net.kfTailFrom = 1e30; net.kfTailDt = 0.0; net.kfTailWidth = -1.0; net.freezeHit = false; net.tanOn = false; net.tanAdd = false; net.tanCutAbs = 1e30; net.tanNoise = nullptr; net.fineLateFrom = 1e30; net.fineLateDt = 0.0;
-    for (auto& bp : net.blocks) { bp->passive = false; bp->frozenIdle = false; bp->liveHit = false; bp->fineEvents = false; bp->net.clampSkipV = -1.0; }
+    for (auto& bp : net.blocks) { bp->passive = false; bp->frozenIdle = false; bp->liveHit = false; bp->fineEvents = false; bp->net.clampSkipV = -1.0; bp->net.trapFrom = 1e30; bp->net.trapStep = false; bp->net.iq.clear(); }
   }
   bool Render(Voice909 v, uint64_t params, int accentCode, uint64_t seed, double seconds, int fs, std::vector<float>& out, uint64_t streamKnot = pcmfast::HitNoise::kNoStream)
   {
@@ -403,7 +404,8 @@ private:
       for (size_t i = 0; i < net.blocks.size(); ++i) { const int bi = static_cast<int>(i); const bool keep = bi == own || (tomHit && bi == kn); net.blocks[i]->passive = !off && own >= 0 && !keep; net.blocks[i]->frozenIdle = net.blocks[i]->passive && !(tag == "HC" && (bi == kb || bi == ks)); net.blocks[i]->liveHit = v == Voice909::Hc && bi == kn; }   // HC: the BD and SD blocks idle on before the trigger (their slow states settle: frozen at the stored state the first 0.5 ms of the hit are off by -13 dB), as ports of the line they are modelled in the noisy windows
       // BD (addendum 14): event-controlled fine step around comparator flips in the blocks that run full (PartNet::fineEventDt, Net909Part.h); validated against NGSpice for BD up to 60 ms after the trigger. All other voices: off (the net is shared between voices, so it is set on every hit).
       net.fineEventDt = (v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht) ? kFineDt : 0.0; if (const char* fe = std::getenv("DGG_PART_FINEEV")) net.fineEventDt = std::atof(fe); net.fineNodes.clear(); if (const char* fm = std::getenv("DGG_PART_FINEMARGIN")) net.fineMargin = std::atof(fm); if (const char* fh = std::getenv("DGG_PART_FINEHOLD")) net.fineHold = std::atof(fh); if (v != Voice909::Bd && !std::getenv("DGG_PART_FINEALL")) for (int k = 0; k < kOscillators; ++k) net.fineNodes.insert(OscNodes()[k]); if (v != Voice909::Bd && !std::getenv("DGG_PART_FINEALL")) for (const char* an : {"sd_N_154", "lt_N_229", "mt_N_364", "ht_N_765"}) net.fineNodes.insert(an);   // and the accent stages (their level change at the trigger shifts the oscillator phase)   // E-02 (DETAILS 10.26 / 10.27): the oscillator voices run the fine step around the comparator flips (oscillator comparators and accent stage, PartNet::fineNodes, statR rule): hit half periods against NGSpice -1e-4...-8e-4 -> <= 2e-4, phase-impulse outliers MT k = 4 -26 -> -53 dB; hit time +25...+43 %; DGG_PART_FINEEV=0 = old (only BD)
-      for (auto& bp : net.blocks) bp->fineEvents = net.fineEventDt > 0.0 && !bp->passive; }
+      for (auto& bp : net.blocks) bp->fineEvents = net.fineEventDt > 0.0 && !bp->passive;
+      if (v == Voice909::Sd && own >= 0) net.blocks[static_cast<size_t>(own)]->net.trapFrom = t0 - kSdTrapLead; }
     net.fineLateFrom = t0 + kFineLateFromT; net.fineLateDt = FineLateDt(v);   // from kFineLateFromT after the trigger the fine event step is FineLateDt(v) instead of kFineDt (0: unchanged)
     net.freezeIdle = std::getenv("DGG_PART_FREEZE") ? std::atoi(std::getenv("DGG_PART_FREEZE")) != 0 : !idleOld;   // test hook (E-02): the blocks of the other voices rest during the idle run before the trigger
     const double tEndHit = t0 + static_cast<double>(nOut) * ts + 2e-4 + fMargin; const bool runOk = v == Voice909::Hc ? RunHcStaged(net, t0, tEndHit) : RunHit(net, t0, tEndHit, v == Voice909::Sd || v == Voice909::Bd); net.quietUntil = -1.0;

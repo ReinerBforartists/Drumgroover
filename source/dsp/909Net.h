@@ -1,5 +1,5 @@
 // Generic transient circuit engine for the TR-909 (Nava) voice netlists exported by export_net.py.
-// MNA, Newton iteration, BDF2 (first step backward Euler). Primitives: R, C, diode (series R, junction charge), Gummel-Poon BJT
+// MNA, Newton iteration, BDF2 (first step backward Euler; trapezoidal rule after Net::trapFrom: the block of a played SD). Primitives: R, C, diode (series R, junction charge), Gummel-Poon BJT
 // (RB, RC, depletion and diffusion charge), ideal voltage sources. Macro models mirror the NGSpice subcircuits of nava_models.inc:
 // M5218_V1, CD4069UB_INV, AN6912_CMP, BA6110_OTA_N.
 #pragma once
@@ -32,7 +32,7 @@ constexpr double kGmin = 1e-12;
 // ---- generated kernels (909NetAsm.h, gen_asm_kernels.py): the linear part of the matrix assembly of a circuit block as straight-line
 // code, bound by the shape (nodes of the resistors and capacitors) of the block; a block without a matching kernel takes the loops below.
 struct Net;
-struct AsmLinKernel { uint64_t hash; const int* shape; void (*stamp)(Net&); };
+struct AsmLinKernel { uint64_t hash; const int* shape; void (*stamp)(Net&); void (*stampTrap)(Net&); };   // stampTrap: the same with the trapezoidal companion models (Net::trapStep)
 inline const AsmLinKernel* asmFindLin(uint64_t hash);
 inline uint64_t asmHash(uint64_t h, int v) { return (h ^ static_cast<uint32_t>(v)) * 1099511628211ull; }
 
@@ -138,10 +138,10 @@ class Net {
   void setSrcRs(size_t i, double rs) { if (vs[i].rs != rs) { vs[i].rs = rs; luValid = false; linAValid = false; } }   // series resistance of a Thevenin source (needs thv); the stored factorisation no longer fits
   Vsrc* source(const std::string& nm) { for (auto& v : vs) if (v.name == nm) return &v; return nullptr; }
   // Circuit state for continuing a run (free-running oscillators and slow RC states are part of the circuit): unknowns, charge history of the integrator, step history.
-  struct State { std::vector<double> x, q1, q2, tdx, tdq1, tdq2; int stepIndex = 0; double hPrev = 0; };
-  State saveState() const { State st; st.x = x; st.q1 = q1; st.q2 = q2; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; return st; }
-  void saveStateInto(State& st) const { st.x = x; st.q1 = q1; st.q2 = q2; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; }   // same as saveState() without reallocating the vectors of st
-  bool restoreState(const State& st) { linBDirty = true; if (st.x.size() != x.size() || st.q1.size() != q1.size() || st.q2.size() != q2.size()) return false; x = st.x; xprev1 = x; q1 = st.q1; q2 = st.q2; if (tanOn && !st.tdx.empty()) { tdx = st.tdx; tdq1 = st.tdq1; tdq2 = st.tdq2; } stepIndex = st.stepIndex; hPrev = st.hPrev; dcMode = false; srcScale = 1.0; rampT = 0.0; gminExtra = 0.0; opGain = 1.0; vdState.clear();
+  struct State { std::vector<double> x, q1, q2, tdx, tdq1, tdq2, iq; int stepIndex = 0; double hPrev = 0; };
+  State saveState() const { State st; st.x = x; st.q1 = q1; st.q2 = q2; st.iq = iq; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; return st; }
+  void saveStateInto(State& st) const { st.x = x; st.q1 = q1; st.q2 = q2; st.iq = iq; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; }   // same as saveState() without reallocating the vectors of st
+  bool restoreState(const State& st) { linBDirty = true; if (st.x.size() != x.size() || st.q1.size() != q1.size() || st.q2.size() != q2.size()) return false; x = st.x; xprev1 = x; q1 = st.q1; q2 = st.q2; iq = st.iq; trapStep = false;if (tanOn && !st.tdx.empty()) { tdx = st.tdx; tdq1 = st.tdq1; tdq2 = st.tdq2; } stepIndex = st.stepIndex; hPrev = st.hPrev; dcMode = false; srcScale = 1.0; rampT = 0.0; gminExtra = 0.0; opGain = 1.0; vdState.clear();
     for (Rec& r : recDio) r.valid = false; for (Rec& r : recBjt) r.valid = false; for (Rec& r : recOp) r.valid = false; for (Rec& r : recInv) r.valid = false; for (Rec& r : recCmp) r.valid = false; for (Rec& r : recOta) r.valid = false;   // bypass records and diode limiting memory belong to the run before: the restored state starts a run of its own
     patDirty = true; luValid = false; linAValid = false; luAge = 0;   // the pivot order and the factorisation of the run before is not reused (Jacobian reuse / chord)
     for (Diode& d : dio) d.vdLast = 0.0; return true; }
@@ -189,12 +189,19 @@ class Net {
   }
   void conduct(int a, int b, double g) { ad(a, a, g); ad(b, b, g); ad(a, b, -g); ad(b, a, -g); }
   // charge element between nodes a,b: q(v) with c = dq/dv at the present iterate
-  // Step coefficients of the variable-step BDF2: computed once per step length / history (the key is compared, so every caller sees the values of the present dt / hPrev / stepIndex).
-  double cA0 = 1, cA1 = 0, cA2 = 0, cKdt = -1, cKh = -1; int cKi = -1; bool cKv = false;
+  // Trapezoidal rule instead of BDF2 for the steps that end after trapFrom (the block of a played SD, CircuitRunner909; 1e30: off). Its smaller phase error keeps the SD oscillators in tune with the coarser step stages.
+  // The companion current is i = 2 (q - q1) / h - iq, iq the current of every charge at the last accepted step (recorded while trapFrom is set; without it, or after a halved step, the step is BDF2 / backward Euler).
+  double trapFrom = 1e30; bool trapStep = false; std::vector<double> iq, q2Old;
+  void recordCurrents() {   // after an accepted step, before the history moves (q1: charges of the step before, q2Old: of the one before that)
+    double a0, a1, a2; stepCoefs(a0, a1, a2); if (iq.size() != qNow.size()) iq.assign(qNow.size(), 0.0);
+    for (size_t s = 0; s < qNow.size(); ++s) { double i = (a0 * qNow[s] + a1 * q1[s] + a2 * q2Old[s]) / dt; if (trapStep) i -= iq[s]; iq[s] = i; }
+  }
+  // Step coefficients (variable-step BDF2 or trapezoidal): computed once per step length / history (the key is compared, so every caller sees the values of the present dt / hPrev / stepIndex).
+  double cA0 = 1, cA1 = 0, cA2 = 0, cKdt = -1, cKh = -1; int cKi = -1; bool cKv = false, cKt = false;
   void stepCoefs(double& a0, double& a1, double& a2) {
-    if (!(cKdt == dt && cKh == hPrev && cKi == stepIndex && cKv == varStepBdf2)) {
-      if (stepIndex == 0) { cA0 = 1; cA1 = -1; cA2 = 0; } else if (varStepBdf2 && hPrev > 0) { const double r = dt / hPrev; cA0 = (1 + 2 * r) / (1 + r); cA1 = -(1 + r); cA2 = r * r / (1 + r); } else { cA0 = 1.5; cA1 = -2; cA2 = 0.5; }
-      cKdt = dt; cKh = hPrev; cKi = stepIndex; cKv = varStepBdf2;
+    if (!(cKdt == dt && cKh == hPrev && cKi == stepIndex && cKv == varStepBdf2 && cKt == trapStep)) {
+      if (stepIndex == 0) { cA0 = 1; cA1 = -1; cA2 = 0; } else if (trapStep) { cA0 = 2; cA1 = -2; cA2 = 0; } else if (varStepBdf2 && hPrev > 0) { const double r = dt / hPrev; cA0 = (1 + 2 * r) / (1 + r); cA1 = -(1 + r); cA2 = r * r / (1 + r); } else { cA0 = 1.5; cA1 = -2; cA2 = 0.5; }
+      cKdt = dt; cKh = hPrev; cKi = stepIndex; cKv = varStepBdf2; cKt = trapStep;
     }
     a0 = cA0; a1 = cA1; a2 = cA2;
   }
@@ -202,7 +209,7 @@ class Net {
   // chargeStampAt for the case without recording (curRec / linRec null): the same operations in the same order (bit-identical), matrix indices precomputed; the entries are touched already (the recording evaluation or the first linear assembly stamped them).
   void chargeFast(const Rec::Chg& c, double q0, double c0, double v0) {
     double a0, a1, a2; stepCoefs(a0, a1, a2);
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[c.slot] + a2 * q2[c.slot]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[c.slot] + a2 * q2[c.slot]) / dt; if (trapStep) ieq -= iq[(size_t)c.slot];
     if (c.iaa >= 0) A[(size_t)c.iaa] += g; if (c.ibb >= 0) A[(size_t)c.ibb] += g; if (c.iab >= 0) A[(size_t)c.iab] += -g; if (c.iba >= 0) A[(size_t)c.iba] += -g;
     if (c.ra >= 0) B[(size_t)c.ra] += -ieq; if (c.rb >= 0) B[(size_t)c.rb] += ieq;
     qNow[c.slot] = q0; if (tanOn) recordSlot(c.slot, c.a, c.b, c0);
@@ -216,7 +223,7 @@ class Net {
   }
   void chargeStampAt(int a, int b, int slot, double q0, double c0, double v0) {
     double a0, a1, a2; stepCoefs(a0, a1, a2);   // variable-step BDF2 (r = h / h_prev; r = 1 gives 1.5, -2, 0.5): after a halved step the history is not equally spaced
-    double g = a0 * c0 / dt; double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[slot] + a2 * q2[slot]) / dt;
+    double g = a0 * c0 / dt; double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[slot] + a2 * q2[slot]) / dt; if (trapStep) ieq -= iq[(size_t)slot];
     conduct(a, b, g); rhs(a, -ieq); rhs(b, ieq);
     qNow[slot] = q0; if (tanOn) recordSlot(slot, a, b, c0);
   }
@@ -368,7 +375,7 @@ class Net {
     B.assign(nUnk, 0.0); qNow.assign(nq, 0.0);
     int nn = nNodes - 1;
     bool usedLin = false;
-    if (prestamp && !dcMode && !hasDynRes()) {
+    if (prestamp && !trapStep && !dcMode && !hasDynRes()) {
       const double key[6] = {dt, hPrev, (double)(stepIndex == 0), (double)(varStepBdf2 && hPrev > 0), gminExtra, (double)A.size()};
       if (!linAValid || linBDirty || std::memcmp(key, linKey, sizeof(key)) != 0) {
         linTmp.a.clear(); linTmp.b.clear(); linRec = &linTmp;
@@ -405,7 +412,7 @@ class Net {
         for (auto& cp : cap) { Rec::Chg c{cp.a, cp.b, cp.q, 0, 0, 0}; fillChg(c); for (int idx : {c.iaa, c.ibb, c.iab, c.iba}) if (idx >= 0) touch((size_t)idx); li.c.push_back(c); }
         li.kern = asmBindLin();
       }
-      if (li.kern) { li.kern->stamp(*this); if (tanOn) for (const Cap& cp : cap) recordSlot(cp.q, cp.a, cp.b, cp.c); }
+      if (li.kern) { (trapStep ? li.kern->stampTrap : li.kern->stamp)(*this);if (tanOn) for (const Cap& cp : cap) recordSlot(cp.q, cp.a, cp.b, cp.c); }
       else {
       { const double gm = kGmin + gminExtra; for (int idx : li.g) A[(size_t)idx] += gm; }
       for (size_t k = 0; k < res.size(); ++k) { const Rec::Chg& c = li.r[k]; const double g = res[k].g; if (c.iaa >= 0) A[(size_t)c.iaa] += g; if (c.ibb >= 0) A[(size_t)c.ibb] += g; if (c.iab >= 0) A[(size_t)c.iab] += -g; if (c.iba >= 0) A[(size_t)c.iba] += -g; }
@@ -862,7 +869,7 @@ class Net {
   // One accepted step from t with a step size chosen by the local error: the predictor is the linear extrapolation of the last two accepted solutions (xA at t, xB at t - hAB); the difference of the corrector to it, per node
   // voltage relative to atol + rtol |v|, estimates the local error of BDF2 (constant 1/3). A rejected step is repeated with a smaller h. On return h is the size of the step taken and hNext the size proposed for the next one.
   std::vector<double> xA, xB; double hAB = 0, errMax = 0; long nRejected = 0, nAccepted = 0;
-  void rollback(const State& st) { linBDirty = true; x = st.x; q1 = st.q1; q2 = st.q2; stepIndex = st.stepIndex; hPrev = st.hPrev; }   // back to the state before a step (the solver mode, e.g. the supply ramp of the start-up, stays)
+  void rollback(const State& st) { linBDirty = true; x = st.x; q1 = st.q1; q2 = st.q2; iq = st.iq;stepIndex = st.stepIndex; hPrev = st.hPrev; }   // back to the state before a step (the solver mode, e.g. the supply ramp of the start-up, stays)
   int errNode = -1;   // node that limited the last adaptive step (diagnostic)
   bool advanceAdaptive(double t, double& h, double& hNext, double rtol, double atol, double hMin, double hMax)
   {
@@ -909,10 +916,13 @@ class Net {
   bool step(double tNow) {   // advance to time tNow (uses dt)
     std::vector<double>& xs = stepXs; xs = x;
     if (stepPre) stepPre(tNow - dt, dt);
-    if (!newton(tNow)) { x = xs; return false; }
+    const bool keepIq = trapFrom < 1e30; trapStep = tNow > trapFrom && stepIndex > 0 && iq.size() == q1.size();
+    if (!newton(tNow)) { x = xs; trapStep = false; return false; }
+    if (keepIq) q2Old = q2;
     q2 = q1; linBDirty = true; if (reassembleCharges) assemble(tNow);
     if (tanOn) tangentStep(tNow);
-    q1 = qNow; ++stepIndex; hPrev = dt;  // qNow of the converged solution (assemble evaluated charges at x); without the extra assembly qNow is the one of the last Newton iteration (evaluated one update before the converged x)
+    if (keepIq) recordCurrents();
+    q1 = qNow; ++stepIndex; hPrev = dt; trapStep = false;  // qNow of the converged solution (assemble evaluated charges at x); without the extra assembly qNow is the one of the last Newton iteration (evaluated one update before the converged x)
     if (stepPost) stepPost(tNow, dt);
     return true;
   }

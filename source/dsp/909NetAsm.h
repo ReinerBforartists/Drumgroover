@@ -3,7 +3,7 @@
 // same order as the loops in 909Net.h, which run for every block without a kernel. Included by 909Net.h inside namespace n909.
 
 static const int kAsmLS_0ea3a3715382cc7d[] = {70,66,43,34,0,34,8,39,0,9,7,39,9,0,24,5,6,3,4,4,0,36,38,38,25,24,25,20,30,29,22,37,46,0,37,31,29,30,22,0,31,0,21,15,45,0,15,44,19,41,44,16,19,17,45,18,32,0,32,14,0,43,0,13,12,40,13,25,42,33,0,10,0,41,0,43,47,22,24,1,26,2,22,0,47,47,22,11,27,12,4,5,0,6,4,1,6,7,2,8,6,3,9,0,4,10,11,5,12,0,6,13,0,7,0,14,8,15,16,9,17,18,10,0,19,11};
-static void AsmL_0ea3a3715382cc7d(Net& n) {
+template <bool Trap> static void AsmL_0ea3a3715382cc7d(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -115,71 +115,72 @@ static void AsmL_0ea3a3715382cc7d(Net& n) {
   { const double g = n.res[41].g; A[3266] += g; A[1491] += g; A[3241] += -g; A[1516] += -g; }
   { const double g = n.res[42].g; A[710] += g; A[1846] += g; A[726] += -g; A[1830] += -g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = x[3] - x[4]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[213] += g; A[284] += g; A[214] += -g; A[283] += -g; B[3] += -ieq; B[4] += ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = x[5] - x[3]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[355] += g; A[213] += g; A[353] += -g; A[215] += -g; B[5] += -ieq; B[3] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[5] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[355] += g; A[426] += g; A[356] += -g; A[425] += -g; B[5] += -ieq; B[6] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[7] - x[5]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[497] += g; A[355] += g; A[495] += -g; A[357] += -g; B[7] += -ieq; B[5] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[8] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[568] += g; B[8] += -ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[9] - x[10]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[639] += g; A[710] += g; A[640] += -g; A[709] += -g; B[9] += -ieq; B[10] += ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[11] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[781] += g; B[11] += -ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = x[12] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[852] += g; B[12] += -ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = 0.0 - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[923] += g; B[13] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = x[14] - x[15]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[994] += g; A[1065] += g; A[995] += -g; A[1064] += -g; B[14] += -ieq; B[15] += ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = x[16] - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[1136] += g; A[1207] += g; A[1137] += -g; A[1206] += -g; B[16] += -ieq; B[17] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = 0.0 - x[18]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[1278] += g; B[18] += ieq; qNow[11] = q;
   }
 }
 
 static const int kAsmLS_10e78a0e98fdef4b[] = {155,147,99,36,7,36,8,26,39,10,39,24,36,24,37,25,36,38,0,68,19,25,35,40,38,41,40,10,71,23,72,9,42,23,74,13,44,23,76,12,73,11,46,52,0,45,54,54,52,12,53,43,57,14,75,55,0,57,55,14,56,32,56,33,53,21,60,21,61,60,30,77,62,62,0,51,29,51,70,69,29,0,63,0,65,15,17,18,59,58,10,27,10,63,27,28,12,65,28,64,16,64,17,66,17,78,0,79,21,0,80,0,67,67,31,5,67,50,20,51,50,50,0,31,14,80,34,34,79,15,78,47,48,0,84,100,84,101,85,85,102,93,100,103,94,83,3,87,90,0,88,5,95,95,90,89,96,92,99,99,0,91,98,0,96,98,97,21,1,20,2,104,0,100,0,93,0,103,0,105,0,106,0,107,0,94,0,108,0,109,0,110,0,102,0,86,0,101,0,21,0,22,0,7,0,0,8,1,9,10,2,11,12,3,13,14,4,15,0,5,16,0,6,17,0,7,0,18,8,0,19,9,0,20,10,21,0,11,0,20,12,21,0,13,83,0,73,21,84,74,85,86,75,21,0,76,87,83,77,88,87,78,89,90,79,91,0,80};
-static void AsmL_10e78a0e98fdef4b(Net& n) {
+template <bool Trap> static void AsmL_10e78a0e98fdef4b(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -428,121 +429,122 @@ static void AsmL_10e78a0e98fdef4b(Net& n) {
   { const double g = n.res[97].g; A[15600] += g; }
   { const double g = n.res[98].g; A[3120] += g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = 0.0 - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[936] += g; B[6] += ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = 0.0 - x[7]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[1092] += g; B[7] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[8] - x[9]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[1248] += g; A[1404] += g; A[1249] += -g; A[1403] += -g; B[8] += -ieq; B[9] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[10] - x[11]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[1560] += g; A[1716] += g; A[1561] += -g; A[1715] += -g; B[10] += -ieq; B[11] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[12] - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[1872] += g; A[2028] += g; A[1873] += -g; A[2027] += -g; B[12] += -ieq; B[13] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[14] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[2184] += g; B[14] += -ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[15] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[2340] += g; B[15] += -ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = x[16] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[2496] += g; B[16] += -ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = 0.0 - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[2652] += g; B[17] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = 0.0 - x[18]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[2808] += g; B[18] += ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = 0.0 - x[19]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[2964] += g; B[19] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[20] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[3120] += g; B[20] += -ieq; qNow[11] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = 0.0 - x[19]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt; if constexpr (Trap) ieq -= iq[12];
     A[2964] += g; B[19] += ieq; qNow[12] = q;
   }
   {
     const double c0 = n.cap[13].c; const double vn = x[20] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt; if constexpr (Trap) ieq -= iq[13];
     A[3120] += g; B[20] += -ieq; qNow[13] = q;
   }
   {
     const double c0 = n.cap[14].c; const double vn = x[82] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[73] + a2 * q2[73]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[73] + a2 * q2[73]) / dt; if constexpr (Trap) ieq -= iq[73];
     A[12792] += g; B[82] += -ieq; qNow[73] = q;
   }
   {
     const double c0 = n.cap[15].c; const double vn = x[20] - x[83]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[74] + a2 * q2[74]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[74] + a2 * q2[74]) / dt; if constexpr (Trap) ieq -= iq[74];
     A[3120] += g; A[12948] += g; A[3183] += -g; A[12885] += -g; B[20] += -ieq; B[83] += ieq; qNow[74] = q;
   }
   {
     const double c0 = n.cap[16].c; const double vn = x[84] - x[85]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[75] + a2 * q2[75]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[75] + a2 * q2[75]) / dt; if constexpr (Trap) ieq -= iq[75];
     A[13104] += g; A[13260] += g; A[13105] += -g; A[13259] += -g; B[84] += -ieq; B[85] += ieq; qNow[75] = q;
   }
   {
     const double c0 = n.cap[17].c; const double vn = x[20] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[76] + a2 * q2[76]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[76] + a2 * q2[76]) / dt; if constexpr (Trap) ieq -= iq[76];
     A[3120] += g; B[20] += -ieq; qNow[76] = q;
   }
   {
     const double c0 = n.cap[18].c; const double vn = x[86] - x[82]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[77] + a2 * q2[77]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[77] + a2 * q2[77]) / dt; if constexpr (Trap) ieq -= iq[77];
     A[13416] += g; A[12792] += g; A[13412] += -g; A[12796] += -g; B[86] += -ieq; B[82] += ieq; qNow[77] = q;
   }
   {
     const double c0 = n.cap[19].c; const double vn = x[87] - x[86]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[78] + a2 * q2[78]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[78] + a2 * q2[78]) / dt; if constexpr (Trap) ieq -= iq[78];
     A[13572] += g; A[13416] += g; A[13571] += -g; A[13417] += -g; B[87] += -ieq; B[86] += ieq; qNow[78] = q;
   }
   {
     const double c0 = n.cap[20].c; const double vn = x[88] - x[89]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[79] + a2 * q2[79]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[79] + a2 * q2[79]) / dt; if constexpr (Trap) ieq -= iq[79];
     A[13728] += g; A[13884] += g; A[13729] += -g; A[13883] += -g; B[88] += -ieq; B[89] += ieq; qNow[79] = q;
   }
   {
     const double c0 = n.cap[21].c; const double vn = x[90] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[80] + a2 * q2[80]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[80] + a2 * q2[80]) / dt; if constexpr (Trap) ieq -= iq[80];
     A[14040] += g; B[90] += -ieq; qNow[80] = q;
   }
 }
 
 static const int kAsmLS_2af6105e01007e93[] = {130,126,74,63,83,0,45,45,6,0,63,42,43,64,13,65,13,35,64,31,4,46,4,84,46,33,47,33,48,32,48,32,49,85,43,42,6,67,7,66,34,71,30,52,56,56,54,9,53,54,0,8,70,12,51,69,0,30,69,73,30,11,72,8,55,50,59,57,0,59,57,11,58,38,57,37,54,17,60,16,0,75,60,0,75,14,68,30,74,74,0,40,8,0,86,0,28,28,3,87,13,79,40,0,79,10,80,10,26,30,78,22,82,61,21,22,25,78,0,77,5,0,76,76,23,24,27,29,24,0,29,0,81,81,41,41,11,13,1,15,2,86,84,84,87,5,85,61,62,20,19,20,4,0,0,5,0,1,6,7,2,8,9,3,0,10,4,11,12,5,13,0,6,0,14,7,0,15,8,16,17,9,17,18,10,19,20,11,21,19,12,0,22,13,23,18,14,24,18,15,0,25,16,0,26,17,27,0,18,28,29,19};
-static void AsmL_2af6105e01007e93(Net& n) {
+template <bool Trap> static void AsmL_2af6105e01007e93(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -745,111 +747,112 @@ static void AsmL_2af6105e01007e93(Net& n) {
   { const double g = n.res[72].g; A[7860] += g; A[7991] += g; A[7861] += -g; A[7990] += -g; }
   { const double g = n.res[73].g; A[2489] += g; A[2358] += g; A[2488] += -g; A[2359] += -g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = x[3] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[393] += g; B[3] += -ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = x[4] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[524] += g; B[4] += -ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[5] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[655] += g; A[786] += g; A[656] += -g; A[785] += -g; B[5] += -ieq; B[6] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[7] - x[8]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[917] += g; A[1048] += g; A[918] += -g; A[1047] += -g; B[7] += -ieq; B[8] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = 0.0 - x[9]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[1179] += g; B[9] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[10] - x[11]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[1310] += g; A[1441] += g; A[1311] += -g; A[1440] += -g; B[10] += -ieq; B[11] += ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[12] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[1572] += g; B[12] += -ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = 0.0 - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[1703] += g; B[13] += ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = 0.0 - x[14]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[1834] += g; B[14] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = x[15] - x[16]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[1965] += g; A[2096] += g; A[1966] += -g; A[2095] += -g; B[15] += -ieq; B[16] += ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = x[16] - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[2096] += g; A[2227] += g; A[2097] += -g; A[2226] += -g; B[16] += -ieq; B[17] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[18] - x[19]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[2358] += g; A[2489] += g; A[2359] += -g; A[2488] += -g; B[18] += -ieq; B[19] += ieq; qNow[11] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = x[20] - x[18]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt; if constexpr (Trap) ieq -= iq[12];
     A[2620] += g; A[2358] += g; A[2618] += -g; A[2360] += -g; B[20] += -ieq; B[18] += ieq; qNow[12] = q;
   }
   {
     const double c0 = n.cap[13].c; const double vn = 0.0 - x[21]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt; if constexpr (Trap) ieq -= iq[13];
     A[2751] += g; B[21] += ieq; qNow[13] = q;
   }
   {
     const double c0 = n.cap[14].c; const double vn = x[22] - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[14] + a2 * q2[14]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[14] + a2 * q2[14]) / dt; if constexpr (Trap) ieq -= iq[14];
     A[2882] += g; A[2227] += g; A[2877] += -g; A[2232] += -g; B[22] += -ieq; B[17] += ieq; qNow[14] = q;
   }
   {
     const double c0 = n.cap[15].c; const double vn = x[23] - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[15] + a2 * q2[15]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[15] + a2 * q2[15]) / dt; if constexpr (Trap) ieq -= iq[15];
     A[3013] += g; A[2227] += g; A[3007] += -g; A[2233] += -g; B[23] += -ieq; B[17] += ieq; qNow[15] = q;
   }
   {
     const double c0 = n.cap[16].c; const double vn = 0.0 - x[24]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[16] + a2 * q2[16]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[16] + a2 * q2[16]) / dt; if constexpr (Trap) ieq -= iq[16];
     A[3144] += g; B[24] += ieq; qNow[16] = q;
   }
   {
     const double c0 = n.cap[17].c; const double vn = 0.0 - x[25]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[17] + a2 * q2[17]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[17] + a2 * q2[17]) / dt; if constexpr (Trap) ieq -= iq[17];
     A[3275] += g; B[25] += ieq; qNow[17] = q;
   }
   {
     const double c0 = n.cap[18].c; const double vn = x[26] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[18] + a2 * q2[18]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[18] + a2 * q2[18]) / dt; if constexpr (Trap) ieq -= iq[18];
     A[3406] += g; B[26] += -ieq; qNow[18] = q;
   }
   {
     const double c0 = n.cap[19].c; const double vn = x[27] - x[28]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[19] + a2 * q2[19]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[19] + a2 * q2[19]) / dt; if constexpr (Trap) ieq -= iq[19];
     A[3537] += g; A[3668] += g; A[3538] += -g; A[3667] += -g; B[27] += -ieq; B[28] += ieq; qNow[19] = q;
   }
 }
 
 static const int kAsmLS_46958247489a49a2[] = {51,48,28,0,7,25,0,21,25,0,27,0,31,31,6,22,33,16,32,33,28,16,35,0,13,27,28,9,8,8,24,0,10,12,11,11,24,15,14,14,24,0,34,0,29,0,20,29,30,19,29,24,34,3,1,4,2,17,18,13,3,0,0,0,4,1,5,6,2,7,8,3,9,7,4,10,11,5,12,10,6,13,14,7,15,13,8,16,0,9,17,18,10,18,19,11,19,20,12};
-static void AsmL_46958247489a49a2(Net& n) {
+template <bool Trap> static void AsmL_46958247489a49a2(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -928,76 +931,77 @@ static void AsmL_46958247489a49a2(Net& n) {
   { const double g = n.res[26].g; A[156] += g; A[52] += g; A[154] += -g; A[54] += -g; }
   { const double g = n.res[27].g; A[832] += g; A[884] += g; A[833] += -g; A[883] += -g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = x[2] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[104] += g; B[2] += -ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = 0.0 - x[3]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[156] += g; B[3] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[4] - x[5]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[208] += g; A[260] += g; A[209] += -g; A[259] += -g; B[4] += -ieq; B[5] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[6] - x[7]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[312] += g; A[364] += g; A[313] += -g; A[363] += -g; B[6] += -ieq; B[7] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[8] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[416] += g; A[312] += g; A[414] += -g; A[314] += -g; B[8] += -ieq; B[6] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[9] - x[10]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[468] += g; A[520] += g; A[469] += -g; A[519] += -g; B[9] += -ieq; B[10] += ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[11] - x[9]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[572] += g; A[468] += g; A[570] += -g; A[470] += -g; B[11] += -ieq; B[9] += ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = x[12] - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[624] += g; A[676] += g; A[625] += -g; A[675] += -g; B[12] += -ieq; B[13] += ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = x[14] - x[12]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[728] += g; A[624] += g; A[726] += -g; A[626] += -g; B[14] += -ieq; B[12] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = x[15] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[780] += g; B[15] += -ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = x[16] - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[832] += g; A[884] += g; A[833] += -g; A[883] += -g; B[16] += -ieq; B[17] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[17] - x[18]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[884] += g; A[936] += g; A[885] += -g; A[935] += -g; B[17] += -ieq; B[18] += ieq; qNow[11] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = x[18] - x[19]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt; if constexpr (Trap) ieq -= iq[12];
     A[936] += g; A[988] += g; A[937] += -g; A[987] += -g; B[18] += -ieq; B[19] += ieq; qNow[12] = q;
   }
 }
 
 static const int kAsmLS_4bb0660b823a7462[] = {55,47,34,0,14,30,14,31,15,15,32,23,30,33,24,13,3,17,20,0,18,5,25,25,20,19,26,22,29,29,0,21,28,0,26,28,27,34,0,30,0,23,0,33,0,35,0,36,0,37,0,24,0,38,0,39,0,40,0,32,0,16,0,31,0,8,1,7,2,8,0,12,13,0,0,8,14,1,15,16,2,17,13,3,18,17,4,19,20,5,21,0,6,0,7,21,8,0,22,0,7,23,8,0,24,8,0,25};
-static void AsmL_4bb0660b823a7462(Net& n) {
+template <bool Trap> static void AsmL_4bb0660b823a7462(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -1081,71 +1085,72 @@ static void AsmL_4bb0660b823a7462(Net& n) {
   { const double g = n.res[32].g; A[336] += g; A[56] += g; A[331] += -g; A[61] += -g; }
   { const double g = n.res[33].g; A[392] += g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = x[12] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[672] += g; B[12] += -ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = x[7] - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[392] += g; A[728] += g; A[398] += -g; A[722] += -g; B[7] += -ieq; B[13] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[14] - x[15]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[784] += g; A[840] += g; A[785] += -g; A[839] += -g; B[14] += -ieq; B[15] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[16] - x[12]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[896] += g; A[672] += g; A[892] += -g; A[676] += -g; B[16] += -ieq; B[12] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[17] - x[16]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[952] += g; A[896] += g; A[951] += -g; A[897] += -g; B[17] += -ieq; B[16] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[18] - x[19]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[1008] += g; A[1064] += g; A[1009] += -g; A[1063] += -g; B[18] += -ieq; B[19] += ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[20] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[1120] += g; B[20] += -ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = 0.0 - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[21] + a2 * q2[21]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[21] + a2 * q2[21]) / dt; if constexpr (Trap) ieq -= iq[21];
     A[336] += g; B[6] += ieq; qNow[21] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = x[7] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[22] + a2 * q2[22]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[22] + a2 * q2[22]) / dt; if constexpr (Trap) ieq -= iq[22];
     A[392] += g; B[7] += -ieq; qNow[22] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = 0.0 - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[23] + a2 * q2[23]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[23] + a2 * q2[23]) / dt; if constexpr (Trap) ieq -= iq[23];
     A[336] += g; B[6] += ieq; qNow[23] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = x[7] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[24] + a2 * q2[24]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[24] + a2 * q2[24]) / dt; if constexpr (Trap) ieq -= iq[24];
     A[392] += g; B[7] += -ieq; qNow[24] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[7] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[25] + a2 * q2[25]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[25] + a2 * q2[25]) / dt; if constexpr (Trap) ieq -= iq[25];
     A[392] += g; B[7] += -ieq; qNow[25] = q;
   }
 }
 
 static const int kAsmLS_76bb1f014337eacc[] = {112,108,67,21,58,33,13,33,14,20,32,37,35,20,33,35,0,19,33,19,34,16,36,22,36,17,4,11,69,11,70,69,27,74,71,71,0,48,26,48,73,72,26,0,65,0,63,66,4,64,4,64,18,65,25,25,7,63,24,24,16,61,16,5,62,16,55,38,37,21,56,15,39,8,41,7,57,6,43,49,0,42,51,51,49,54,52,7,50,40,54,52,0,9,59,21,60,68,12,0,67,67,28,47,10,48,47,47,0,0,75,76,0,77,11,3,67,28,9,9,53,29,53,30,50,1,11,2,10,75,31,31,77,17,76,44,45,14,4,0,0,0,5,1,6,7,2,8,9,3,0,10,4,11,0,5,0,12,6,0,10,7,11,0,8,0,13,9,0,14,10,15,16,11,17,0,12,18,0,13};
-static void AsmL_76bb1f014337eacc(Net& n) {
+template <bool Trap> static void AsmL_76bb1f014337eacc(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -1323,81 +1328,82 @@ static void AsmL_76bb1f014337eacc(Net& n) {
   { const double g = n.res[65].g; A[1808] += g; A[8475] += g; A[1867] += -g; A[8416] += -g; }
   { const double g = n.res[66].g; A[4859] += g; A[4972] += g; A[4860] += -g; A[4971] += -g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = x[3] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[339] += g; B[3] += -ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = 0.0 - x[4]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[452] += g; B[4] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[5] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[565] += g; A[678] += g; A[566] += -g; A[677] += -g; B[5] += -ieq; B[6] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[7] - x[8]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[791] += g; A[904] += g; A[792] += -g; A[903] += -g; B[7] += -ieq; B[8] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = 0.0 - x[9]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[1017] += g; B[9] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[10] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[1130] += g; B[10] += -ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = 0.0 - x[11]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[1243] += g; B[11] += ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = 0.0 - x[9]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[1017] += g; B[9] += ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = x[10] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[1130] += g; B[10] += -ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = 0.0 - x[12]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[1356] += g; B[12] += ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = 0.0 - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[1469] += g; B[13] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[14] - x[15]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[1582] += g; A[1695] += g; A[1583] += -g; A[1694] += -g; B[14] += -ieq; B[15] += ieq; qNow[11] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = x[16] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt; if constexpr (Trap) ieq -= iq[12];
     A[1808] += g; B[16] += -ieq; qNow[12] = q;
   }
   {
     const double c0 = n.cap[13].c; const double vn = x[17] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt; if constexpr (Trap) ieq -= iq[13];
     A[1921] += g; B[17] += -ieq; qNow[13] = q;
   }
 }
 
 static const int kAsmLS_947a259d7d05ee2b[] = {102,98,65,63,45,64,12,18,25,4,61,61,34,15,0,0,16,16,17,0,53,19,53,0,27,0,45,28,19,21,29,31,0,46,44,0,46,38,0,39,21,34,39,39,40,40,42,25,51,42,43,40,41,55,52,37,55,26,57,30,54,34,31,36,37,0,36,57,37,51,34,56,8,59,8,0,49,65,6,65,9,9,13,48,60,23,60,44,24,59,0,27,62,24,0,47,10,22,10,49,22,20,50,58,0,65,0,66,21,67,0,43,11,34,62,14,16,5,7,0,12,1,34,2,5,0,66,58,65,32,33,67,20,15,3,4,0,0,5,1,6,7,2,8,0,3,9,0,4,10,11,5,12,13,6,14,15,7,16,7,8,17,0,9,0,15,10,0,18,11,0,19,12,20,0,13,21,0,14};
-static void AsmL_947a259d7d05ee2b(Net& n) {
+template <bool Trap> static void AsmL_947a259d7d05ee2b(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -1563,86 +1569,87 @@ static void AsmL_947a259d7d05ee2b(Net& n) {
   { const double g = n.res[63].g; A[3193] += g; A[3296] += g; A[3194] += -g; A[3295] += -g; }
   { const double g = n.res[64].g; A[6798] += g; A[1957] += g; A[6751] += -g; A[2004] += -g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = x[2] - x[3]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[206] += g; A[309] += g; A[207] += -g; A[308] += -g; B[2] += -ieq; B[3] += ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = 0.0 - x[4]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[412] += g; B[4] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[5] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[515] += g; A[618] += g; A[516] += -g; A[617] += -g; B[5] += -ieq; B[6] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[7] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[721] += g; B[7] += -ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[8] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[824] += g; B[8] += -ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[9] - x[10]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[927] += g; A[1030] += g; A[928] += -g; A[1029] += -g; B[9] += -ieq; B[10] += ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[11] - x[12]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[1133] += g; A[1236] += g; A[1134] += -g; A[1235] += -g; B[11] += -ieq; B[12] += ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = x[13] - x[14]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[1339] += g; A[1442] += g; A[1340] += -g; A[1441] += -g; B[13] += -ieq; B[14] += ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = x[15] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[1545] += g; A[618] += g; A[1536] += -g; A[627] += -g; B[15] += -ieq; B[6] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = x[16] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[1648] += g; B[16] += -ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = 0.0 - x[14]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[1442] += g; B[14] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = 0.0 - x[17]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[1751] += g; B[17] += ieq; qNow[11] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = 0.0 - x[18]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt; if constexpr (Trap) ieq -= iq[12];
     A[1854] += g; B[18] += ieq; qNow[12] = q;
   }
   {
     const double c0 = n.cap[13].c; const double vn = x[19] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt; if constexpr (Trap) ieq -= iq[13];
     A[1957] += g; B[19] += -ieq; qNow[13] = q;
   }
   {
     const double c0 = n.cap[14].c; const double vn = x[20] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[14] + a2 * q2[14]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[14] + a2 * q2[14]) / dt; if constexpr (Trap) ieq -= iq[14];
     A[2060] += g; B[20] += -ieq; qNow[14] = q;
   }
 }
 
 static const int kAsmLS_9b50f5e31f8b7b53[] = {112,108,67,11,13,14,64,63,6,25,6,65,25,26,8,67,26,66,12,66,13,68,13,70,15,73,0,0,74,75,17,76,69,0,69,69,27,27,10,49,16,50,49,49,0,32,3,32,4,19,35,6,35,20,32,20,33,21,32,34,0,21,31,36,34,37,36,6,54,18,55,5,38,18,57,9,40,18,72,8,56,7,42,43,0,41,45,45,43,8,44,39,53,10,71,51,0,53,51,10,52,28,52,29,44,17,58,17,59,58,23,77,60,60,0,50,22,50,62,61,22,0,67,0,65,1,17,2,16,74,30,30,75,11,73,46,47,14,0,3,0,0,4,1,5,6,2,7,8,3,9,10,4,11,0,5,12,0,6,13,0,7,0,14,8,0,15,9,0,16,10,17,0,11,0,16,12,17,0,13};
-static void AsmL_9b50f5e31f8b7b53(Net& n) {
+template <bool Trap> static void AsmL_9b50f5e31f8b7b53(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -1820,81 +1827,82 @@ static void AsmL_9b50f5e31f8b7b53(Net& n) {
   { const double g = n.res[65].g; A[1130] += g; A[8136] += g; A[1192] += -g; A[8074] += -g; }
   { const double g = n.res[66].g; A[5085] += g; A[5198] += g; A[5086] += -g; A[5197] += -g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = 0.0 - x[2]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[226] += g; B[2] += ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = 0.0 - x[3]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[339] += g; B[3] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[4] - x[5]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[452] += g; A[565] += g; A[453] += -g; A[564] += -g; B[4] += -ieq; B[5] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[6] - x[7]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[678] += g; A[791] += g; A[679] += -g; A[790] += -g; B[6] += -ieq; B[7] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[8] - x[9]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[904] += g; A[1017] += g; A[905] += -g; A[1016] += -g; B[8] += -ieq; B[9] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[10] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[1130] += g; B[10] += -ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[11] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[1243] += g; B[11] += -ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = x[12] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[1356] += g; B[12] += -ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = 0.0 - x[13]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[1469] += g; B[13] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = 0.0 - x[14]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[1582] += g; B[14] += ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = 0.0 - x[15]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[10] + a2 * q2[10]) / dt; if constexpr (Trap) ieq -= iq[10];
     A[1695] += g; B[15] += ieq; qNow[10] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[16] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[11] + a2 * q2[11]) / dt; if constexpr (Trap) ieq -= iq[11];
     A[1808] += g; B[16] += -ieq; qNow[11] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = 0.0 - x[15]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[12] + a2 * q2[12]) / dt; if constexpr (Trap) ieq -= iq[12];
     A[1695] += g; B[15] += ieq; qNow[12] = q;
   }
   {
     const double c0 = n.cap[13].c; const double vn = x[16] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[13] + a2 * q2[13]) / dt; if constexpr (Trap) ieq -= iq[13];
     A[1808] += g; B[16] += -ieq; qNow[13] = q;
   }
 }
 
 static const int kAsmLS_b097d6c8d472021e[] = {112,108,68,33,4,33,5,23,36,7,36,21,33,21,34,22,33,35,0,65,16,22,32,37,35,38,37,7,68,20,69,6,39,20,71,10,41,20,73,9,70,8,43,49,0,42,51,51,49,9,50,40,54,11,72,52,0,54,52,11,53,29,53,30,50,18,57,18,58,57,27,74,59,59,0,48,26,48,67,66,26,0,60,0,62,12,14,15,56,55,7,24,7,60,24,25,9,62,25,61,13,61,14,63,14,75,0,76,18,0,77,0,64,64,28,3,64,47,17,48,47,47,0,28,11,77,31,31,76,12,75,44,45,18,1,17,2,18,0,15,0,4,0,0,5,1,6,7,2,8,9,3,10,11,4,12,0,5,13,0,6,14,0,7,0,15,8,0,16,9,0,17,69,18,0,70,0,17,71,18,0,72,18,0,73};
-static void AsmL_b097d6c8d472021e(Net& n) {
+template <bool Trap> static void AsmL_b097d6c8d472021e(Net& n) {
   double* A = n.A.data(); double* B = n.B.data(); const double* x = n.x.data(); (void)A; (void)B; (void)x;
   const double gm = kGmin + n.gminExtra;
   A[0] += gm;
@@ -2073,94 +2081,95 @@ static void AsmL_b097d6c8d472021e(Net& n) {
   { const double g = n.res[66].g; A[1808] += g; A[113] += g; A[1793] += -g; A[128] += -g; }
   { const double g = n.res[67].g; A[1921] += g; }
   double* qNow = n.qNow.data(); const double* q1 = n.q1.data(); const double* q2 = n.q2.data(); const double dt = n.dt;
+  const double* iq = n.iq.data(); (void)iq;
   double a0, a1, a2; n.stepCoefs(a0, a1, a2);
   {
     const double c0 = n.cap[0].c; const double vn = 0.0 - x[3]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[0] + a2 * q2[0]) / dt; if constexpr (Trap) ieq -= iq[0];
     A[339] += g; B[3] += ieq; qNow[0] = q;
   }
   {
     const double c0 = n.cap[1].c; const double vn = 0.0 - x[4]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[1] + a2 * q2[1]) / dt; if constexpr (Trap) ieq -= iq[1];
     A[452] += g; B[4] += ieq; qNow[1] = q;
   }
   {
     const double c0 = n.cap[2].c; const double vn = x[5] - x[6]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[2] + a2 * q2[2]) / dt; if constexpr (Trap) ieq -= iq[2];
     A[565] += g; A[678] += g; A[566] += -g; A[677] += -g; B[5] += -ieq; B[6] += ieq; qNow[2] = q;
   }
   {
     const double c0 = n.cap[3].c; const double vn = x[7] - x[8]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[3] + a2 * q2[3]) / dt; if constexpr (Trap) ieq -= iq[3];
     A[791] += g; A[904] += g; A[792] += -g; A[903] += -g; B[7] += -ieq; B[8] += ieq; qNow[3] = q;
   }
   {
     const double c0 = n.cap[4].c; const double vn = x[9] - x[10]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[4] + a2 * q2[4]) / dt; if constexpr (Trap) ieq -= iq[4];
     A[1017] += g; A[1130] += g; A[1018] += -g; A[1129] += -g; B[9] += -ieq; B[10] += ieq; qNow[4] = q;
   }
   {
     const double c0 = n.cap[5].c; const double vn = x[11] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[5] + a2 * q2[5]) / dt; if constexpr (Trap) ieq -= iq[5];
     A[1243] += g; B[11] += -ieq; qNow[5] = q;
   }
   {
     const double c0 = n.cap[6].c; const double vn = x[12] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[6] + a2 * q2[6]) / dt; if constexpr (Trap) ieq -= iq[6];
     A[1356] += g; B[12] += -ieq; qNow[6] = q;
   }
   {
     const double c0 = n.cap[7].c; const double vn = x[13] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[7] + a2 * q2[7]) / dt; if constexpr (Trap) ieq -= iq[7];
     A[1469] += g; B[13] += -ieq; qNow[7] = q;
   }
   {
     const double c0 = n.cap[8].c; const double vn = 0.0 - x[14]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[8] + a2 * q2[8]) / dt; if constexpr (Trap) ieq -= iq[8];
     A[1582] += g; B[14] += ieq; qNow[8] = q;
   }
   {
     const double c0 = n.cap[9].c; const double vn = 0.0 - x[15]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[9] + a2 * q2[9]) / dt; if constexpr (Trap) ieq -= iq[9];
     A[1695] += g; B[15] += ieq; qNow[9] = q;
   }
   {
     const double c0 = n.cap[10].c; const double vn = 0.0 - x[16]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[69] + a2 * q2[69]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[69] + a2 * q2[69]) / dt; if constexpr (Trap) ieq -= iq[69];
     A[1808] += g; B[16] += ieq; qNow[69] = q;
   }
   {
     const double c0 = n.cap[11].c; const double vn = x[17] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[70] + a2 * q2[70]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[70] + a2 * q2[70]) / dt; if constexpr (Trap) ieq -= iq[70];
     A[1921] += g; B[17] += -ieq; qNow[70] = q;
   }
   {
     const double c0 = n.cap[12].c; const double vn = 0.0 - x[16]; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[71] + a2 * q2[71]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[71] + a2 * q2[71]) / dt; if constexpr (Trap) ieq -= iq[71];
     A[1808] += g; B[16] += ieq; qNow[71] = q;
   }
   {
     const double c0 = n.cap[13].c; const double vn = x[17] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[72] + a2 * q2[72]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[72] + a2 * q2[72]) / dt; if constexpr (Trap) ieq -= iq[72];
     A[1921] += g; B[17] += -ieq; qNow[72] = q;
   }
   {
     const double c0 = n.cap[14].c; const double vn = x[17] - 0.0; const double q = c0 * vn;
-    const double g = a0 * c0 / dt; const double ieq = (a0 * (q - c0 * vn) + a1 * q1[73] + a2 * q2[73]) / dt;
+    const double g = a0 * c0 / dt; double ieq = (a0 * (q - c0 * vn) + a1 * q1[73] + a2 * q2[73]) / dt; if constexpr (Trap) ieq -= iq[73];
     A[1921] += g; B[17] += -ieq; qNow[73] = q;
   }
 }
 
 static const AsmLinKernel kAsmLTable[] = {
-  {0x0ea3a3715382cc7dull, kAsmLS_0ea3a3715382cc7d, AsmL_0ea3a3715382cc7d},
-  {0x10e78a0e98fdef4bull, kAsmLS_10e78a0e98fdef4b, AsmL_10e78a0e98fdef4b},
-  {0x2af6105e01007e93ull, kAsmLS_2af6105e01007e93, AsmL_2af6105e01007e93},
-  {0x46958247489a49a2ull, kAsmLS_46958247489a49a2, AsmL_46958247489a49a2},
-  {0x4bb0660b823a7462ull, kAsmLS_4bb0660b823a7462, AsmL_4bb0660b823a7462},
-  {0x76bb1f014337eaccull, kAsmLS_76bb1f014337eacc, AsmL_76bb1f014337eacc},
-  {0x947a259d7d05ee2bull, kAsmLS_947a259d7d05ee2b, AsmL_947a259d7d05ee2b},
-  {0x9b50f5e31f8b7b53ull, kAsmLS_9b50f5e31f8b7b53, AsmL_9b50f5e31f8b7b53},
-  {0xb097d6c8d472021eull, kAsmLS_b097d6c8d472021e, AsmL_b097d6c8d472021e},
+  {0x0ea3a3715382cc7dull, kAsmLS_0ea3a3715382cc7d, AsmL_0ea3a3715382cc7d<false>, AsmL_0ea3a3715382cc7d<true>},
+  {0x10e78a0e98fdef4bull, kAsmLS_10e78a0e98fdef4b, AsmL_10e78a0e98fdef4b<false>, AsmL_10e78a0e98fdef4b<true>},
+  {0x2af6105e01007e93ull, kAsmLS_2af6105e01007e93, AsmL_2af6105e01007e93<false>, AsmL_2af6105e01007e93<true>},
+  {0x46958247489a49a2ull, kAsmLS_46958247489a49a2, AsmL_46958247489a49a2<false>, AsmL_46958247489a49a2<true>},
+  {0x4bb0660b823a7462ull, kAsmLS_4bb0660b823a7462, AsmL_4bb0660b823a7462<false>, AsmL_4bb0660b823a7462<true>},
+  {0x76bb1f014337eaccull, kAsmLS_76bb1f014337eacc, AsmL_76bb1f014337eacc<false>, AsmL_76bb1f014337eacc<true>},
+  {0x947a259d7d05ee2bull, kAsmLS_947a259d7d05ee2b, AsmL_947a259d7d05ee2b<false>, AsmL_947a259d7d05ee2b<true>},
+  {0x9b50f5e31f8b7b53ull, kAsmLS_9b50f5e31f8b7b53, AsmL_9b50f5e31f8b7b53<false>, AsmL_9b50f5e31f8b7b53<true>},
+  {0xb097d6c8d472021eull, kAsmLS_b097d6c8d472021e, AsmL_b097d6c8d472021e<false>, AsmL_b097d6c8d472021e<true>},
 };
 inline const AsmLinKernel* asmFindLin(uint64_t hash) {
   for (const AsmLinKernel& k : kAsmLTable) if (k.hash == hash && k.shape) return &k;
