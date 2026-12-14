@@ -29,6 +29,13 @@ namespace n909 {
 constexpr double kVt = 0.025852;
 constexpr double kGmin = 1e-12;
 
+// ---- generated kernels (909NetAsm.h, gen_asm_kernels.py): the linear part of the matrix assembly of a circuit block as straight-line
+// code, bound by the shape (nodes of the resistors and capacitors) of the block; a block without a matching kernel takes the loops below.
+struct Net;
+struct AsmLinKernel { uint64_t hash; const int* shape; void (*stamp)(Net&); };
+inline const AsmLinKernel* asmFindLin(uint64_t hash);
+inline uint64_t asmHash(uint64_t h, int v) { return (h ^ static_cast<uint32_t>(v)) * 1099511628211ull; }
+
 struct Diode { int a = 0, c = 0; double Is = 1e-14, N = 1, Rs = 0, Cjo = 0, Vj = 1, M = 0.5, Tt = 0, Bv = 1e30, Ibv = 1e-3; int q = -1; double vdLast = 0; };
 struct Bjt {
   int c = 0, b = 0, e = 0, bi = 0, ci = 0; double s = 1;
@@ -170,7 +177,7 @@ class Net {
   // ---- pre-stamped linear part (off by default): Gmin, resistors and the capacitor companion models are stamped once per step coefficients (matrix) and once per Newton solve (right-hand side, charge history); every iteration copies them
   bool prestamp = false, linAValid = false, linBDirty = true; double linKey[6] = {0, 0, 0, 0, 0, 0}; std::vector<int> linAIdx, linBIdx, slotOf; std::vector<double> linAVal, linBVal; Rec* linRec = nullptr; Rec linTmp; long nPrestampBuilds = 0, nPrestampCopies = 0;
   int dynRes = -1; bool hasDynRes() { if (dynRes < 0) { dynRes = 0; for (const auto& r : res) if (r.dyn || !r.pw.empty()) { dynRes = 1; break; } } return dynRes == 1; }
-  struct LinIdx { size_t asz = 0, nres = 0, ncap = 0; std::vector<int> g; std::vector<Rec::Chg> r, c; } li;   // matrix indices of the linear elements (assemble)
+  struct LinIdx { size_t asz = 0, nres = 0, ncap = 0; std::vector<int> g; std::vector<Rec::Chg> r, c; const AsmLinKernel* kern = nullptr; } li;   // matrix indices of the linear elements (assemble)
   Rec* curRec = nullptr; std::vector<Rec> recDio, recBjt, recOp, recInv, recCmp, recOta;
   void ad(int i, int j, double v) { if (i > 0 && j > 0) { size_t idx = (size_t)(i - 1) * nUnk + (j - 1); touch(idx); if (curRec) { if (recOnly) { curRec->a.push_back({(int)idx, v}); return; } curRec->a.push_back({(int)idx, v}); } else if (linRec) linRec->a.push_back({(int)idx, v}); A[idx] += v; } }
   void rhs(int i, double v) { if (i > 0) { if (curRec) { curRec->b.push_back({i - 1, v}); if (recOnly) return; } else if (linRec) linRec->b.push_back({i - 1, v}); B[i - 1] += v; } }
@@ -316,6 +323,15 @@ class Net {
     }
   }
 
+  template <class F> void asmShapeLin(F&& f) const { f(nUnk); f(nNodes); f((int)res.size()); for (const auto& r : res) { f(r.a); f(r.b); } f((int)cap.size()); for (const auto& c : cap) { f(c.a); f(c.b); f(c.q); } }
+  const AsmLinKernel* asmBindLin() const {
+#ifdef N909_ASM_HOOK
+    { std::vector<int> sh; asmShapeLin([&](int v) { sh.push_back(v); }); N909_ASM_HOOK(sh); }
+#endif
+    uint64_t h = 1469598103934665603ull; asmShapeLin([&](int v) { h = asmHash(h, v); });
+    const AsmLinKernel* k = asmFindLin(h); if (!k) return nullptr;
+    const int* s = k->shape; bool ok = true; asmShapeLin([&](int v) { ok = ok && *s == v; if (ok) ++s; }); return ok ? k : nullptr;
+  }
   template <class F> void withBypass(Rec& r, const int* nd, int n, F&& stamp) {
     if (bypassTol > 0.0 && !dcMode && gminExtra == 0.0 && opGain == 1.0 && r.valid && r.nv == n) {
       bool ok = true; for (int k = 0; k < n; ++k) if (std::fabs(V(nd[k]) - r.v[k]) >= bypassTol) { ok = false; break; }
@@ -387,10 +403,14 @@ class Net {
         for (int i = 1; i < nNodes; ++i) { const int idx = (i - 1) * n + (i - 1); touch((size_t)idx); li.g.push_back(idx); }
         for (auto& r : res) { Rec::Chg c{r.a, r.b, 0, 0, 0, 0}; fillChg(c); for (int idx : {c.iaa, c.ibb, c.iab, c.iba}) if (idx >= 0) touch((size_t)idx); li.r.push_back(c); }
         for (auto& cp : cap) { Rec::Chg c{cp.a, cp.b, cp.q, 0, 0, 0}; fillChg(c); for (int idx : {c.iaa, c.ibb, c.iab, c.iba}) if (idx >= 0) touch((size_t)idx); li.c.push_back(c); }
+        li.kern = asmBindLin();
       }
+      if (li.kern) { li.kern->stamp(*this); if (tanOn) for (const Cap& cp : cap) recordSlot(cp.q, cp.a, cp.b, cp.c); }
+      else {
       { const double gm = kGmin + gminExtra; for (int idx : li.g) A[(size_t)idx] += gm; }
       for (size_t k = 0; k < res.size(); ++k) { const Rec::Chg& c = li.r[k]; const double g = res[k].g; if (c.iaa >= 0) A[(size_t)c.iaa] += g; if (c.ibb >= 0) A[(size_t)c.ibb] += g; if (c.iab >= 0) A[(size_t)c.iab] += -g; if (c.iba >= 0) A[(size_t)c.iba] += -g; }
       for (size_t k = 0; k < cap.size(); ++k) { const Cap& cp = cap[k]; const double vNow = V(cp.a) - V(cp.b); chargeFast(li.c[k], cp.c * vNow, cp.c, vNow); }
+      }
       usedLin = true;
     }
     if (!usedLin) {
@@ -897,5 +917,7 @@ class Net {
     return true;
   }
 };
+
+#include "909NetAsm.h"
 
 }  // namespace n909
