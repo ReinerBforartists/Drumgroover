@@ -32,6 +32,7 @@ class PartNet {
     int ifSrc = -1;   // index of the NOISE interface source in net.vs (-1: block does not touch the NOISE line)
     std::vector<int> capIdx, dioIdx, bjtIdx, opIdx, invIdx;   // index of the element in the full netlist (for the state transfer)
     double hCur = 1e-6;
+    double hitDt = 0.0;   // fixed-step windows: step of this block if larger than fixedDt (0: fixedDt); steps still end at the noise knots (CircuitRunner909::kTomNoiseDt)
     Net::State st; std::vector<double> xA, xB; double hAB = 0.0; double hCurSave = 1e-6;   // window start (for the relaxation passes)
     long steps = 0, rejected = 0;
     Wave wf, wfPrev, vl;   // vl: NOISE voltage at the steps of the last run (E-03: the line voltage the block solved)
@@ -396,7 +397,7 @@ class PartNet {
       const bool masked = !b.fineMask.empty();
       while (t < t1 - 1e-13) {
         double tev = 1e9; for (size_t i = 0; i < NO; ++i) if (b.sat[i] != 0 && (!masked || b.fineMask[i])) { const double d = b.vdPrev[i], r = (b.vdPrev[i] - b.vdPrev2[i]) / std::max(b.hLast, 1e-12); if (r * d < 0.0) tev = std::min(tev, -d / r); else if (std::fabs(d) < 0.05 && std::fabs(r) >= statR) tev = 0.0; }   // masked: a stationary saturated op-amp (accent stage) is no flip candidate (statR as in the idle run)
-        double hh = (t < b.holdUntil || tev <= (fineMargin >= 0.0 ? fineMargin : eventMargin)) ? (t >= fineLateFrom && fineLateDt > 0.0 ? fineLateDt : fineEventDt) : fixedDt;   // from fineLateFrom on the event step is fineLateDt
+        double hh = (t < b.holdUntil || tev <= (fineMargin >= 0.0 ? fineMargin : eventMargin)) ? (t >= fineLateFrom && fineLateDt > 0.0 ? fineLateDt : fineEventDt) : std::max(fixedDt, b.hitDt);   // from fineLateFrom on the event step is fineLateDt
         hh = std::min(hh, std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t));
         if (!s.advance(t, hh)) { b.net.x = b.st.x; break; }
         t += hh; b.hLast = hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); b.dwf.t.push_back(t); b.dwf.v.push_back(dLoadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
@@ -408,7 +409,7 @@ class PartNet {
     b.hLast = 0.0;   // the fixed-step phase invalidates the event state (rebuilt when a quiet window follows)
     while (t < t1 - 1e-13) {
       double hh, hn;
-      if (fixedDt > 0) { hh = std::min(fixedDt, std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t)); if (!s.advance(t, hh)) { b.net.x = b.st.x; hh = 0; break; } hn = fixedDt; }
+      if (fixedDt > 0) { hh = std::min(std::max(fixedDt, b.hitDt), std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t)); if (!s.advance(t, hh)) { b.net.x = b.st.x; hh = 0; break; } hn = fixedDt; }
       else {
         hh = std::min(h, t1 - t); const bool clipped = hh < h - 1e-15; hn = hh;
         if (!s.advanceAdaptive(t, hh, hn, rtol, atol, hMin, hMax)) { fprintf(stderr, "block %s: step failed at t=%g\n", b.name.c_str(), t); hh = 0; break; }
