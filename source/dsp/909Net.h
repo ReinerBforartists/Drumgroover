@@ -28,6 +28,7 @@ namespace n909 {
 
 constexpr double kVt = 0.025852;
 constexpr double kGmin = 1e-12;
+struct DeplK { double m = -1.0, p1 = 0, p2 = 0; };   // constants of the forward branch of depl (grading m)
 
 // ---- generated kernels (909NetAsm.h, gen_asm_kernels.py): the linear part of the matrix assembly of a circuit block as straight-line
 // code, bound by the shape (nodes of the resistors and capacitors) of the block; a block without a matching kernel takes the loops below.
@@ -36,11 +37,11 @@ struct AsmLinKernel { uint64_t hash; const int* shape; void (*stamp)(Net&); void
 inline const AsmLinKernel* asmFindLin(uint64_t hash);
 inline uint64_t asmHash(uint64_t h, int v) { return (h ^ static_cast<uint32_t>(v)) * 1099511628211ull; }
 
-struct Diode { int a = 0, c = 0; double Is = 1e-14, N = 1, Rs = 0, Cjo = 0, Vj = 1, M = 0.5, Tt = 0, Bv = 1e30, Ibv = 1e-3; int q = -1; double vdLast = 0; };
+struct Diode { int a = 0, c = 0; double Is = 1e-14, N = 1, Rs = 0, Cjo = 0, Vj = 1, M = 0.5, Tt = 0, Bv = 1e30, Ibv = 1e-3; int q = -1; double vdLast = 0; double vc = 0, vcIs = -1, vcN = -1; DeplK dk; };
 struct Bjt {
   int c = 0, b = 0, e = 0, bi = 0, ci = 0; double s = 1;
   double IS = 1e-16, BF = 100, BR = 1, NF = 1, VAF = 1e30, RB = 0, RC = 0, CJC = 0, VJC = .75, MJC = .33, CJE = 0, VJE = .75, MJE = .33, NE = 1.5, ISE = 0, IKF = 1e30, TF = 0;
-  int qbe = -1, qbc = -1; double vbeLast = 0, vbcLast = 0;
+  int qbe = -1, qbc = -1; double vbeLast = 0, vbcLast = 0; double vcE = 0, vcC = 0, vcIS = -1, vcNF = -1; DeplK dkE, dkC;
   bool capSet = false; double cbe0 = 0, cbc0 = 0;   // junction capacitances at the first transient evaluation (N909_PRUNE=lincap)
 };
 struct Vsrc { std::string name; int p = 0, n = 0; double dc = 0; int br = 0; std::function<double(double)> f; double rs = 0.0; bool thv = false; };   // thv: the branch row has its diagonal in the pattern; rs: series resistance (Thevenin source: V(p) - V(n) = f(t) + rs * I_branch, the branch current leaves p through the source)
@@ -237,23 +238,23 @@ class Net {
       double e = std::exp(std::min(vd / nvt, 80.0)); i = Is * (e - 1.0) + kGmin * vd; g = Is * e / nvt + kGmin;
     } else { double e = std::exp(std::min(-(xbv + vd) / nvt, 80.0)); i = -Is * e + kGmin * vd; g = Is * e / nvt + kGmin; }
   }
-  static void dioRs(double V0, double Is, double N, double Rs, double Bv, double Ibv, double& vd, double& i, double& g) {
-    if (Rs <= 0) { vd = V0; dioJunction(V0, Is, N, Bv, Ibv, i, g); return; }
-    double v = vd; double ii, gg;
+  static void dioRs(double V0, double Is, double N, double Rs, double Bv, double Ibv, double& vd, double& i, double& g, double& ij, double& gj) {
+    if (Rs <= 0) { vd = V0; dioJunction(V0, Is, N, Bv, Ibv, i, g); ij = i; gj = g; return; }
+    double v = vd; double ii = 0, gg = 0, vAt = std::nan("");
     for (int k = 0; k < 60; ++k) {
-      dioJunction(v, Is, N, Bv, Ibv, ii, gg);
+      dioJunction(v, Is, N, Bv, Ibv, ii, gg); vAt = v;
       double f = v + ii * Rs - V0, df = 1 + gg * Rs; double dv = f / df;
       // limit step in the exponential region
       double lim = 2 * N * kVt * 3; if (dv > lim) dv = lim; if (dv < -lim) dv = -lim;
       v -= dv; if (std::fabs(dv) < 1e-12) break;
     }
-    dioJunction(v, Is, N, Bv, Ibv, ii, gg); vd = v; i = ii; g = gg / (1 + gg * Rs);
+    if (v != vAt) dioJunction(v, Is, N, Bv, Ibv, ii, gg); vd = v; i = ii; g = gg / (1 + gg * Rs); ij = ii; gj = gg;
   }
-  static void depl(double v, double cj0, double vj, double m, double& q, double& c) {
+  static void depl(double v, double cj0, double vj, double m, DeplK& k, double& q, double& c) {
     const double fc = 0.5;
     if (cj0 <= 0) { q = 0; c = 0; return; }
     if (v < fc * vj) { double t = 1 - v / vj; q = vj * cj0 / (1 - m) * (1 - std::pow(t, 1 - m)); c = cj0 / std::pow(t, m); }
-    else { double f1 = vj * (1 - std::pow(1 - fc, 1 - m)) / (1 - m), f2 = std::pow(1 - fc, 1 + m), f3 = 1 - fc * (1 + m);
+    else { if (k.m != m) { k.p1 = std::pow(1 - fc, 1 - m); k.p2 = std::pow(1 - fc, 1 + m); k.m = m; } double f1 = vj * (1 - k.p1) / (1 - m), f2 = k.p2, f3 = 1 - fc * (1 + m);
       q = cj0 * (f1 + (1 / f2) * (f3 * (v - fc * vj) + m / (2 * vj) * (v * v - fc * fc * vj * vj))); c = cj0 / f2 * (f3 + m * v / vj); }
   }
   static double pnjlim(double vnew, double vold, double vt, double vcrit) {
@@ -263,19 +264,22 @@ class Net {
     }
     return vnew;
   }
-  static void dioLim(double V0, double Is, double N, double Rs, double Bv, double Ibv, double& state, double& iLin, double& g) {
-    double vd = state, i, gg; dioRs(V0, Is, N, Rs, Bv, Ibv, vd, i, gg);
-    double nvt = N * kVt, vcrit = nvt * std::log(nvt / (1.41421356 * Is)), vl = vd;
+  static double vcritOf(double N, double Is) { const double nvt = N * kVt; return nvt * std::log(nvt / (1.41421356 * Is)); }
+  static void dioLim(double V0, double Is, double N, double Rs, double Bv, double Ibv, double vcrit, double& state, double& iLin, double& g, double* jI = nullptr, double* jG = nullptr) {
+    double vd = state, i, gg, ij, gj; dioRs(V0, Is, N, Rs, Bv, Ibv, vd, i, gg, ij, gj);
+    double nvt = N * kVt, vl = vd;
     if (Bv > 1e20 || vd > -3 * nvt) vl = pnjlim(vd, state, nvt, vcrit);
-    double il, gl; dioJunction(vl, Is, N, Bv, Ibv, il, gl); double gt = gl / (1 + gl * Rs), Vl = vl + il * Rs;
+    double il = ij, gl = gj; if (vl != vd) dioJunction(vl, Is, N, Bv, Ibv, il, gl); if (jI) { *jI = il; *jG = gl; } double gt = gl / (1 + gl * Rs), Vl = vl + il * Rs;
     iLin = il + gt * (V0 - Vl); g = gt; state = vl;
   }
-  void diodeStamp(int a, int c, double Is, double N, double Rs, double Cjo, double Vj, double M, double Tt, double Bv, double Ibv, int q, double* vdLast) {
+  void diodeStamp(Diode& d) {
+    const int a = d.a, c = d.c, q = d.q; const double Is = d.Is, N = d.N, Rs = d.Rs, Cjo = d.Cjo, Vj = d.Vj, M = d.M, Tt = d.Tt, Bv = d.Bv, Ibv = d.Ibv; double* vdLast = &d.vdLast;
     if (bjtLinearOnly) return;   // dump mode: diodes are listed separately as nonlinear devices
-    double V0 = V(a) - V(c), i, g; dioLim(V0, Is, N, Rs, Bv, Ibv, *vdLast, i, g); double vd = *vdLast;
+    if (d.vcIs != Is || d.vcN != N) { d.vc = vcritOf(N, Is); d.vcIs = Is; d.vcN = N; }
+    double V0 = V(a) - V(c), i, g, id_, gd_; dioLim(V0, Is, N, Rs, Bv, Ibv, d.vc, *vdLast, i, g, &id_, &gd_); double vd = *vdLast;
     int k[2] = {a, c}; double gg[2] = {g, -g}; nlCurrent(a, c, i, 2, k, gg);
     if (!dcMode && q >= 0) {
-      double qj, cj; depl(vd, Cjo, Vj, M, qj, cj); double id_, gd_; dioJunction(vd, Is, N, Bv, Ibv, id_, gd_);
+      double qj, cj; depl(vd, Cjo, Vj, M, d.dk, qj, cj);
       double qq = qj + Tt * id_, cc = (cj + Tt * gd_) / (1 + (gd_)*Rs);   // charge on the junction, seen through Rs (approx.)
       chargeStamp(a, c, q, qq, cc);
     }
@@ -287,8 +291,9 @@ class Net {
     if (bjtLinearOnly) return;   // dump mode: only the linear series resistors of the BJT
     int bi = t.bi, ci = t.ci, e = t.e;
     double vbe = s * (V(bi) - V(e)), vbc = s * (V(bi) - V(ci)); const double vbeAct = vbe, vbcAct = vbc;
-    double vcritE = t.NF * kVt * std::log(t.NF * kVt / (1.41421356 * t.IS)); vbe = pnjlim(vbe, t.vbeLast, t.NF * kVt, vcritE);
-    double vcritC = kVt * std::log(kVt / (1.41421356 * t.IS)); vbc = pnjlim(vbc, t.vbcLast, kVt, vcritC);
+    if (t.vcIS != t.IS || t.vcNF != t.NF) { t.vcE = t.NF * kVt * std::log(t.NF * kVt / (1.41421356 * t.IS)); t.vcC = kVt * std::log(kVt / (1.41421356 * t.IS)); t.vcIS = t.IS; t.vcNF = t.NF; }
+    vbe = pnjlim(vbe, t.vbeLast, t.NF * kVt, t.vcE);
+    vbc = pnjlim(vbc, t.vbcLast, kVt, t.vcC);
     t.vbeLast = vbe; t.vbcLast = vbc;
     double eE = std::exp(std::min(vbe / (t.NF * kVt), 80.0)), eC = std::exp(std::min(vbc / kVt, 80.0)), eL = std::exp(std::min(vbe / (t.NE * kVt), 80.0));
     double cbe = t.IS * (eE - 1) + kGmin * vbe, gbe = t.IS * eE / (t.NF * kVt) + kGmin;
@@ -320,7 +325,7 @@ class Net {
       nlCurrent(e, 0, -s * ((cc + cb) + dbe * (vbeAct - vbe) + dbc * (vbcAct - vbc)), 3, kk, g);
     }
     if (!dcMode) {
-      double qje, cje, qjc, cjc; depl(vbe, t.CJE, t.VJE, t.MJE, qje, cje); depl(vbc, t.CJC, t.VJC, t.MJC, qjc, cjc);
+      double qje, cje, qjc, cjc; depl(vbe, t.CJE, t.VJE, t.MJE, t.dkE, qje, cje); depl(vbc, t.CJC, t.VJC, t.MJC, t.dkC, qjc, cjc);
       double qbe_ = qje + t.TF * cbe, cbe_ = cje + t.TF * gbe, qbc_ = qjc, cbc_ = cjc;
       if (pruneLinCap) {   // diagnosis: charges linear in the junction voltages with the capacitances of the DC operating point
         if (!t.capSet) { t.cbe0 = cbe_; t.cbc0 = cbc_; t.capSet = true; }
@@ -455,8 +460,8 @@ class Net {
     }
 #endif
     if (bypassTol > 0.0) { if (recDio.size() != dio.size()) recDio.assign(dio.size(), Rec()); if (recBjt.size() != bjt.size()) recBjt.assign(bjt.size(), Rec()); if (recOp.size() != op.size()) recOp.assign(op.size(), Rec()); if (recInv.size() != inv.size()) recInv.assign(inv.size(), Rec()); if (recCmp.size() != cmp.size()) recCmp.assign(cmp.size(), Rec()); if (recOta.size() != ota.size()) recOta.assign(ota.size(), Rec()); }
-    if (bypassTol > 0.0) for (size_t i = 0; i < dio.size(); ++i) { Diode& d = dio[i]; const int nd[2] = {d.a, d.c}; withBypass(recDio[i], nd, 2, [&] { diodeStamp(d.a, d.c, d.Is, d.N, d.Rs, d.Cjo, d.Vj, d.M, d.Tt, d.Bv, d.Ibv, d.q, &d.vdLast); }); }
-    else for (auto& d : dio) diodeStamp(d.a, d.c, d.Is, d.N, d.Rs, d.Cjo, d.Vj, d.M, d.Tt, d.Bv, d.Ibv, d.q, &d.vdLast);
+    if (bypassTol > 0.0) for (size_t i = 0; i < dio.size(); ++i) { Diode& d = dio[i]; const int nd[2] = {d.a, d.c}; withBypass(recDio[i], nd, 2, [&] { diodeStamp(d); }); }
+    else for (auto& d : dio) diodeStamp(d);
 #ifdef N909_PROFILE
     lap(profDio);
 #endif
@@ -539,7 +544,7 @@ class Net {
     if (!m.st) chargeStamp(m.n1, 0, m.qc, paraC1 * C1 * V(m.n1), paraC1 * C1);   // paraC1: test hook, only the charge (GM, R1, IMAX keep the C1 of the model)
     // clamp diodes: n1 -> (VCC - HEAD), (VEE + HEAD) -> n1
     for (int hi = 0; hi < (pruneLin || pruneNl ? 0 : 2); ++hi) {
-      double Vt_ = hi ? V(m.n1) - V(m.vcc) + HEAD : V(m.vee) + HEAD - V(m.n1); if (clampSkipV < 0.0 && Vt_ < clampSkipV) continue; double i, g; dioLim(Vt_, 1e-20, 1, 1.0, 1e30, 1e-3, vdState[(const void*)((char*)&m + hi)], i, g);
+      double Vt_ = hi ? V(m.n1) - V(m.vcc) + HEAD : V(m.vee) + HEAD - V(m.n1); if (clampSkipV < 0.0 && Vt_ < clampSkipV) continue; static const double vc20 = vcritOf(1, 1e-20); double i, g; dioLim(Vt_, 1e-20, 1, 1.0, 1e30, 1e-3, vc20, vdState[(const void*)((char*)&m + hi)], i, g);
       if (hi) { int k[2] = {m.n1, m.vcc}; double gg[2] = {g, -g}; nlCurrent(m.n1, m.vcc, i, 2, k, gg); }
       else { int k[2] = {m.vee, m.n1}; double gg[2] = {g, -g}; nlCurrent(m.vee, m.n1, i, 2, k, gg); }
     }
@@ -582,7 +587,7 @@ class Net {
     chargeStamp(m.out, m.vss, m.qout, paraInv * 5e-12 * (V(m.out) - V(m.vss)), paraInv * 5e-12); }
     if (bjtLinearOnly) return;
     for (int hi = 0; hi < 2; ++hi) {        // clamp diodes in->vdd, vss->in (Is 1e-14, Rs 10)
-      double Vt_ = hi ? V(m.in) - V(m.vdd) : V(m.vss) - V(m.in); auto key = (const void*)((char*)&m + hi); double i, g; dioLim(Vt_, 1e-14, 1, 10.0, 1e30, 1e-3, vdState[key], i, g);
+      double Vt_ = hi ? V(m.in) - V(m.vdd) : V(m.vss) - V(m.in); auto key = (const void*)((char*)&m + hi); static const double vc14 = vcritOf(1, 1e-14); double i, g; dioLim(Vt_, 1e-14, 1, 10.0, 1e30, 1e-3, vc14, vdState[key], i, g);
       if (hi) { int k[2] = {m.in, m.vdd}; double gg[2] = {g, -g}; nlCurrent(m.in, m.vdd, i, 2, k, gg); }
       else { int k[2] = {m.vss, m.in}; double gg[2] = {g, -g}; nlCurrent(m.vss, m.in, i, 2, k, gg); }
     }
@@ -606,7 +611,7 @@ class Net {
     double g[5] = {(GB + GC) * th, -GB * th, -GC * th, ictl * dth, -ictl * dth};
     nlCurrent(m.vee, m.out, iout, 5, kk, g);
     for (int hi = 0; hi < 2; ++hi) {        // output compliance clamps (Is 1e-14, Rs 5), offset 1.7 V
-      double Vt_ = hi ? V(m.out) - V(m.vcc) + 1.7 : V(m.vee) + 1.7 - V(m.out); auto key = (const void*)((char*)&m + hi); double i, gq; dioLim(Vt_, 1e-14, 1, 5.0, 1e30, 1e-3, vdState[key], i, gq);
+      double Vt_ = hi ? V(m.out) - V(m.vcc) + 1.7 : V(m.vee) + 1.7 - V(m.out); auto key = (const void*)((char*)&m + hi); static const double vc14 = vcritOf(1, 1e-14); double i, gq; dioLim(Vt_, 1e-14, 1, 5.0, 1e30, 1e-3, vc14, vdState[key], i, gq);
       if (hi) { int kq[2] = {m.out, m.vcc}; double gg[2] = {gq, -gq}; nlCurrent(m.out, m.vcc, i, 2, kq, gg); }
       else { int kq[2] = {m.vee, m.out}; double gg[2] = {gq, -gq}; nlCurrent(m.vee, m.out, i, 2, kq, gg); }
     }
