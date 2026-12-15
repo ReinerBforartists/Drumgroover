@@ -1,5 +1,5 @@
 // Generic transient circuit engine for the TR-909 (Nava) voice netlists exported by export_net.py.
-// MNA, Newton iteration, BDF2 (first step backward Euler; trapezoidal rule after Net::trapFrom: the block of a played SD). Primitives: R, C, diode (series R, junction charge), Gummel-Poon BJT
+// MNA, Newton iteration, BDF2 (first step backward Euler; trapezoidal rule after Net::trapFrom: the played block of an SD, MT or HT hit). Primitives: R, C, diode (series R, junction charge), Gummel-Poon BJT
 // (RB, RC, depletion and diffusion charge), ideal voltage sources. Macro models mirror the NGSpice subcircuits of nava_models.inc:
 // M5218_V1, CD4069UB_INV, AN6912_CMP, BA6110_OTA_N.
 #pragma once
@@ -190,7 +190,7 @@ class Net {
   }
   void conduct(int a, int b, double g) { ad(a, a, g); ad(b, b, g); ad(a, b, -g); ad(b, a, -g); }
   // charge element between nodes a,b: q(v) with c = dq/dv at the present iterate
-  // Trapezoidal rule instead of BDF2 for the steps that end after trapFrom (the block of a played SD, CircuitRunner909; 1e30: off). Its smaller phase error keeps the SD oscillators in tune with the coarser step stages.
+  // Trapezoidal rule instead of BDF2 for the steps that end after trapFrom (the played block of an SD, MT or HT hit, CircuitRunner909; 1e30: off). Its smaller phase error keeps the oscillators in tune with the coarser step stages.
   // The companion current is i = 2 (q - q1) / h - iq, iq the current of every charge at the last accepted step (recorded while trapFrom is set; without it, or after a halved step, the step is BDF2 / backward Euler).
   double trapFrom = 1e30; bool trapStep = false; std::vector<double> iq, q2Old;
   void recordCurrents() {   // after an accepted step, before the history moves (q1: charges of the step before, q2Old: of the one before that)
