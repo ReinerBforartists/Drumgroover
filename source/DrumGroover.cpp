@@ -796,9 +796,20 @@ nlohmann::json CustomParamsToJson909(const dgg::CachedVoice909& v)
   }
   return j;
 }
+// A circuit pot of a voice moved during a knob drag: its pot state, until the preview sample of it has been requested (ServiceKnobPreview909).
+std::atomic<bool> gPotDirty909[static_cast<int>(dgg::Voice909::kCount)];
+std::atomic<uint64_t> gPotDirtyParams909[static_cast<int>(dgg::Voice909::kCount)];
 void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val)
 {
-  if (v.SetPot(p, val)) return;   // a circuit pot: part of the set key
+  if (v.SetPot(p, val))   // a circuit pot: part of the set key
+  {
+    if (dgg::KnobEditing909().load(std::memory_order_relaxed))
+    {
+      const int i = static_cast<int>(v.voice());
+      gPotDirtyParams909[i].store(v.Params(), std::memory_order_relaxed); gPotDirty909[i].store(true, std::memory_order_release);
+    }
+    return;
+  }
   if (p == "pitchRatio") v.pitchRatio = val;
 }
 // Editing state of the 909 circuit pots: while a knob is being moved, a hit that finds no baked set triggers the one preview sample of its voice (Enqueue909Preview); the release bakes the cache sets (HandleCommitVoiceParam).
@@ -813,9 +824,29 @@ bool DragActive909()
   if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kDragWatchdogMs) return true;
   gDragging909.store(false, std::memory_order_relaxed); return false;
 }
+constexpr const char* kPreview909Label = "909 preview";   // baker label of the temporary sample of a knob drag: the status line shows it as a preview, not as the cache bake
 void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Release909Preview(dgg::Voice909 voice);
 void Clear909PreviewFiles();
+// The knob rests (no edit for kRestMs): the preview sample of its pot state is requested now, for the kind of hit the voice played last, so it is ready (or being rendered) when the next hit comes.
+// A voice that has not been hit yet has no kind of hit to render and waits for its first hit.
+void ServiceKnobPreview909()
+{
+  constexpr int64_t kRestMs = 150;
+  if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kRestMs) return;
+  for (int i = 0; i < static_cast<int>(dgg::Voice909::kCount); ++i)
+  {
+    if (!gPotDirty909[i].exchange(false, std::memory_order_acquire)) continue;
+    const dgg::Voice909 voice = static_cast<dgg::Voice909>(i);
+    if (!DragActive909() || dgg::IsPcmVoice909(voice)) continue;   // released meanwhile (the cache sets of the final state follow), or a voice that is computed live
+    const dgg::LastHit909& lh = dgg::LastHitOf909(voice);
+    const int code = lh.accentCode.load(std::memory_order_relaxed);
+    if (code < 0) continue;
+    dgg::SetKey909 k; k.voice = voice; k.params = gPotDirtyParams909[i].load(std::memory_order_relaxed); k.accentCode = code;
+    k.noise = static_cast<dgg::NoisePath909>(lh.noise.load(std::memory_order_relaxed)); k.sampleRateHz = lh.sampleRateHz.load(std::memory_order_relaxed);
+    Enqueue909Preview(k);
+  }
+}
 void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete);
 void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
 void Set909RimParam(dgg::RimLiveVoice909& v, const std::string& p, double val)
@@ -1441,11 +1472,14 @@ void DrumGroover::OnIdle()
       }
       sLastPending = snap.pendingJobs;
     }
+    // Only the temporary sample of a knob drag is running: that is a preview render, not a cache bake (no bar, no "Initializing cache", the baker counts as idle for the dialog).
+    const bool previewOnly = snap.active && !snap.labels.empty()
+      && std::all_of(snap.labels.begin(), snap.labels.end(), [](const std::string& l) { return l == kPreview909Label; });
     const nlohmann::json progress = {
-      {"active", snap.active}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
-      {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
+      {"active", snap.active && !previewOnly}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
+      {"pendingJobs", previewOnly ? 0 : snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", previewOnly ? std::vector<std::string>{} : snap.labels},
       {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
-      {"firstRun", gFirstRunBake.load()}, {"preview", false}
+      {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly}
     };
     static nlohmann::json sLastProgress;
     static auto sLastProgressSend = std::chrono::steady_clock::time_point{};
@@ -3504,6 +3538,7 @@ std::mutex gPreview909Mutex;
 uint64_t gPreview909Params[static_cast<int>(dgg::Voice909::kCount)] = {};
 bool gPreview909Has[static_cast<int>(dgg::Voice909::kCount)] = {};
 bool gPreview909Released[static_cast<int>(dgg::Voice909::kCount)] = {};
+std::atomic<unsigned> gPreview909Gen[static_cast<int>(dgg::Voice909::kCount)];
 std::string Preview909BaseName(dgg::Voice909 v) { return std::string("909tmp_") + dgg::VoiceName909(v); }
 void Release909Preview(dgg::Voice909 voice)
 {
@@ -3529,13 +3564,14 @@ void Enqueue909Preview(const dgg::SetKey909& key)
     std::error_code ec; std::filesystem::remove(VariantFilePath(Preview909BaseName(key.voice), 1), ec);
     gPreview909Params[v] = key.params; gPreview909Has[v] = true; gPreview909Released[v] = false;
   }
+  const unsigned ownGen = gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed) + 1;   // a preview job of this voice that still runs for an older pot state stops (BakeScope below)
   const unsigned abortGen = dgg::BakeAbortCounter().load();
-  dgg::VariantPoolBaker808::Instance().Enqueue("909", [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
+  dgg::VariantPoolBaker808::Instance().Enqueue(kPreview909Label, [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
     {
       std::lock_guard<std::mutex> lock(gPreview909Mutex);
       if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) { report(1, 1); return; }   // the knob moved on while this job waited: nothing to bake
     }
-    const dgg::BakeScope bakeScope(abortGen);
+    const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
     thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });
     std::vector<float> tap; dgg::BakeResult909 res = dgg::BakeResult909::RunFailed;
     if (!dgg::BakeAborted()) res = dgg::BakeVariant909(key, 1, runner, tap);
@@ -3954,6 +3990,7 @@ void DrumGroover::EnqueueCrashVariantBake(int poolIndex, bool rebakeAll, int acc
 
 void DrumGroover::DrainCacheMisses()
 {
+  ServiceKnobPreview909();
   dgg::SetKey909 miss909;   // sets that a TR-909 hit found missing (the 909 drag state is separate from the guard below)
   while (dgg::MissQueue909::Instance().Pop(miss909))
   {

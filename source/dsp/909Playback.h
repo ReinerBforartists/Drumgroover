@@ -83,6 +83,10 @@ private:
   SetKey909 mItems[kSize]; std::atomic<unsigned> mHead{0}, mTail{0};
 };
 
+// The accent code, noise path and rate of the last hit of each voice (written by the audio thread): the knob drag renders its preview sample for that kind of hit as soon as the knob rests, not only at the next hit.
+struct LastHit909 { std::atomic<int> accentCode{-1}, noise{0}, sampleRateHz{0}; };
+inline LastHit909& LastHitOf909(Voice909 v) { static LastHit909 a[static_cast<int>(Voice909::kCount)]; return a[static_cast<int>(v)]; }
+
 // The preview sample of a knob drag (not part of the cache): one per voice, the sound of the pot state the knob is at, played by every hit of that pot state until another preview sample replaces it.
 // It is baked in the background while the knob moves (one hit) and is independent of the cache sets, which are baked after the release.
 class PreviewSample909
@@ -125,6 +129,7 @@ public:
     EndHit(); mAge = 0; mFadeIn = false; mFadeOutFrom = -1;
     SetKey909 k; k.voice = mVoice; k.params = Params(); k.noise = mNoise; k.sampleRateHz = static_cast<int>(std::lround(mSampleRate));
     k.accentCode = CodeForVelocity909(mVoice, velocity01);
+    { LastHit909& lh = LastHitOf909(mVoice); lh.accentCode.store(k.accentCode, std::memory_order_relaxed); lh.noise.store(static_cast<int>(k.noise), std::memory_order_relaxed); lh.sampleRateHz.store(k.sampleRateHz, std::memory_order_relaxed); }
     if (IsPcmVoice909(mVoice))   // hi-hats, crash, ride: computed live by a source of the bank, no cache (falls back to the cache path while the bank is not ready or all its sources are busy)
     {
       mRate = std::clamp(pitchRatio * basePitch, 0.25, 4.0); mPos = 0; mFrac = 0.0;
