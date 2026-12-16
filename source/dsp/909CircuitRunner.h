@@ -107,6 +107,9 @@ public:
   static constexpr double kFineDt = 2e-8, kFineWidth = 2e-5;
   // SD-04: from 1 ms after the trigger the fine event step around comparator flips is coarser for SD / LT / MT / HT (the 20 ns steps are 42 % of the steps of the SD hit): window errors against NGSpice (accents 4.064 / 0.8 V) equal to or within 0.4 dB of 20 ns, oscillator frequency error against NGSpice 2.5-6.9e-5 instead of 5.9-12.9e-5 (SD); hit time SD -40 %, LT -27 %, MT -27 %, HT -34 %; BD: no effect on time, unchanged
   static constexpr double kFineLateFromT = 1e-3;
+  // Step ladder in the fine event window (PartNet::fineRatio): HT only. Against the constant fine step the played block takes 42 % fewer steps and 31 % fewer Newton iterations (hit -5 %, 7 of 7 pairs faster); against NGSpice P all cells improve or stay (0.8 V 200-350 ms -33.6 -> -38.8 dB, Tune / Decay extremes <= -37.0 dB). MT, LT and SD are slower with it (+8...+22 %: the evaluations at the flips stay, the remaining steps cost more).
+  static constexpr double kHtFineRatio = 0.1;
+  static double FineRatio(Voice909 v) { return v == Voice909::Ht ? kHtFineRatio : 0.0; }
   static double FineLateDt(Voice909 v) { switch (v) { case Voice909::Sd: return 1e-7; case Voice909::Lt: return 7e-8; case Voice909::Mt: return 1e-7; case Voice909::Ht: return 7e-8; default: return 0.0; } }
   // HC: staircase of the base step: 1 us (kHcDt) to 20 ms after the trigger, 2.5 us to 100 ms, 5 us (one step per noise knot) after. The HC has no oscillator and its comparators switch last at 32 ms. Against the converged
   // NGSpice reference (0.8 / 4.064 V, seed 1) all windows <= -36.8 dB, octave band levels within 0.5 dB.
@@ -351,7 +354,7 @@ private:
   {
     net.bypassTol = kBypassTolBase; net.fixedDt = dt_; net.maxIt = 6; net.ifRel = 1e-6; net.bpOrigin = 0.0; net.bpStep = 0.0; net.kfDt = 0.0; net.kfWidth = 0.0;
     net.quietUntil = -1.0; net.eventHMax = 3e-6; net.eventMargin = 20e-6; net.eventHold = 12e-6; net.quietH = 60e-6; net.qaRtol = 0.0; net.qaAtol = 1e-5; net.qaHmax = 1e-4; net.statR = 0.0; net.freezeIdle = false;
-    net.fineEventDt = 0.0; net.fineMargin = -1.0; net.fineHold = -1.0; net.fineNodes.clear(); net.afterWindow = nullptr; net.recordFrom = -1.0;
+    net.fineEventDt = 0.0; net.fineRatio = 0.0; net.fineMargin = -1.0; net.fineHold = -1.0; net.fineNodes.clear(); net.afterWindow = nullptr; net.recordFrom = -1.0;
     net.bpEnd = 1e30; net.tailFrom = 1e30; net.tailDt = 0.0; net.tailEvHMax = 0.0; net.tailKnotsFrom = 1e30; net.quietKnotCap = false; net.quietKnotCapFrom = 0.0; net.qkDt = 0.0; net.qkWidth = 0.0; net.quietEvDt = 0.0;
     net.kfTailFrom = 1e30; net.kfTailDt = 0.0; net.kfTailWidth = -1.0; net.freezeHit = false; net.tanOn = false; net.tanAdd = false; net.tanCutAbs = 1e30; net.tanNoise = nullptr; net.fineLateFrom = 1e30; net.fineLateDt = 0.0;
     for (auto& bp : net.blocks) { bp->passive = false; bp->frozenIdle = false; bp->liveHit = false; bp->fineEvents = false; bp->hitDt = 0.0; bp->net.clampSkipV = -1.0; bp->net.trapFrom = 1e30; bp->net.trapStep = false; bp->net.iq.clear(); }
@@ -410,6 +413,7 @@ private:
       for (auto& bp : net.blocks) bp->fineEvents = net.fineEventDt > 0.0 && !bp->passive;
       if (tomHit && kn >= 0) net.blocks[static_cast<size_t>(kn)]->hitDt = kTomNoiseDt;
       if ((v == Voice909::Sd || v == Voice909::Mt || v == Voice909::Ht) && own >= 0) net.blocks[static_cast<size_t>(own)]->net.trapFrom = t0 - kSdTrapLead; }
+    net.fineRatio = FineRatio(v); if (const char* fr = std::getenv("DGG_FINERATIO")) net.fineRatio = std::atof(fr);   // test hook: other ladder ratio, 0 = constant fine step
     net.fineLateFrom = t0 + kFineLateFromT; net.fineLateDt = FineLateDt(v);   // from kFineLateFromT after the trigger the fine event step is FineLateDt(v) instead of kFineDt (0: unchanged)
     net.freezeIdle = std::getenv("DGG_PART_FREEZE") ? std::atoi(std::getenv("DGG_PART_FREEZE")) != 0 : !idleOld;   // test hook (E-02): the blocks of the other voices rest during the idle run before the trigger
     const double tEndHit = t0 + static_cast<double>(nOut) * ts + 2e-4 + fMargin; const bool runOk = v == Voice909::Hc ? RunHcStaged(net, t0, tEndHit) : RunHit(net, t0, tEndHit, v == Voice909::Sd || v == Voice909::Bd); net.quietUntil = -1.0;
