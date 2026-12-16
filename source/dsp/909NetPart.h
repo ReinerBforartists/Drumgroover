@@ -16,6 +16,9 @@
 
 namespace n909 {
 
+inline bool partDbgEnv() { static const bool on = std::getenv("PART_DBG") != nullptr; return on; }   // read once (it sat in the relaxation loop: getenv per window, pass and interface)
+inline bool partStatsEnv() { static const bool on = std::getenv("DGG_PART_STATS") != nullptr; return on; }
+
 class PartNet {
  public:
   struct Wave {   // piecewise-linear current waveform of one block (current drawn from the NOISE line)
@@ -370,7 +373,7 @@ class PartNet {
       while (t < t1 - 1e-13) {
         double tev = 1e9, tevP = 1e9; for (size_t i = 0; i < NO; ++i) if (b.sat[i] != 0) { const double d = b.vdPrev[i], r = (b.vdPrev[i] - b.vdPrev2[i]) / std::max(b.hLast, 1e-12); if (r * d < 0.0) { tev = std::min(tev, -d / r); tevP = std::min(tevP, -d / r); } else if (std::fabs(d) < 0.05 && std::fabs(r) >= statR) tev = 0.0; }
         const bool nearEv = t < b.holdUntil || tev <= eventMargin;
-        if (std::getenv("DGG_PART_STATS")) { if (b.predBy.size() != NO) { b.predBy.assign(NO, 0); b.statBy.assign(NO, 0); }
+        if (partStatsEnv()) { if (b.predBy.size() != NO) { b.predBy.assign(NO, 0); b.statBy.assign(NO, 0); }
           if (t < b.holdUntil) ++b.nHold; else if (tev <= eventMargin) { ++b.nPred; for (size_t i = 0; i < NO; ++i) if (b.sat[i] != 0) { const double d = b.vdPrev[i], r = (b.vdPrev[i] - b.vdPrev2[i]) / std::max(b.hLast, 1e-12); if (r * d < 0.0 && -d / r <= eventMargin) ++b.predBy[i]; else if (!(r * d < 0.0) && std::fabs(d) < 0.05) ++b.statBy[i]; } } }
         const bool idleQa = qaRtol > 0.0 && quietUntil > 0.0 && t1 <= quietUntil + 1e-12;   // error-controlled steps only in the idle run, not in the event-controlled blocks during the hit
         double hh = nearEv ? fixedDt : std::min(idleQa ? qaHmax : eventHMax, std::max(fixedDt, 0.5 * (tev - eventMargin))); if (quietKnotCap && t >= quietKnotCapFrom - 1e-13) hh = std::min(hh, quietCap(t)); if (quietEvDt > 0.0 && t >= tailFrom - 1e-13) { if (t < b.holdUntil || tevP <= eventMargin) hh = std::min(hh, quietEvDt); if (b.hLast > 0.0) hh = std::min(hh, 2.0 * b.hLast); }
@@ -503,7 +506,7 @@ class PartNet {
     for (; it < maxIt; ++it) {
       for (int i : order) { if (it > 0 && blocks[i]->passive) continue; if (it > 0) restoreWindowStart(*blocks[i]); runBlock(*blocks[i], t0, t1);
         for (size_t g = 0; g < ifaces.size(); ++g) if (ifaces[g].owner == i && blocks[i]->ifNode[g] >= 0) { const Wave& nw = blocks[i]->ifW[g]; double lo = 1e30, hi = -1e30, mv = 0.0; for (size_t k = 0; k < nw.t.size(); ++k) { lo = std::min(lo, nw.v[k]); hi = std::max(hi, nw.v[k]); mv = std::max(mv, std::fabs(nw.v[k] - ifaces[g].V.at(nw.t[k]))); }
-          ifVMis = std::max(ifVMis, mv - ifTolV - ifRelV * (hi - lo)); if (std::getenv("PART_DBG") && windows % 300 == 5) fprintf(stderr, "  owner of iface %zu: dV %.3g swing %.3g\n", g, mv, hi - lo); ifaces[g].V = nw; } }
+          ifVMis = std::max(ifVMis, mv - ifTolV - ifRelV * (hi - lo)); if (partDbgEnv() && windows % 300 == 5) fprintf(stderr, "  owner of iface %zu: dV %.3g swing %.3g\n", g, mv, hi - lo); ifaces[g].V = nw; } }
       ++passes;
       std::vector<double> tg; for (auto& b : blocks) tg.insert(tg.end(), b->wf.t.begin(), b->wf.t.end());
       std::sort(tg.begin(), tg.end()); tg.erase(std::unique(tg.begin(), tg.end(), [](double a, double b) { return b - a < 1e-15; }), tg.end());
@@ -522,7 +525,7 @@ class PartNet {
       bool ifOk = ifVMis <= 0.0; const double dbgV = ifVMis; ifVMis = 0.0;   // secondary interfaces: summed load current of the non-owner blocks (this pass) against the one the owner used
       for (size_t g = 0; g < ifaces.size(); ++g) { Iface& f = ifaces[g]; Wave In; In.t = tg; In.v.assign(tg.size(), 0.0); double mI = 0.0, sI = 0.0;
         for (size_t k = 0; k < tg.size(); ++k) { double sum = 0.0; for (int i = 0; i < nb; ++i) if (i != f.owner && blocks[i]->ifNode[g] >= 0) sum += blocks[i]->ifW[g].at(tg[k]); In.v[k] = sum; mI = std::max(mI, std::fabs(sum - f.I.at(tg[k]))); sI = std::max(sI, std::fabs(sum)); }
-        if (mI > ifTolI + ifRelI * sI) ifOk = false; if (std::getenv("PART_DBG") && windows % 300 == 5) fprintf(stderr, "win %ld pass %d iface %zu: Vexcess %.3g  dI %.3g (|I| %.3g)  noise mism %.3g\n", windows, it, g, dbgV, mI, sI, mism); f.I = In; }
+        if (mI > ifTolI + ifRelI * sI) ifOk = false; if (partDbgEnv() && windows % 300 == 5) fprintf(stderr, "win %ld pass %d iface %zu: Vexcess %.3g  dI %.3g (|I| %.3g)  noise mism %.3g\n", windows, it, g, dbgV, mI, sI, mism); f.I = In; }
       if (mism <= ifTol + ifRel * (vHi - vLo) && ifOk) { conv = true; ++it; break; }   // absolute tolerance while the line is quiet (idle), relative to the swing of the noise while a hit drives it
       vPrevUsed = vUsed; iPrevSum = iSum; havePrev = true; vUse = vNew; vAnalytic = false;
     }

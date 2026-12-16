@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#ifdef N909_PROFILE
+#include <intrin.h>
+#endif
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -171,7 +174,16 @@ class Net {
   // ---- device bypass (off by default: bypassTol 0): the stamp of a nonlinear device (diode, BJT, macro) is recorded; while its terminal voltages stay within bypassTol of the voltages of the recorded evaluation the record is replayed instead of
   // evaluating the device again (SPICE 'bypass'). The linearisation of the old point is stamped (error second order in the voltage change); the charge elements are re-stamped from the recorded (q, c, v) with the present voltages and the
   // present step coefficients / charge history, so the integration stays consistent. Only in transient mode without homotopy (gminExtra 0, opGain 1).
-  struct Rec { std::vector<std::pair<int, double>> a, b; struct Chg { int a, b, slot; double q0, c0, v0; int iaa = -1, ibb = -1, iab = -1, iba = -1, ra = -1, rb = -1; };  /* iaa..iba: matrix indices of the four conductance entries, ra / rb: right-hand-side rows (-1: ground node); set by fillChg */ std::vector<Chg> c; double v[8] = {0}; int nv = 0; bool valid = false; };
+  // recorded stamp entries: push_back is inline (the std::vector one was a call with a reallocation path, 9-12 % of a hit in the sampling profile)
+  struct RecVec { std::vector<std::pair<int, double>> buf; size_t n = 0;
+    void push_back(const std::pair<int, double>& v) { if (n == buf.size()) buf.resize(n < 8 ? 8 : n * 2); buf[n++] = v; }
+    void clear() { n = 0; } size_t size() const { return n; } bool empty() const { return n == 0; }
+    void resize(size_t k) { if (k > buf.size()) buf.resize(k); n = k; }
+    std::pair<int, double>& operator[](size_t i) { return buf[i]; } const std::pair<int, double>& operator[](size_t i) const { return buf[i]; }
+    std::pair<int, double>* begin() { return buf.data(); } std::pair<int, double>* end() { return buf.data() + n; }
+    const std::pair<int, double>* begin() const { return buf.data(); } const std::pair<int, double>* end() const { return buf.data() + n; }
+    std::pair<int, double>& back() { return buf[n - 1]; } };
+  struct Rec { RecVec a, b; struct Chg { int a, b, slot; double q0, c0, v0; int iaa = -1, ibb = -1, iab = -1, iba = -1, ra = -1, rb = -1; };  /* iaa..iba: matrix indices of the four conductance entries, ra / rb: right-hand-side rows (-1: ground node); set by fillChg */ std::vector<Chg> c; double v[8] = {0}; int nv = 0; bool valid = false; };
   double bypassTol = 0.0; long long nBypassed = 0, nEvaluated = 0; bool compactRec = false, recOnly = false, replayOrder = std::getenv("N909_REPLAYORDER") != nullptr;   // recOnly: a device evaluation only records its stamp, the replay writes it (same summation order for evaluated and replayed devices; needed by the partial refactorisation)
   // partial refactorisation (needs bypassTol > 0): the columns of A that a re-evaluated device changed are marked; only the LU columns that depend on a marked column (their own or one in their U pattern) are recomputed
   std::vector<double> Alast; bool partialLU = false; std::vector<char> colDirty, dirtyK; long nPartialLU = 0, nColsRefactored = 0, nColsTotal = 0;
@@ -208,8 +220,9 @@ class Net {
   }
   void fillChg(Rec::Chg& c) const { const int n = nUnk; if (c.a > 0) { c.iaa = (c.a - 1) * n + (c.a - 1); c.ra = c.a - 1; } if (c.b > 0) { c.ibb = (c.b - 1) * n + (c.b - 1); c.rb = c.b - 1; } if (c.a > 0 && c.b > 0) { c.iab = (c.a - 1) * n + (c.b - 1); c.iba = (c.b - 1) * n + (c.a - 1); } }
   // chargeStampAt for the case without recording (curRec / linRec null): the same operations in the same order (bit-identical), matrix indices precomputed; the entries are touched already (the recording evaluation or the first linear assembly stamped them).
+  bool coefHold = false;   // set during assemble(): the step coefficients cannot change inside one assembly, so the key comparison of stepCoefs is done once
   void chargeFast(const Rec::Chg& c, double q0, double c0, double v0) {
-    double a0, a1, a2; stepCoefs(a0, a1, a2);
+    double a0, a1, a2; if (coefHold) { a0 = cA0; a1 = cA1; a2 = cA2; } else stepCoefs(a0, a1, a2);
     const double g = a0 * c0 / dt; double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[c.slot] + a2 * q2[c.slot]) / dt; if (trapStep) ieq -= iq[(size_t)c.slot];
     if (c.iaa >= 0) A[(size_t)c.iaa] += g; if (c.ibb >= 0) A[(size_t)c.ibb] += g; if (c.iab >= 0) A[(size_t)c.iab] += -g; if (c.iba >= 0) A[(size_t)c.iba] += -g;
     if (c.ra >= 0) B[(size_t)c.ra] += -ieq; if (c.rb >= 0) B[(size_t)c.rb] += ieq;
@@ -223,7 +236,7 @@ class Net {
     else chargeStampAt(a, b, slot, q0, c0, vNow);
   }
   void chargeStampAt(int a, int b, int slot, double q0, double c0, double v0) {
-    double a0, a1, a2; stepCoefs(a0, a1, a2);   // variable-step BDF2 (r = h / h_prev; r = 1 gives 1.5, -2, 0.5): after a halved step the history is not equally spaced
+    double a0, a1, a2; if (coefHold) { a0 = cA0; a1 = cA1; a2 = cA2; } else stepCoefs(a0, a1, a2);   // variable-step BDF2 (r = h / h_prev; r = 1 gives 1.5, -2, 0.5): after a halved step the history is not equally spaced
     double g = a0 * c0 / dt; double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[slot] + a2 * q2[slot]) / dt; if (trapStep) ieq -= iq[(size_t)slot];
     conduct(a, b, g); rhs(a, -ieq); rhs(b, ieq);
     qNow[slot] = q0; if (tanOn) recordSlot(slot, a, b, c0);
@@ -345,19 +358,25 @@ class Net {
     const int* s = k->shape; bool ok = true; asmShapeLin([&](int v) { ok = ok && *s == v; if (ok) ++s; }); return ok ? k : nullptr;
   }
   template <class F> void withBypass(Rec& r, const int* nd, int n, F&& stamp) {
+#ifdef N909_PROFILE
+    struct PE { Net* s; int c, it; unsigned long long t0; int kind; ~PE() { const unsigned long long d = __rdtsc() - t0; s->profCT[c][it][kind] += d; ++s->profCN[c][it][kind]; } } pe{this, profCls, newtonIt < 3 ? newtonIt : 3, __rdtsc(), 0};
+#endif
     if (bypassTol > 0.0 && !dcMode && gminExtra == 0.0 && opGain == 1.0 && r.valid && r.nv == n) {
       bool ok = true; for (int k = 0; k < n; ++k) if (std::fabs(V(nd[k]) - r.v[k]) >= bypassTol) { ok = false; break; }
       if (ok) {
         for (const auto& e : r.a) A[(size_t)e.first] += e.second;
         for (const auto& e : r.b) B[(size_t)e.first] += e.second;
         for (const auto& c : r.c) { const double vn = V(c.a) - V(c.b); chargeFast(c, c.q0 + c.c0 * (vn - c.v0), c.c0, vn); }
+#ifdef N909_PROFILE
+        pe.kind = 1;
+#endif
         ++nBypassed; return;
       }
     }
     ++nEvaluated; r.a.clear(); r.b.clear(); r.c.clear(); recOnly = partialLU || replayOrder; curRec = &r; stamp(); curRec = nullptr; recOnly = false;
     if (partialLU) { if ((int)colDirty.size() != nUnk) colDirty.assign(nUnk, 0); for (const auto& e : r.a) colDirty[(size_t)(e.first % nUnk)] = 1; for (const auto& c : r.c) { if (c.a > 0) colDirty[(size_t)(c.a - 1)] = 1; if (c.b > 0) colDirty[(size_t)(c.b - 1)] = 1; } }   // the charge elements of the device (conductance a0 c / dt of its junction capacitances) are stamped outside the recorded list
     if (compactRec) {   // entries of the same matrix / right-hand-side position are summed once (a replay then writes every position once; the sum differs from the sequential adds only in rounding)
-      auto compact = [](std::vector<std::pair<int, double>>& v) { if (v.size() < 2) return; std::stable_sort(v.begin(), v.end(), [](const std::pair<int, double>& a, const std::pair<int, double>& b) { return a.first < b.first; });
+      auto compact = [](RecVec& v) { if (v.size() < 2) return; std::stable_sort(v.begin(), v.end(), [](const std::pair<int, double>& a, const std::pair<int, double>& b) { return a.first < b.first; });
         size_t w = 0; for (size_t i = 0; i < v.size(); ++i) { if (w > 0 && v[w - 1].first == v[i].first) v[w - 1].second += v[i].second; else v[w++] = v[i]; } v.resize(w); };
       compact(r.a); compact(r.b);
     }
@@ -373,6 +392,7 @@ class Net {
     // bypass: the matrix of this assembly equals the factored one when no device was evaluated and the step coefficients are the same
   void assemble(double tNow) {
     const long long evalBefore = nEvaluated;
+    { double h0, h1, h2; stepCoefs(h0, h1, h2); } coefHold = true;
 #ifdef N909_PROFILE
     const auto tpA0 = std::chrono::steady_clock::now();
 #endif
@@ -460,10 +480,16 @@ class Net {
     }
 #endif
     if (bypassTol > 0.0) { if (recDio.size() != dio.size()) recDio.assign(dio.size(), Rec()); if (recBjt.size() != bjt.size()) recBjt.assign(bjt.size(), Rec()); if (recOp.size() != op.size()) recOp.assign(op.size(), Rec()); if (recInv.size() != inv.size()) recInv.assign(inv.size(), Rec()); if (recCmp.size() != cmp.size()) recCmp.assign(cmp.size(), Rec()); if (recOta.size() != ota.size()) recOta.assign(ota.size(), Rec()); }
+#ifdef N909_PROFILE
+    profCls = 0;
+#endif
     if (bypassTol > 0.0) for (size_t i = 0; i < dio.size(); ++i) { Diode& d = dio[i]; const int nd[2] = {d.a, d.c}; withBypass(recDio[i], nd, 2, [&] { diodeStamp(d); }); }
     else for (auto& d : dio) diodeStamp(d);
 #ifdef N909_PROFILE
     lap(profDio);
+#endif
+#ifdef N909_PROFILE
+    profCls = 1;
 #endif
     if (bypassTol > 0.0) for (size_t i = 0; i < bjt.size(); ++i) { Bjt& t = bjt[i]; const int nd[5] = {t.bi, t.e, t.ci, t.b, t.c}; withBypass(recBjt[i], nd, 5, [&] { bjtStamp(t); }); }
     else for (auto& t : bjt) bjtStamp(t);
@@ -481,21 +507,34 @@ class Net {
 #ifdef N909_PROFILE
     tpP =std::chrono::steady_clock::now();
 #endif
+#ifdef N909_PROFILE
+    profCls = 2;
+#endif
     if (bypassTol > 0.0) for (size_t i = 0; i < op.size(); ++i) { Op5218& m = op[i]; const int nd[6] = {m.inp, m.inn, m.out, m.vcc, m.vee, m.n1}; withBypass(recOp[i], nd, 6, [&] { stamp5218(m); }); }
     else for (auto& m : op) stamp5218(m);
 #ifdef N909_PROFILE
     lap(profOp);
+#endif
+#ifdef N909_PROFILE
+    profCls = 3;
 #endif
     if (bypassTol > 0.0) for (size_t i = 0; i < inv.size(); ++i) { Inv4069& m = inv[i]; const int nd[4] = {m.in, m.out, m.vdd, m.vss}; withBypass(recInv[i], nd, 4, [&] { stamp4069(m); }); }
     else for (auto& m : inv) stamp4069(m);
 #ifdef N909_PROFILE
     lap(profInv);
 #endif
+#ifdef N909_PROFILE
+    profCls = 4;
+#endif
     if (bypassTol > 0.0) { for (size_t i = 0; i < cmp.size(); ++i) { Cmp6912& m = cmp[i]; const int nd[4] = {m.out, m.vee, m.inn, m.inp}; withBypass(recCmp[i], nd, 4, [&] { stamp6912(m); }); }
+#ifdef N909_PROFILE
+      profCls = 5;
+#endif
       for (size_t i = 0; i < ota.size(); ++i) { Ota6110& m = ota[i]; Bjt& qc = bjt[m.qc]; const int nd[8] = {m.ctrl, qc.bi, qc.ci, m.inp, m.inn, m.out, m.vcc, m.vee}; withBypass(recOta[i], nd, 8, [&] { stamp6110(m); }); } }
     else { for (auto& m : cmp) stamp6912(m); for (auto& m : ota) stamp6110(m); }
     asmEvaluated = nEvaluated - evalBefore; asmDyn = false; for (const auto& r : res) if (r.dyn || !r.pw.empty()) { asmDyn = true; break; }
     asmKey[0] = dt; asmKey[1] = hPrev; asmKey[2] = (double)(stepIndex == 0) + 2.0 * (double)dcMode; asmKey[3] = gminExtra + 1e3 * (rampT > 0 ? 1.0 : 0.0);
+    coefHold = false;
 #ifdef N909_PROFILE
     lap(profOther);
 #endif
@@ -781,6 +820,9 @@ class Net {
   }
   long itTotal = 0, itHist[8] = {0,0,0,0,0,0,0,0};
   std::vector<double> byLast[4]; long byN[4] = {0, 0, 0, 0}, byHit[4][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}};   // bypass potential counters (N909_PROFILE)
+#ifdef N909_PROFILE
+  int profCls = 0; unsigned long long profCT[6][4][2] = {}; long long profCN[6][4][2] = {};   // per device class (dio, bjt, op, inv, cmp, ota) x Newton iteration index (0, 1, 2, 3+) x (evaluated, replayed): TSC ticks and count
+#endif
   double profAsm = 0, profSolve = 0, profLin = 0, profDio = 0, profBjt = 0, profOp = 0, profInv = 0, profOther = 0;   // seconds in assemble / solveSystem (only with -DN909_PROFILE)
   std::vector<double> nwSol, nwM;   // work vectors of newton() (kept between calls: no allocation per step)
   struct AdvScratch { std::vector<double> xs, q1s, q2s; };
