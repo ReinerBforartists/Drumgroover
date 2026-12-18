@@ -8,6 +8,7 @@
 // the iteration converges in one or two passes. The coupling is therefore kept, not dropped.
 #pragma once
 #include "909Net.h"
+#include "radau.h"
 #include "909NetModal.h"
 #include <algorithm>
 #include <chrono>
@@ -35,6 +36,7 @@ class PartNet {
     int ifSrc = -1;   // index of the NOISE interface source in net.vs (-1: block does not touch the NOISE line)
     std::vector<int> capIdx, dioIdx, bjtIdx, opIdx, invIdx;   // index of the element in the full netlist (for the state transfer)
     double hCur = 1e-6;
+    Net netR; std::unique_ptr<rad::Solver> rsol; double hCarry = 0.0; bool lastP = false; int hFail = 0; bool hOff = false;   // hybrid block runner: Radau net and solver, step carried between segments, last step was a production step, aborted segments of the hit, hybrid off for the rest of the hit
     double hitDt = 0.0;   // fixed-step windows: step of this block if larger than fixedDt (0: fixedDt); steps still end at the noise knots (CircuitRunner909::kTomNoiseDt)
     Net::State st; std::vector<double> xA, xB; double hAB = 0.0; double hCurSave = 1e-6;   // window start (for the relaxation passes)
     long steps = 0, rejected = 0;
@@ -70,6 +72,8 @@ class PartNet {
   std::set<std::string> fineNodes;   // E-02: non-empty: only the op-amps whose output node is listed count as comparator flips of the fine-event step (the oscillator comparators; the saturating op-amps of the noise stages would otherwise keep it on)
   double fineMargin = -1.0, fineHold = -1.0;   // E-02: look-ahead margin and hold time of the fine-event step (< 0: eventMargin / eventHold)
   double fineLateFrom = 1e30, fineLateDt = 0.0;   // from this time on the fine-event step is fineLateDt (0: off)
+  double hybH = 0.0;   // > 0: hybrid block runner for the blocks with fine events (Radau IIA between the comparator events, radau.h); the relaxation window is hybH instead of H
+  static constexpr double kHybGrid = 5e-6, kHybH0Fact = 4.0; static constexpr int kHybMaxFail = 8;   // output raster of the Radau steps, start step after production steps (x last production step), aborted Radau segments after which a hit runs on the production steps
   double fineRatio = 0.0;   // > 0: inside the fine event window the step is max(fine step, fineRatio x distance to the comparator flip) up to the base step (0: the constant fine step)
   double fineEventDt = 0.0;   /* > 0: blocks with fineEvents run their fixed-step windows with this step around predicted / just happened comparator flips (op-amp outputs in saturation: input difference extrapolated to its zero crossing within eventMargin, or eventHold after a flip) and with fixedDt otherwise; default off */ double quietUntil = -1.0, eventHMax = 3e-6, eventMargin = 20e-6, eventHold = 12e-6, quietH = 60e-6;
   double nwAtolV = 1e-6, nwAtolI = 1e-8; bool predictor = false, reassemble = false; double bypassTol = 0.0; int jacReuse = 0; bool prestamp = false, compactRec = false, partialLU = false;   // Newton tolerances and predictor start of the blocks (Net defaults: 1e-6 / 1e-8, off)
@@ -271,7 +275,7 @@ class PartNet {
     }
     // Everything else a run leaves behind (event-step history, comparator limiter memory, waveforms, tangent port states, source cache): a run from a restored state is the same on a used net as on a new one.
     for (auto& bp : blocks) { Block& b = *bp; b.modal = false; b.pmTInit = false; b.holdUntil = -1.0; b.holdUntilS = -1.0; b.hLastS = 0.0; b.hAd = 0.0; b.lastAd = false; b.hCurSave = 1e-6;
-      b.vdPrev.clear(); b.vdPrev2.clear(); b.sat.clear(); b.vdPrevS.clear(); b.vdPrev2S.clear(); b.satS.clear(); b.fineMask.clear(); b.wfPrev = Wave(); b.vl = Wave(); b.dwf = Wave(); b.wf = Wave(); b.wf.hold = sn.hold[static_cast<size_t>(&bp - blocks.data())]; }
+      b.vdPrev.clear(); b.vdPrev2.clear(); b.sat.clear(); b.vdPrevS.clear(); b.vdPrev2S.clear(); b.satS.clear(); b.fineMask.clear(); b.rsol.reset(); b.hCarry = 0.0; b.lastP = false; b.hFail = 0; b.hOff = false; b.wfPrev = Wave(); b.vl = Wave(); b.dwf = Wave(); b.wf = Wave(); b.wf.hold = sn.hold[static_cast<size_t>(&bp - blocks.data())]; }
     thGrid.clear(); thDt = 0.0; thLastT = -1e300; thLastV = 0.0; gM = 0.0; ihM = 0.0; dIhM = 0.0; vEnd = 0.0;
     T = 0.0; haveVEnd = false; gCarry = 0.0; modalBuilt = false; modalRun = false; return true;
   }
@@ -390,6 +394,64 @@ class PartNet {
         t += hh; b.hLast = hh; b.wf.t.push_back(t); b.wf.v.push_back(loadCurrent(b)); b.dwf.t.push_back(t); b.dwf.v.push_back(dLoadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(t); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(t);
         for (size_t i = 0; i < NO; ++i) { b.vdPrev2[i] = b.vdPrev[i]; b.vdPrev[i] = vd(i); const signed char st = sgn3(s.V(s.op[i].out)); if (st != b.sat[i]) b.holdUntil = t + eventHold; b.sat[i] = st; }
         b.ts.push_back(t); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? probeV(s, probes[k].node) : 0.0);
+      }
+      b.hCur = fixedDt; return;
+    }
+    if (hybH > 0.0 && !b.hOff && fixedDt > 0 && fineEventDt > 0.0 && b.fineEvents && [&] { for (const auto& m : s.op) if (fineNodes.count(s.nodeName[static_cast<size_t>(m.out)])) return true; return false; }())   // hybrid block runner: Radau IIA 5 between the comparator events, the fixed-step event branch around them (radau.h)
+    {
+      const size_t NO = s.op.size(); auto vd = [&](size_t i) { return s.V(s.op[i].inp) - s.V(s.op[i].inn); };
+      if (b.vdPrev.size() != NO || b.hLast <= 0.0) { b.vdPrev.resize(NO); b.vdPrev2.resize(NO); b.sat.resize(NO); for (size_t i = 0; i < NO; ++i) { b.vdPrev[i] = b.vdPrev2[i] = vd(i); b.sat[i] = sgn3(s.V(s.op[i].out)); } b.hLast = fixedDt; b.holdUntil = t0 + (fineHold >= 0.0 ? fineHold : eventHold); }
+      if (fineNodes.empty()) b.fineMask.clear(); else if (b.fineMask.size() != NO) { b.fineMask.assign(NO, 0); for (size_t i = 0; i < NO; ++i) b.fineMask[i] = fineNodes.count(s.nodeName[static_cast<size_t>(s.op[i].out)]) ? 1 : 0; }
+      const bool masked = !b.fineMask.empty(); const double mrg = fineMargin >= 0.0 ? fineMargin : eventMargin, hld = fineHold >= 0.0 ? fineHold : eventHold;
+      if (!b.rsol) {   // the Radau net is a copy of the block net with the junction limiting off; it is rebuilt at the start of every hit (restore)
+        b.netR = s; b.netR.sp.ok = false; b.netR.patDirty = true; b.netR.anDirty = true; b.netR.luValid = false; b.rsol.reset(new rad::Solver(b.netR));
+        const double sk = b.netR.clampSkipV; b.netR.clampSkipV = 0.0; n909::g_noLimit = true; b.rsol->init(s.x, t0); b.rsol->setEvalState(1.0); b.netR.assemble(t0); n909::g_noLimit = false; b.netR.clampSkipV = sk;
+      }
+      auto tevOf = [&]() { double tev = 1e9; for (size_t i = 0; i < NO; ++i) if (b.sat[i] != 0 && (!masked || b.fineMask[i])) { const double d = b.vdPrev[i], r = (b.vdPrev[i] - b.vdPrev2[i]) / std::max(b.hLast, 1e-12); if (r * d < 0.0) tev = std::min(tev, -d / r); else if (std::fabs(d) < 0.05 && std::fabs(r) >= statR) tev = 0.0; } return tev; };
+      auto pushPoint = [&](double tt) { b.wf.t.push_back(tt); b.wf.v.push_back(loadCurrent(b)); b.dwf.t.push_back(tt); b.dwf.v.push_back(dLoadCurrent(b)); if (b.ifSrc >= 0) { b.vl.t.push_back(tt); b.vl.v.push_back(s.V(s.vs[static_cast<size_t>(b.ifSrc)].p)); } recIf(tt);
+        b.ts.push_back(tt); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(probes[k].block >= 0 && blocks[probes[k].block].get() == &b ? probeV(s, probes[k].node) : 0.0); };
+      bool& lastP = b.lastP;
+      while (t < t1 - 1e-13) {
+        const double tev = tevOf(); const bool nearEv = t < b.holdUntil || tev <= mrg;
+        if (nearEv) {   // production step around a comparator flip
+          lastP = true;
+          double hh = (t >= fineLateFrom && fineLateDt > 0.0 ? fineLateDt : fineEventDt);
+          if (fineRatio > 0.0 && hh < std::max(fixedDt, b.hitDt)) { const double dist = t < b.holdUntil ? std::max(t - (b.holdUntil - hld), 0.0) : tev; hh = std::min(std::max(hh, fineRatio * dist), std::max(fixedDt, b.hitDt)); }
+          hh = std::min(hh, std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t));
+          if (!s.advance(t, hh)) { b.net.x = b.st.x; break; }
+          t += hh; b.hLast = hh; pushPoint(t);
+          for (size_t i = 0; i < NO; ++i) { b.vdPrev2[i] = b.vdPrev[i]; b.vdPrev[i] = vd(i); const signed char st = sgn3(s.V(s.op[i].out)); if (st != b.sat[i] && (!masked || b.fineMask[i])) b.holdUntil = t + hld; b.sat[i] = st; }
+        } else {   // Radau segment up to the next predicted event or the end of the window
+          const bool fromP = lastP; lastP = false;
+          if (t1 - t < 1e-9) { t = t1; pushPoint(t); break; }   // sliver at the window end: nothing to integrate
+          rad::Solver& R = *b.rsol; Net& N = b.netR;
+          for (size_t k = 0; k < s.res.size(); ++k) N.res[k].g = s.res[k].g;
+          for (size_t k = 0; k < s.vs.size(); ++k) { N.vs[k].f = s.vs[k].f; N.vs[k].dc = s.vs[k].dc; N.vs[k].rs = s.vs[k].rs; } for (size_t k = 0; k < s.isrc.size(); ++k) { N.isrc[k].f = s.isrc[k].f; N.isrc[k].dc = s.isrc[k].dc; }
+          R.x = s.x; R.t = t; R.prev.valid = false; R.haveJac = false; R.hCarry = b.hCarry; R.stop = false;
+          {   // junction states of the series-resistance diodes (clamp diodes of the macro models) of the block net are handed to the Radau net
+            auto mapKey = [&](const void* k) -> const void* { const char* c = (const char*)k;
+              auto in = [&](const char* b0, size_t cnt, size_t sz, const char* b1) -> const void* { if (cnt && c >= b0 && c < b0 + cnt * sz) { const size_t off = (size_t)(c - b0), idx = off / sz, rem = off % sz; return b1 + idx * sz + rem; } return nullptr; };
+              if (auto p = in((const char*)s.op.data(), s.op.size(), sizeof(Op5218), (const char*)N.op.data())) return p; if (auto p = in((const char*)s.inv.data(), s.inv.size(), sizeof(Inv4069), (const char*)N.inv.data())) return p;
+              if (auto p = in((const char*)s.cmp.data(), s.cmp.size(), sizeof(Cmp6912), (const char*)N.cmp.data())) return p; if (auto p = in((const char*)s.ota.data(), s.ota.size(), sizeof(Ota6110), (const char*)N.ota.data())) return p; return nullptr; };
+            for (auto& e : s.vdState.v) if (const void* k = mapKey(e.first)) N.vdState[k] = e.second;
+            for (size_t k = 0; k < s.dio.size() && k < N.dio.size(); ++k) N.dio[k].vdLast = s.dio[k].vdLast; }
+          if (fromP) R.hCarry = R.hCarry > 0.0 ? std::min(R.hCarry, kHybH0Fact * b.hLast) : kHybH0Fact * b.hLast;   // start step after production steps: a multiple of the last production step
+          const double org = bpOrigin; double gridNext = t < org ? org : org + (std::floor((t - org) / kHybGrid + 1e-9) + 1.0) * kHybGrid; if (gridNext <= t + 1e-12) gridNext += kHybGrid;
+          R.nextBreak = [org](double tt) { static const double bp[4] = {0.0, 1e-5, 2.01e-3, 2.02e-3}; for (double x : bp) if (org + x > tt + 1e-13) return org + x; return 1e30; };
+          R.hCap = [&](double) { const double tv = tevOf(); return tv > mrg ? std::max(tv - mrg, 1e-6) : 1e30; };
+          std::vector<double> xs(s.nUnk);
+          R.onStep = [&](const rad::Solver&, const rad::StepRec& r) {
+            const double te = r.t + r.h;
+            while (gridNext < te - 1e-12) { const double sv = (gridNext - r.t) / r.h; for (int c = 0; c < s.nUnk; ++c) xs[(size_t)c] = r.eval(c, sv); s.x = xs; pushPoint(gridNext); gridNext += kHybGrid; }
+            s.x = r.X[2]; pushPoint(te); const double dd = 1e-3;
+            for (size_t i = 0; i < NO; ++i) { const auto& m = s.op[i]; const int a = m.inp - 1, c2 = m.inn - 1; auto vv = [&](double sv) { return (a >= 0 ? r.eval(a, sv) : 0.0) - (c2 >= 0 ? r.eval(c2, sv) : 0.0); };
+              const double v1 = vv(1.0), rt = (v1 - vv(1.0 - dd)) / (dd * r.h); b.vdPrev[i] = v1; b.vdPrev2[i] = v1 - rt * 1e-6; const signed char st = sgn3(r.X[2][(size_t)m.out - 1]); if (st != b.sat[i] && (!masked || b.fineMask[i])) b.holdUntil = te + hld; b.sat[i] = st; }
+            b.hLast = 1e-6; if (te < b.holdUntil || tevOf() <= mrg) R.stop = true; };
+          n909::g_noLimit = true; const bool okR = R.run(t1); n909::g_noLimit = false; R.onStep = nullptr; R.hCap = nullptr;
+          if (!okR && ++b.hFail >= kHybMaxFail) b.hOff = true;   // Radau gave up (step at the minimum): after kHybMaxFail such segments the rest of the hit runs on the production steps
+          b.hCarry = R.hCarry; t = R.t; s.x = R.x;   // the last accepted Radau state is handed to the block net: time, solution, charge history reset, matrices reassembled
+          s.dcMode = false; s.stepIndex = 0; s.hPrev = 0.0; s.trapStep = false; s.linBDirty = true; s.luValid = false; s.linAValid = false; s.dt = 1e-6; n909::g_noLimit = true; s.assemble(t); n909::g_noLimit = false; s.q1 = s.qNow; s.q2 = s.qNow; s.iq.clear(); if (!okR) b.holdUntil = t + hld;
+        }
       }
       b.hCur = fixedDt; return;
     }
@@ -547,7 +609,7 @@ class PartNet {
       for (size_t i = 0; i < blocks.size(); ++i) { Block& b = *blocks[i]; if (b.ifNode[g] < 0) continue; Net& n = b.net; if (static_cast<int>(i) == f.owner) f.vHold = n.V(b.ifNode[g]); else f.iHold += -n.x[static_cast<size_t>(n.nNodes - 1 + n.vs[static_cast<size_t>(b.ifIdx[g])].br)]; } }
     unsigned nw = 0;
     while (T < tstop - 1e-13) { if (tailDt > 0.0 && T >= tailFrom - 1e-13) { fixedDt = tailDt; if (tailEvHMax > 0.0) eventHMax = tailEvHMax; } if (T >= tailKnotsFrom - 1e-13) bpEnd = 1e30;
-      if (abort && ((++nw & 63u) == 0) && abort()) return false; const bool q = quietUntil > 0.0 && fixedDt > 0.0 && eventHMax > fixedDt && T + 2.0 * H <= quietUntil; const double t1 = std::min(T + (q ? quietH : H), q ? std::min(tstop, quietUntil) : tstop); if (!window(T, t1)) return false; if (afterWindow) afterWindow(T); }
+      if (abort && ((++nw & 63u) == 0) && abort()) return false; const bool q = quietUntil > 0.0 && fixedDt > 0.0 && eventHMax > fixedDt && T + 2.0 * H <= quietUntil; const double t1 = std::min(T + (q ? quietH : (hybH > 0.0 ? hybH : H)), q ? std::min(tstop, quietUntil) : tstop); if (!window(T, t1)) return false; if (afterWindow) afterWindow(T); }
     return true;
   }
 };

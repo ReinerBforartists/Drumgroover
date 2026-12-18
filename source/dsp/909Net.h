@@ -29,6 +29,8 @@
 
 namespace n909 {
 
+inline thread_local bool g_noLimit = false;   // junction limiting off (the Radau block runner evaluates the residual at the stage points without limiting)
+
 constexpr double kVt = 0.025852;
 constexpr double kGmin = 1e-12;
 struct DeplK { double m = -1.0, p1 = 0, p2 = 0; };   // constants of the forward branch of depl (grading m)
@@ -271,6 +273,7 @@ class Net {
       q = cj0 * (f1 + (1 / f2) * (f3 * (v - fc * vj) + m / (2 * vj) * (v * v - fc * fc * vj * vj))); c = cj0 / f2 * (f3 + m * v / vj); }
   }
   static double pnjlim(double vnew, double vold, double vt, double vcrit) {
+    if (g_noLimit) return vnew;
     if (vnew > vcrit && std::fabs(vnew - vold) > vt + vt) {
       if (vold > 0) { double arg = (vnew - vold) / vt; vnew = arg > 0 ? vold + vt * (2 + std::log(arg - 2)) : vold - vt * (2 + std::log(2 - arg)); }
       else vnew = vt * std::log(vnew / vt);
