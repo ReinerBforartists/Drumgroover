@@ -37,6 +37,7 @@ class PartNet {
     std::vector<int> capIdx, dioIdx, bjtIdx, opIdx, invIdx;   // index of the element in the full netlist (for the state transfer)
     double hCur = 1e-6;
     Net netR; std::unique_ptr<rad::Solver> rsol; double hCarry = 0.0; bool lastP = false; int hFail = 0; bool hOff = false;   // hybrid block runner: Radau net and solver, step carried between segments, last step was a production step, aborted segments of the hit, hybrid off for the rest of the hit
+    double lateFrom = 1e30, lateBypass = 0.0;   // from time lateFrom on the block runs with the device bypass tolerance lateBypass (the noise block of the toms, CircuitRunner909::kNoiseLateBypass)
     double hitDt = 0.0;   // fixed-step windows: step of this block if larger than fixedDt (0: fixedDt); steps still end at the noise knots (CircuitRunner909::kTomNoiseDt)
     Net::State st; std::vector<double> xA, xB; double hAB = 0.0; double hCurSave = 1e-6;   // window start (for the relaxation passes)
     long steps = 0, rejected = 0;
@@ -463,7 +464,7 @@ class PartNet {
       const bool masked = !b.fineMask.empty();
       while (t < t1 - 1e-13) {
         double tev = 1e9; for (size_t i = 0; i < NO; ++i) if (b.sat[i] != 0 && (!masked || b.fineMask[i])) { const double d = b.vdPrev[i], r = (b.vdPrev[i] - b.vdPrev2[i]) / std::max(b.hLast, 1e-12); if (r * d < 0.0) tev = std::min(tev, -d / r); else if (std::fabs(d) < 0.05 && std::fabs(r) >= statR) tev = 0.0; }   // masked: a stationary saturated op-amp (accent stage) is no flip candidate (statR as in the idle run)
-        double hh = (t < b.holdUntil || tev <= (fineMargin >= 0.0 ? fineMargin : eventMargin)) ? (t >= fineLateFrom && fineLateDt > 0.0 ? fineLateDt : fineEventDt) : std::max(fixedDt, b.hitDt);
+        double hh = (t < b.holdUntil || tev <= (fineMargin >= 0.0 ? fineMargin : eventMargin)) ? (t >= fineLateFrom && fineLateDt > 0.0 ? fineLateDt : fineEventDt) : std::max(fixedDt, b.hitDt); if (t >= b.lateFrom) s.bypassTol = b.lateBypass;
           if (fineRatio > 0.0 && hh < std::max(fixedDt, b.hitDt) && (t < b.holdUntil || tev <= (fineMargin >= 0.0 ? fineMargin : eventMargin))) { const double dist = t < b.holdUntil ? std::max(t - (b.holdUntil - (fineHold >= 0.0 ? fineHold : eventHold)), 0.0) : tev; hh = std::min(std::max(hh, fineRatio * dist), std::max(fixedDt, b.hitDt)); }   // step ladder: the step grows with the distance to the flip (predicted crossing before it, time since it after it)   // from fineLateFrom on the event step is fineLateDt
         hh = std::min(hh, std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t));
         if (!s.advance(t, hh)) { b.net.x = b.st.x; break; }
@@ -476,7 +477,7 @@ class PartNet {
     b.hLast = 0.0;   // the fixed-step phase invalidates the event state (rebuilt when a quiet window follows)
     while (t < t1 - 1e-13) {
       double hh, hn;
-      if (fixedDt > 0) { hh = std::min(std::max(fixedDt, b.hitDt), std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t)); if (!s.advance(t, hh)) { b.net.x = b.st.x; hh = 0; break; } hn = fixedDt; }
+      if (fixedDt > 0) { if (t >= b.lateFrom) s.bypassTol = b.lateBypass; hh = std::min(std::max(fixedDt, b.hitDt), std::min(t1, nextBreak(t)) - t); hh = std::min(hh, knotStepCap(t)); if (!s.advance(t, hh)) { b.net.x = b.st.x; hh = 0; break; } hn = fixedDt; }
       else {
         hh = std::min(h, t1 - t); const bool clipped = hh < h - 1e-15; hn = hh;
         if (!s.advanceAdaptive(t, hh, hn, rtol, atol, hMin, hMax)) { fprintf(stderr, "block %s: step failed at t=%g\n", b.name.c_str(), t); hh = 0; break; }
