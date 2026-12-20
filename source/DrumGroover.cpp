@@ -3566,27 +3566,35 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   }
   const unsigned ownGen = gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed) + 1;   // a preview job of this voice that still runs for an older pot state stops (BakeScope below)
   const unsigned abortGen = dgg::BakeAbortCounter().load();
-  dgg::VariantPoolBaker808::Instance().Enqueue(kPreview909Label, [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
-    {
-      std::lock_guard<std::mutex> lock(gPreview909Mutex);
-      if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) { report(1, 1); return; }   // the knob moved on while this job waited: nothing to bake
-    }
-    const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
-    thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });
-    std::vector<float> tap; dgg::BakeResult909 res = dgg::BakeResult909::RunFailed;
-    if (!dgg::BakeAborted()) res = dgg::BakeVariant909(key, 1, runner, tap);
-    if (res == dgg::BakeResult909::Ok && !tap.empty() && !dgg::BakeAborted())
-    {
-      std::lock_guard<std::mutex> lock(gPreview909Mutex);
-      if (gPreview909Has[v] && gPreview909Params[v] == key.params)   // not replaced by a newer pot state meanwhile
+  // The model runs of the hit (one for an anchor accent code, two for a blend) are independent: one baker job per run (BakePlan909), the job that finishes last mixes the sample.
+  auto plan = std::make_shared<dgg::BakePlan909>();
+  plan->Add(key, 1);
+  for (int r = 0; r < plan->RunCount(); ++r)
+    dgg::VariantPoolBaker808::Instance().Enqueue(kPreview909Label, [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
       {
-        // the temporary sample of a knob turn lives in memory only: nothing of a knob drag is written to the cache folder
-        dgg::PreviewSample909::Instance().Set(key.voice, key.params, std::move(tap));
+        std::lock_guard<std::mutex> lock(gPreview909Mutex);
+        if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) { report(1, 1); return; }   // the knob moved on while this job waited: nothing to bake
       }
-    }
-    DggAppLog("909 preview bake " + dgg::SetBaseName909(key) + ": " + (res == dgg::BakeResult909::Ok ? "Ok" : "not stored"));
-    report(1, 1);
-  });
+      const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
+      thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });
+      std::vector<int> ready;
+      if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
+      for (int o : ready)
+      {
+        std::vector<float> tap; const dgg::BakeResult909 res = plan->Mix(o, tap);
+        if (res == dgg::BakeResult909::Ok && !tap.empty() && !dgg::BakeAborted())
+        {
+          std::lock_guard<std::mutex> lock(gPreview909Mutex);
+          if (gPreview909Has[v] && gPreview909Params[v] == key.params)   // not replaced by a newer pot state meanwhile
+          {
+            // the temporary sample of a knob turn lives in memory only: nothing of a knob drag is written to the cache folder
+            dgg::PreviewSample909::Instance().Set(key.voice, key.params, std::move(tap));
+          }
+        }
+        DggAppLog("909 preview bake " + dgg::SetBaseName909(key) + ": " + (res == dgg::BakeResult909::Ok ? "Ok" : "not stored"));
+      }
+      report(1, 1);
+    });
 }
 
 // Stops enqueuing as soon as the bake was cancelled (CancelPending() changes the generation): this runs on its own thread and takes a while, so without the

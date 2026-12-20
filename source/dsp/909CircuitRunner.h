@@ -189,11 +189,14 @@ public:
     switch (which) { case 0: return bd; case 1: return sd; case 2: return lt; case 3: return mt; default: return ht; }
   }
   static int SheetOfVoice(Voice909 v) { switch (v) { case Voice909::Bd: return 0; case Voice909::Sd: return 1; case Voice909::Lt: return 2; case Voice909::Mt: return 3; case Voice909::Ht: return 4; default: return -1; } }
+  // Pots of a voice that the calibration of its sheet depends on (bytes of 909PotParams.h, nominal = 0): BD / LT / MT / HT only on tune (byte 0), the other pots change the oscillator frequency by <= 0.002 %. The calibration runs and is stored for this reduced state.
+  // SD keeps all its pots: its stored orbit carries the whole state of the sheet block into the hit, which depends on pot 2 as well.
+  static uint64_t CalibrationPots(Voice909 v, uint64_t params) { return (v == Voice909::Bd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht) ? (params & 0xFFull) : params; }
   static Voice909 VoiceOfSheet(int which) { switch (which) { case 0: return Voice909::Bd; case 1: return Voice909::Sd; case 2: return Voice909::Lt; case 3: return Voice909::Mt; default: return Voice909::Ht; } }
   bool CalibrateSheet(int which, uint64_t ownParams, n909::SheetPhase& sp)
   {
     n909::PartNet& net = *net_; const Voice909 sv = VoiceOfSheet(which); if (!SetPots(sv, ownParams)) return false;
-    std::shared_ptr<const Settled> hold; if (!net.restore(StateFor(sv, ownParams, hold))) return false;
+    if (!net.restore(nominal_)) return false;   // the calibration run starts from the nominal idle state with the pots of its key set (no settle run of its own: the run is 0.3 s long and its first 10 ms are skipped)
     if (!sp.setup(net, SheetPairs(which))) return false; sp.wantOrbit = (which == 1) && std::getenv("DGG_PART_NOORBIT") == nullptr;   // SD: the two oscillators are coupled and locked (22:15): orbit mode
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VTRIG_") + t, 0.0);
     net.setSourceDc("Vnz", 7.5); for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VACCENT_") + t, 2.4);
@@ -218,7 +221,7 @@ public:
     if (v == Voice909::Hc) { sheets = {0, 1}; } else { const int w = SheetOfVoice(v); if (w < 0) return true; sheets = {w}; }
     std::vector<std::shared_ptr<const n909::SheetPhase>> sp; const auto cur = net.snapshot();
     for (int w : sheets) {
-      const uint64_t own = (SheetOfVoice(v) == w) ? params : 0;
+      const uint64_t own = (SheetOfVoice(v) == w) ? CalibrationPots(v, params) : 0;
       auto p = SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
       if (!p) { SetPots(v, params); net.restore(cur); return false; }
       sp.push_back(std::move(p));
@@ -297,8 +300,15 @@ private:
   const n909::PartNet::Snapshot& StateFor(Voice909 v, uint64_t params, std::shared_ptr<const Settled>& hold)
   {
     hold.reset();
-    if (params == 0) return nominal_;
-    hold = SettledStore().Get(SharedKey(static_cast<int>(v), params), abort_, [&](Settled& st) { return Settle(v, st); });
+    // Only BD and HC settle: SD, LT, MT and HT start from the nominal idle state, the idle run of 50 ms before the trigger settles the slow states of their pot networks (hits equal to those after a settle run, within the spread that a negligible
+    // change of the start state causes); for BD that start is off by -18 ... -30 dB in the first millisecond.
+    if (params == 0 || (v != Voice909::Bd && v != Voice909::Hc)) return nominal_;
+    // HC: the idle state does not depend on the level pot (VR20 only acts on the hit), so one state per process is shared by all pot states; it is settled with the nominal pot, whoever asks first.
+    const uint64_t keyPots = v == Voice909::Hc ? 0 : params;
+    hold = SettledStore().Get(SharedKey(static_cast<int>(v), keyPots), abort_, [&](Settled& st) {
+      if (keyPots == params) return Settle(v, st);
+      if (!SetPots(v, keyPots)) return false;
+      const bool ok = Settle(v, st); return SetPots(v, params) && ok; });
     return hold ? hold->snap : nominal_;
   }
   bool Settle(Voice909 v, Settled& st)
@@ -309,7 +319,7 @@ private:
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VACCENT_") + t, 2.4);   // the accent of the stored idle state
     net.clearProbes(); net.fixedDt = 2e-6;
     bool probesOk = !UsePhase(); if (probesOk) for (int k = 0; k < kOscillators; ++k) probesOk = net.addProbe(OscNodes()[k]) && probesOk;   // the Preroll table (oscillator frequencies of the pot state) is only needed without the automaton (E-02: its phases come from SheetPhase)
-    const double settleSec = std::getenv("DGG_PART_SETTLE") ? std::atof(std::getenv("DGG_PART_SETTLE")) : (UsePhase() ? kSettlePhase : kSettle);   // test hook: length of the settle run (default kSettle; with the oscillator automaton kSettlePhase: the slow pot-network nodes are settled after 50 ms, hits equal to the 0.5 s run to -44...-78 dB, DETAILS 10.24)
+    const double settleSec = std::getenv("DGG_PART_SETTLE") ? std::atof(std::getenv("DGG_PART_SETTLE")) : (UsePhase() ? (v == Voice909::Bd ? kSettlePhaseBd : kSettlePhase) : kSettle);   // test hook: length of the settle run (default kSettle; with the oscillator automaton kSettlePhase: the slow pot-network nodes are settled after 50 ms, hits equal to the 0.5 s run to -44...-78 dB, DETAILS 10.24)
     net.recordFrom = settleSec - 0.25;   // the last 0.25 s of the idle run give the oscillator frequencies of this pot state
     if (std::getenv("DGG_PART_SETTLEEV") != nullptr && std::atoi(std::getenv("DGG_PART_SETTLEEV")) != 0)   // test hook (E-02): the settle run with the event-controlled, error-controlled steps of the idle run before the trigger (all blocks, no resting blocks: the twelve oscillator frequencies are needed)
     { net.quietUntil = kSettle + 1.0; const int se = std::atoi(std::getenv("DGG_PART_SETTLEEV")); net.eventHMax = (se == 4) ? 1e-5 : 3e-6; net.statR = (se == 3) ? 0.0 : 1.0; net.qaRtol = (se == 2 || se == 4) ? 0.0 : 1e-3; net.qaAtol = 1e-4; net.qaHmax = 1e-4; net.freezeIdle = false; for (auto& bp : net.blocks) { bp->passive = true; bp->hLast = 0.0; } }
@@ -438,7 +448,7 @@ private:
   static constexpr double kBypassTolBase = 1e-4, kBypassTolHit = 2e-3;   // E-12 (speed order 12: 1e-3 -> 2e-3, hit -4...-5 %, vs production <= -42.9 dB, vs NGSpice cells >= -33.6 dB): SD / toms 2e-3 in the hit run (window errors against 1e-4 <= -42 dB, 1.2-3.3 mV; against NGSpice within 2.2 dB of 1e-4), BD and HC 1e-4 (BD 0.8 V at 1e-3: 200-350 ms window -29.5 dB against NGSpice, 1e-4 -39 dB; HC 1e-3 departs from 1e-4 by -50 dB)
   static constexpr double kTriggerDelay = 0.05;   // minimum idle before the trigger: the accent (a held level in the sequencer) and the pot states settle as in the NGSpice decks (50 ms)
   static constexpr double kNoiseAtTrigger = 0.05;   // the noise sequence of a hit is read from 50 ms on when the trigger arrives
-  static constexpr double kSettle = 0.5, kSettlePhase = 0.05;
+  static constexpr double kSettle = 0.5, kSettlePhase = 0.05, kSettlePhaseBd = 0.01;   // BD: 10 ms of settle run give hits equal to those after 50 ms (first window -54 dB median against the 50 ms run, like a 0.4 % change of the run length)
   double dt_; std::function<bool()> abort_;
   std::unique_ptr<n909::PartNet> net_; n909::PartNet::Snapshot nominal_; bool ready_ = false; bool splitNoise_ = false;
 };
