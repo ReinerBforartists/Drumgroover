@@ -21,6 +21,7 @@ class SheetPhase {
   int block = -1, nU = 0, nf = 0; std::vector<Osc> osc; std::vector<double> G;   // G: nf x nU, row-major
   bool ok = false; std::string why;
   // orbit mode (locked sheets, e.g. the SD pair 22:15): one recorded period of the limit cycle; a phase is a position on it
+  double hintTL = 0.0;   // > 0: the period of a neighbouring orbit; the lag search of buildOrbit then looks only near it (and needs a shorter record)
   bool wantOrbit = false, orbit = false; double dtS = 0.0, TL = 0.0; size_t NL = 0; std::vector<double> ox;
   // recorded samples of the calibration run (block unknowns every window end)
   std::vector<double> rt; std::vector<double> rx;
@@ -45,7 +46,9 @@ class SheetPhase {
   bool buildOrbit() {
     orbit = false; const size_t k = osc.size(), ns = rt.size(); if (ns < 400) return false; dtS = (rt.back() - rt.front()) / static_cast<double>(ns - 1);
     auto tri = [&](size_t j, size_t i) { return rx[j * static_cast<size_t>(nU) + static_cast<size_t>(osc[i].tri - 1)]; };
-    const size_t lmin = static_cast<size_t>(10e-3 / dtS), lmax = std::min(ns / 2, static_cast<size_t>(0.15 / dtS)); if (lmax <= lmin + 3) return false;
+    size_t lmin = static_cast<size_t>(10e-3 / dtS), lmax = std::min(ns / 2, static_cast<size_t>(0.15 / dtS));
+    if (hintTL > 0.0) { lmin = static_cast<size_t>(0.88 * hintTL / dtS); const size_t ov = static_cast<size_t>(0.25 * hintTL / dtS); lmax = ns > ov ? std::min(ns - ov, static_cast<size_t>(1.12 * hintTL / dtS)) : 0; }   // at least a quarter period of overlap at the longest lag
+    if (lmax <= lmin + 3) return false;
     std::vector<double> D(lmax + 2, 1e30);
     for (size_t l = lmin; l <= lmax + 1 && l < ns; ++l) { double a = 0; size_t n = 0; for (size_t j = 0; j + l < ns; j += 2) { for (size_t i = 0; i < k; ++i) { const double d = tri(j + l, i) - tri(j, i); a += d * d; } ++n; } D[l] = a / static_cast<double>(n * k); }
     size_t best = lmin; for (size_t l = lmin; l <= lmax; ++l) if (D[l] < D[best]) best = l;

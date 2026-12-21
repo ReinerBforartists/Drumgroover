@@ -57,6 +57,11 @@ private:
   std::mutex m_; std::map<Key, std::shared_ptr<Entry>> map_; std::deque<Key> order_; size_t cap_;
 };
 
+// The SD calibration of a pot state near the one before: the run starts from the state of the last SD orbit and only records what the orbit detection needs (CircuitRunner909::CalibrateSheet). Set by the threads of the
+// preview lane; the calibrations of the cache (factory pot state) always run from the nominal idle state.
+inline bool& NeighbourCalibration909() { static thread_local bool f = false; return f; }
+struct NeighbourCalibrationScope909 { bool prev; NeighbourCalibrationScope909() : prev(NeighbourCalibration909()) { NeighbourCalibration909() = true; } ~NeighbourCalibrationScope909() { NeighbourCalibration909() = prev; } };
+
 class CircuitRunner909 : public ModelRunner909
 {
 public:
@@ -193,8 +198,22 @@ public:
   // SD: tune and tone (bytes 0 and 1): its stored orbit carries the whole state of the sheet block into the hit, which depends on tone; level and snappy (bytes 2 and 3) only act behind the oscillators and relax within the idle before the trigger.
   static uint64_t CalibrationPots(Voice909 v, uint64_t params) { return (v == Voice909::Bd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht) ? (params & 0xFFull) : v == Voice909::Sd ? (params & 0xFFFFull) : params; }
   static Voice909 VoiceOfSheet(int which) { switch (which) { case 0: return Voice909::Bd; case 1: return Voice909::Sd; case 2: return Voice909::Lt; case 3: return Voice909::Mt; default: return Voice909::Ht; } }
+  // The last SD calibration, if it has an orbit (any thread): the neighbour of the next one.
+  struct LastOrbit { std::mutex m; std::shared_ptr<const n909::SheetPhase> p; };
+  static LastOrbit& LastSdOrbit() { static LastOrbit l; return l; }
   bool CalibrateSheet(int which, uint64_t ownParams, n909::SheetPhase& sp)
   {
+    if (which == 1 && ownParams != 0 && NeighbourCalibration909())
+    {
+      std::shared_ptr<const n909::SheetPhase> nb; { LastOrbit& l = LastSdOrbit(); std::lock_guard<std::mutex> lock(l.m); nb = l.p; }
+      if (nb && nb->orbit && nb->NL > 0 && CalibrateSheetRun(which, ownParams, sp, nb.get()) && sp.orbit) return true;   // else: from the nominal idle state as the cache does
+    }
+    return CalibrateSheetRun(which, ownParams, sp, nullptr);
+  }
+  // nb: SD, a neighbouring orbit: the run starts at its first state and is as long as the orbit detection with the period hint needs (a period and a half), 0.15 s instead of 0.25 s.
+  bool CalibrateSheetRun(int which, uint64_t ownParams, n909::SheetPhase& sp, const n909::SheetPhase* nb)
+  {
+    sp = n909::SheetPhase();
     n909::PartNet& net = *net_; const Voice909 sv = VoiceOfSheet(which); if (!SetPots(sv, ownParams)) return false;
     if (!net.restore(nominal_)) return false;   // the calibration run starts from the nominal idle state with the pots of its key set (no settle run of its own: the run is 0.3 s long and its first 10 ms are skipped)
     if (!sp.setup(net, SheetPairs(which))) return false; sp.wantOrbit = (which == 1) && std::getenv("DGG_PART_NOORBIT") == nullptr;   // SD: the two oscillators are coupled and locked (22:15): orbit mode
@@ -204,8 +223,10 @@ public:
     net.freezeIdle = true; net.fineEventDt = 0.0; net.fixedDt = dt_ * (std::getenv("DGG_PART_PHASEDT") ? std::atof(std::getenv("DGG_PART_PHASEDT")) : 0.1); net.eventHMax = 3e-6; net.statR = 1.0; net.qaRtol = 1e-3; net.qaAtol = 1e-4; net.qaHmax = 1e-4; net.maxIt = 2;   // DGG_PART_PHASEDT: factor on the base step of the calibration run (edges)
     net.quietUntil = 1e3; const double qh = net.quietH; net.quietH = kPhaseSample; net.clearProbes(); net.recordFrom = 1e9;
     sp.rt.clear(); sp.rx.clear(); const int blk = sp.block; const double tSkip = 0.01;
+    double runSeconds = CalSeconds(which);
+    if (nb && nb->block == sp.block && nb->nU == sp.nU && net.setBlockX(sp.block, std::vector<double>(nb->ox.begin(), nb->ox.begin() + nb->nU))) { sp.hintTL = nb->TL; runSeconds = 0.012 + 1.5 * nb->TL; }
     net.afterWindow = [&](double t) { if (t < tSkip) return; sp.rt.push_back(t); const auto& xv = net.blocks[static_cast<size_t>(blk)]->net.x; sp.rx.insert(sp.rx.end(), xv.begin(), xv.end()); };
-    net.calLadder = CalLadder(which); const bool ok = net.run(CalSeconds(which)); net.afterWindow = nullptr; net.calLadder = 0.0; net.quietUntil = -1.0; net.quietH = qh; net.freezeIdle = false; net.fixedDt = dt_;
+    net.calLadder = CalLadder(which); const bool ok = net.run(runSeconds); net.afterWindow = nullptr; net.calLadder = 0.0; net.quietUntil = -1.0; net.quietH = qh; net.freezeIdle = false; net.fixedDt = dt_;
     if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d calibration: run %s, %zu samples\n", which, ok ? "ok" : "FAILED", sp.rt.size());
     const bool fitted = ok && sp.fit();
     if (std::getenv("DGG_PART_PHASELOG") && fitted)
@@ -217,7 +238,9 @@ public:
   }
   std::shared_ptr<const n909::SheetPhase> ExactSheet(int w, uint64_t own)
   {
-    return SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
+    auto p = SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
+    if (w == 1 && p) { LastOrbit& l = LastSdOrbit(); std::lock_guard<std::mutex> lock(l.m); l.p = p->orbit ? p : nullptr; }   // a calibration without an orbit (tune above about 0.5: no lock) leaves no neighbour: the next one runs as in the cache
+    return p;
   }
   // Tune grid of the calibration of BD, LT, MT and HT: the calibration of a tune between two grid tunes is the linear interpolation (in the tune position) of the two exact calibrations at the grid tunes (turning values, slopes and the
   // state map of the sheet); the grid tunes (the nominal one included) are calibrated once per process and shared. The stored frequencies of neighbouring tunes scatter by 1.6e-3 relative around a smooth curve (the fit of the idle run),

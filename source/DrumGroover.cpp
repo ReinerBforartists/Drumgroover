@@ -3648,6 +3648,7 @@ void Enqueue909Preview(const dgg::SetKey909& key)
       }
       const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
       dgg::BakeRunner909& runner = Preview909Runner();
+      const dgg::NeighbourCalibrationScope909 neighbour;   // an SD calibration of a pot state near the last one starts from its orbit
       std::vector<int> ready;
       if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
       for (int o : ready)
