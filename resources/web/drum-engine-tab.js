@@ -2026,18 +2026,11 @@ function deInitCacheVariantControls() {
     if (statusEl) {
       // The text follows the message, not the previous text: a cache bake ("Initializing cache…") wins over a temporary preview render ("Rendering preview…"),
       // neither touches a text that something else put there (playing, export, ...).
-      // The preview render is timed: the elapsed time runs in the status text while it renders, and the time the host measured (request to stored sample) stays for a few seconds after it.
-      const now = performance.now();
-      if (payload && typeof payload.previewSeq === 'number') {
-        if (dePreview.seq === null) dePreview.seq = payload.previewSeq;
-        else if (payload.previewSeq !== dePreview.seq) { dePreview.seq = payload.previewSeq; dePreview.result = 'Preview ready in ' + (payload.previewMs / 1000).toFixed(2) + ' s'; dePreview.until = now + 8000; dePreview.start = 0; }
-      }
-      dePreview.active = !!(payload && payload.active);
-      dePreview.rendering = !!(payload && !payload.active && payload.preview);
-      if (dePreview.rendering && !dePreview.start) dePreview.start = now;
-      if (!dePreview.rendering) dePreview.start = 0;
-      dePreviewRefresh();
+      const ours = (t) => t === 'ready' || t === 'Initializing cache…' || t === 'Rendering preview…';
+      const want = (payload && payload.active) ? 'Initializing cache…' : (payload && payload.preview) ? 'Rendering preview…' : 'ready';
+      if (ours(statusEl.textContent) && statusEl.textContent !== want) statusEl.textContent = want;
     }
+    dePreviewDialogUpdate(payload);
 
     const row = document.getElementById('deCacheBakeProgressRow');
     const bar = document.getElementById('deCacheBakeProgressBar');
@@ -2054,19 +2047,59 @@ function deInitCacheVariantControls() {
   });
 }
 
-// Status text of the preview render: the running time while it renders, the time measured by the host (request to stored sample) for 8 s after it. A cache bake ("Initializing cache…") wins over it; a text that something else put there (playing, export, ...) is left alone.
-const dePreview = { seq: null, result: '', until: 0, start: 0, active: false, rendering: false, timer: null };
-function dePreviewRefresh() {
-  const el = document.getElementById('statusText'); if (!el) return;
+// Timing dialog of the preview render (measurement aid): opens when the host queues a preview (previewReq changes), runs a timer while it renders and, when the sample is stored (previewSeq changes),
+// shows the time the host measured from the request to the stored sample; it stays until OK is clicked. If the lane has gone idle without a stored sample (Pause / Close, a newer pot state replaced it) it says so.
+const dePreview = { req: null, seq: null, dlg: null, start: 0, done: false, idleSince: 0, timer: null };
+function dePreviewBuildDialog() {
+  const overlay = document.createElement('div');
+  overlay.className = 'app-modal-overlay';
+  overlay.id = 'dePreviewDialog';
+  const box = document.createElement('div');
+  box.className = 'app-modal-box';
+  box.style.width = '360px';
+  const el = (cls, text) => { const d = document.createElement('div'); d.className = cls; if (text) d.textContent = text; return d; };
+  const title = el('app-modal-title', 'Preview bake');
+  const time = el('app-modal-title');
+  time.style.cssText = 'font-size:32px; font-variant-numeric:tabular-nums; text-align:center; margin:10px 0;';
+  const message = el('app-modal-message', 'Rendering the preview sample…');
+  const actions = el('app-modal-actions');
+  const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn'; ok.textContent = 'OK'; ok.disabled = true;
+  ok.addEventListener('click', () => { clearInterval(dePreview.timer); overlay.remove(); dePreview.dlg = null; });
+  actions.appendChild(ok);
+  box.append(title, time, message, actions);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  return { overlay, time, message, ok };
+}
+function dePreviewDialogUpdate(p) {
+  if (!p || typeof p.previewReq !== 'number') return;
   const now = performance.now();
-  const ours = (t) => t === 'ready' || t === 'Initializing cache…' || t.startsWith('Rendering preview…') || t.startsWith('Preview ready in ');
-  let want = 'ready';
-  if (dePreview.active) want = 'Initializing cache…';
-  else if (dePreview.rendering) want = 'Rendering preview… ' + ((now - dePreview.start) / 1000).toFixed(1) + ' s';
-  else if (now < dePreview.until) want = dePreview.result;
-  if (ours(el.textContent) && el.textContent !== want) el.textContent = want;
-  clearTimeout(dePreview.timer);
-  if (dePreview.rendering || now < dePreview.until) dePreview.timer = setTimeout(dePreviewRefresh, 200);   // the running time and the end of the result text need no message from the host
+  if (dePreview.req === null) { dePreview.req = p.previewReq; dePreview.seq = p.previewSeq; return; }   // the first message only sets the counters
+  const d = dePreview.dlg;
+  if (p.previewReq !== dePreview.req) {
+    dePreview.req = p.previewReq;
+    if (!d) {
+      dePreview.dlg = dePreviewBuildDialog(); dePreview.done = false; dePreview.start = now; dePreview.idleSince = 0;
+      clearInterval(dePreview.timer);
+      dePreview.timer = setInterval(() => { if (dePreview.dlg && !dePreview.done) dePreview.dlg.time.textContent = ((performance.now() - dePreview.start) / 1000).toFixed(1) + ' s'; }, 100);
+    } else if (!dePreview.done) { dePreview.start = now; dePreview.idleSince = 0; }   // a newer pot state replaced the render: the timer starts over
+  }
+  const dlg = dePreview.dlg; if (!dlg) { dePreview.seq = p.previewSeq; return; }
+  if (!dePreview.done && p.previewSeq !== dePreview.seq) {
+    dePreview.done = true; clearInterval(dePreview.timer);
+    dlg.time.textContent = (p.previewMs / 1000).toFixed(2) + ' s';
+    dlg.message.textContent = 'Preview baked (request to stored sample, measured by the host). Click OK to continue.';
+    dlg.ok.disabled = false;
+  } else if (!dePreview.done) {
+    if (p.previewBusy) dePreview.idleSince = 0;
+    else if (!dePreview.idleSince) dePreview.idleSince = now;
+    else if (now - dePreview.idleSince > 1500) {
+      dePreview.done = true; clearInterval(dePreview.timer);
+      dlg.message.textContent = 'The render ended without a stored sample (stopped by Pause / Close or replaced by a newer pot state). Click OK to continue.';
+      dlg.ok.disabled = false;
+    }
+  }
+  dePreview.seq = p.previewSeq;
 }
 
 let deEngineMode = 'internal';
@@ -2159,6 +2192,29 @@ let deCacheBase = 0;                // sounds already ready before a Resume (the
 let deCacheShown = { done: 0, total: 0 };   // last numbers shown
 let deCacheSession = false;         // the dialog was shown for this bake: it stays until the bake is over, whatever the host's first-start flag does after a Resume
 let deCacheResuming = false;        // Resume was clicked: keep the dialog until the host has queued the remaining sounds (at most a few seconds)
+// Stopwatch of the dialog: counts the seconds the bake runs (not while paused), ticks once a second, stops when the bake is over;
+// the dialog then stays with the total time until OK is clicked.
+const deCacheClock = { acc: 0, last: 0, timer: null, finished: false };
+function deCacheClockText() {
+  const s = Math.floor(deCacheClock.acc / 1000);
+  return 'Elapsed: ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function deCacheClockTick() {
+  const now = Date.now();
+  if (!deCachePaused && !deCacheClock.finished) deCacheClock.acc += now - deCacheClock.last;
+  deCacheClock.last = now;
+  if (deCacheDialog) deCacheDialog.time.textContent = deCacheClockText();
+}
+function deCacheClockStart() {
+  clearInterval(deCacheClock.timer);
+  deCacheClock.acc = 0; deCacheClock.last = Date.now(); deCacheClock.finished = false;
+  deCacheClock.timer = setInterval(deCacheClockTick, 1000);
+}
+function deCacheClockStop() {
+  deCacheClockTick();
+  deCacheClock.finished = true;
+  clearInterval(deCacheClock.timer); deCacheClock.timer = null;
+}
 
 function deCacheNameList(keys) {
   return keys.map((k) => DE_CACHE_NAMES[k] || k).join(', ');
@@ -2183,6 +2239,9 @@ function deBuildCacheDialog() {
   barOuter.appendChild(bar);
   const count = el('app-modal-message');
   count.style.margin = '6px 0 0';
+  const time = el('app-modal-message');
+  time.style.cssText = 'margin:6px 0 0; font-variant-numeric:tabular-nums; color:var(--text);';
+  time.textContent = 'Elapsed: 0:00';
   const actions = el('app-modal-actions');
   // Pause / Resume / Close: Pause stops the calculation (running jobs finish and write their file, queued ones are dropped, C++ HandleCancelCacheBake);
   // the dialog then stays with Resume (continues where it stopped) and Close (gives up for now: the rest is picked up at the next start).
@@ -2206,27 +2265,36 @@ function deBuildCacheDialog() {
     if (deCacheDialog) { deCacheDialog.title.textContent = 'Preparing the sound cache'; deCacheDialog.activity.textContent = 'Calculating the next sounds…'; deSetCacheButtons(deCacheDialog, 'running'); }
     if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('resumeCacheBake', {});
   });
+  const ok = mkBtn('OK', 'OK\nCloses this window.');
+  ok.addEventListener('click', () => {
+    if (deCacheDialog) { deCacheDialog.overlay.remove(); deCacheDialog = null; }
+    deCacheSession = false;
+  });
   close.addEventListener('click', () => {
     deCachePaused = false; deCacheBase = 0;
+    deCacheClockStop();
     if (deCacheDialog) { deCacheDialog.overlay.remove(); deCacheDialog = null; }
     const statusEl = document.getElementById('statusText');
     if (statusEl) statusEl.textContent = 'Cache bake stopped; the rest is calculated at the next start';
     if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('abortCacheBake', {});
   });
-  actions.append(pause, resume, close);
-  box.append(title, message, activity, barOuter, count, actions);
+  actions.append(pause, resume, close, ok);
+  box.append(title, message, activity, barOuter, count, time, actions);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
-  const d = { overlay, title, message, activity, bar, count, pause, resume, close };
+  const d = { overlay, title, message, activity, bar, count, time, pause, resume, close, ok };
   deSetCacheButtons(d, 'running');
+  deCacheClockStart();
   return d;
 }
 
 // Buttons of the dialog: while running only Pause; paused: Resume and Close (Resume only once the jobs already running have finished their file).
 function deSetCacheButtons(d, mode) {
+  const fin = mode === 'done';
   d.pause.style.display = mode === 'running' ? '' : 'none';
-  d.resume.style.display = mode === 'running' ? 'none' : '';
-  d.close.style.display = mode === 'running' ? 'none' : '';
+  d.resume.style.display = (mode === 'running' || fin) ? 'none' : '';
+  d.close.style.display = (mode === 'running' || fin) ? 'none' : '';
+  d.ok.style.display = fin ? '' : 'none';
   d.resume.disabled = false;   // available at once: the jobs still finishing do not conflict with it (the host skips sets already in flight)
 }
 
@@ -2256,12 +2324,28 @@ function deUpdateCacheBakeDialog(p) {
   const show = busy && (!!p.firstRun || deCacheSession);
   if (!show) {
     if (deCacheResuming && deCacheDialog) return;   // between Resume and the first queued job the dialog stays
+    if (deCacheDialog) {
+      // The bake is over: the dialog stays with the total time until OK is clicked.
+      if (!deCacheClock.finished) {
+        deCacheClockStop();
+        const d = deCacheDialog;
+        d.title.textContent = 'Sound cache ready';
+        d.message.textContent = 'All sounds are calculated and stored.';
+        d.activity.textContent = '';
+        d.bar.style.width = '100%';
+        d.count.textContent = deCacheShown.total > 0 ? deCacheShown.total + ' of ' + deCacheShown.total + ' sounds ready' : '';
+        d.time.textContent = 'Total time: ' + deCacheClockText().replace('Elapsed: ', '');
+        deSetCacheButtons(d, 'done');
+        deCacheBase = 0;
+      }
+      return;
+    }
     deCacheSession = false;
-    if (deCacheDialog) { deCacheDialog.overlay.remove(); deCacheDialog = null; }
     if (!busy) { deCacheBase = 0; deCacheShown = { done: 0, total: 0 }; }
     return;
   }
   if (!deCacheDialog) deCacheDialog = deBuildCacheDialog();
+  else if (deCacheClock.finished) { deCacheClockStart(); deCacheDialog.time.textContent = deCacheClockText(); }   // a new bake while the old result still stands: start over
   deCacheSession = true;
   const d = deCacheDialog;
   const labels = p.labels || [];

@@ -828,7 +828,7 @@ bool DragActive909()
 // The temporary sample of a knob drag renders on its own lane (909PreviewLane.h), not in the baker queue: it never waits for the jobs of a cache bake.
 // Duration of the last finished preview render (request to stored sample) and a counter of the finished ones: the status bar shows them after the render.
 std::atomic<int> gPreview909LastMs{0};
-std::atomic<unsigned> gPreview909Seq{0};
+std::atomic<unsigned> gPreview909Seq{0}, gPreview909Req{0};   // finished renders / queued renders
 void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Release909Preview(dgg::Voice909 voice);
 void Forget909PreviewRequests();
@@ -1471,9 +1471,8 @@ void DrumGroover::OnIdle()
     DrainCacheMisses();
     // The first-run flag is latched in OnWebContentLoaded and must stay until the bake has actually finished; clearing it on a
     // merely idle baker would let the dialog show "Updating" instead of "Preparing" for the bakes running while the UI loads.
-    if (gFirstRunBake.load() && snap.pendingJobs == 0 && gDefaultEnqueueRunning.load() == 0
-      && std::filesystem::exists(GetCacheDir() / "default.index"))
-      gFirstRunBake.store(false);
+    // (cleared below, after the count of the default sounds: an idle baker alone is not "finished" -- after a Close and a reopen the
+    // missing sounds are only queued a moment after the UI has loaded)
     // Only send when the progress changed (plus a slow refresh): a message on every idle tick queues up in the WebView
     // while the bake keeps the CPU busy and arrives as a burst.
     // Sounds of the factory-default sets that exist on disk / that there are: the numbers of the first-start dialog. They only ever grow, so Pause and Resume
@@ -1489,6 +1488,12 @@ void DrumGroover::OnIdle()
       }
       sLastPending = snap.pendingJobs;
     }
+    // The latch ends only when the bake is over AND every default sound is on disk (counted above): with sounds still missing the
+    // bake has not been queued yet (reopened after Close) or is still to come, and the dialog has to be there for it.
+    if (gFirstRunBake.load() && snap.pendingJobs == 0 && gDefaultEnqueueRunning.load() == 0
+      && sDefTotal > 0 && sDefReady >= sDefTotal
+      && std::filesystem::exists(GetCacheDir() / "default.index"))
+      gFirstRunBake.store(false);
     // Only the temporary sample of a knob drag is running (the preview lane, nothing in the baker): a preview render, not a cache bake (no bar, no "Initializing cache").
     const bool previewOnly = !snap.active && dgg::PreviewLane909::Instance().Busy();
     const nlohmann::json progress = {
@@ -1496,7 +1501,8 @@ void DrumGroover::OnIdle()
       {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
       {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
       {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly},
-      {"previewMs", gPreview909LastMs.load(std::memory_order_relaxed)}, {"previewSeq", gPreview909Seq.load(std::memory_order_acquire)}
+      {"previewMs", gPreview909LastMs.load(std::memory_order_relaxed)}, {"previewSeq", gPreview909Seq.load(std::memory_order_acquire)},
+      {"previewReq", gPreview909Req.load(std::memory_order_acquire)}, {"previewBusy", dgg::PreviewLane909::Instance().Busy()}
     };
     static nlohmann::json sLastProgress;
     static auto sLastProgressSend = std::chrono::steady_clock::time_point{};
@@ -3592,6 +3598,7 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   const unsigned ownGen = gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed) + 1;   // a preview job of this voice that still runs for an older pot state stops (BakeScope below)
   const unsigned abortGen = dgg::BakeAbortCounter().load();
   const auto requestedAt = std::chrono::steady_clock::now();
+  gPreview909Req.fetch_add(1, std::memory_order_release);
   // The model runs of the hit (one for an anchor accent code, two for a blend) are independent: one baker job per run (BakePlan909), the job that finishes last mixes the sample.
   auto plan = std::make_shared<dgg::BakePlan909>();
   plan->Add(key, 1);
