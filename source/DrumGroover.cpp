@@ -5,6 +5,7 @@
 
 #include "dsp/RhythmEngine.h"
 #include "dsp/808VariantPoolBaker.h"
+#include "dsp/909PreviewLane.h"
 #include "dsp/808FactoryDefaults.h"
 #include "dsp/909Playback.h"
 #include "dsp/909FactoryDefaults.h"
@@ -824,7 +825,7 @@ bool DragActive909()
   if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kDragWatchdogMs) return true;
   gDragging909.store(false, std::memory_order_relaxed); return false;
 }
-constexpr const char* kPreview909Label = "909 preview";   // baker label of the temporary sample of a knob drag: the status line shows it as a preview, not as the cache bake
+// The temporary sample of a knob drag renders on its own lane (909PreviewLane.h), not in the baker queue: it never waits for the jobs of a cache bake.
 void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Release909Preview(dgg::Voice909 voice);
 void Clear909PreviewFiles();
@@ -1074,7 +1075,10 @@ std::atomic<int> gLiveInstances{0};
 DrumGroover::~DrumGroover()
 {
   if (gLiveInstances.fetch_sub(1) == 1)
+  {
+    dgg::PreviewLane909::Instance().Shutdown();
     dgg::VariantPoolBaker808::Instance().Shutdown();
+  }
 }
 
 DrumGroover::DrumGroover(const InstanceInfo& info)
@@ -1472,12 +1476,11 @@ void DrumGroover::OnIdle()
       }
       sLastPending = snap.pendingJobs;
     }
-    // Only the temporary sample of a knob drag is running: that is a preview render, not a cache bake (no bar, no "Initializing cache", the baker counts as idle for the dialog).
-    const bool previewOnly = snap.active && !snap.labels.empty()
-      && std::all_of(snap.labels.begin(), snap.labels.end(), [](const std::string& l) { return l == kPreview909Label; });
+    // Only the temporary sample of a knob drag is running (the preview lane, nothing in the baker): a preview render, not a cache bake (no bar, no "Initializing cache").
+    const bool previewOnly = !snap.active && dgg::PreviewLane909::Instance().Busy();
     const nlohmann::json progress = {
-      {"active", snap.active && !previewOnly}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
-      {"pendingJobs", previewOnly ? 0 : snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", previewOnly ? std::vector<std::string>{} : snap.labels},
+      {"active", snap.active}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
+      {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
       {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
       {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly}
     };
@@ -3570,10 +3573,10 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   auto plan = std::make_shared<dgg::BakePlan909>();
   plan->Add(key, 1);
   for (int r = 0; r < plan->RunCount(); ++r)
-    dgg::VariantPoolBaker808::Instance().Enqueue(kPreview909Label, [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
+    dgg::PreviewLane909::Instance().Enqueue([=]() {
       {
         std::lock_guard<std::mutex> lock(gPreview909Mutex);
-        if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) { report(1, 1); return; }   // the knob moved on while this job waited: nothing to bake
+        if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) return;   // the knob moved on while this job waited: nothing to bake
       }
       const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
       thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });
@@ -3593,7 +3596,6 @@ void Enqueue909Preview(const dgg::SetKey909& key)
         }
         DggAppLog("909 preview bake " + dgg::SetBaseName909(key) + ": " + (res == dgg::BakeResult909::Ok ? "Ok" : "not stored"));
       }
-      report(1, 1);
     });
 }
 
@@ -3869,6 +3871,7 @@ void DrumGroover::HandleSetCacheLimit(const nlohmann::json& payload)
 void DrumGroover::HandleAbortCacheBake(const nlohmann::json&)
 {
   dgg::VariantPoolBaker808::Instance().CancelPending();
+  dgg::PreviewLane909::Instance().CancelPending();
   dgg::pcmfast::BakeAbortGeneration().fetch_add(1);
   dgg::VariantPoolBaker808::Instance().ResetPlan();
   ReleaseAllSlots();
@@ -3895,6 +3898,7 @@ void DrumGroover::HandleCancelCacheBake(const nlohmann::json&)
     gApplyJob.active = false;
   }
   dgg::VariantPoolBaker808::Instance().CancelPending();
+  dgg::PreviewLane909::Instance().CancelPending();
   dgg::pcmfast::BakeAbortGeneration().fetch_add(1);   // Pause is pause: the 909 hits being rendered stop within a few milliseconds and are discarded (nothing half-finished is stored)
   {
     const auto snap = dgg::VariantPoolBaker808::Instance().GetSnapshot();
