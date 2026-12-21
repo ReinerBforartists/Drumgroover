@@ -215,6 +215,37 @@ public:
     }
     return fitted;
   }
+  std::shared_ptr<const n909::SheetPhase> ExactSheet(int w, uint64_t own)
+  {
+    return SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
+  }
+  // Tune grid of the tom calibration (LT / MT / HT): the calibration of a tune between two grid tunes is the linear interpolation (in the tune position) of the two exact calibrations at the grid tunes (turning values, slopes and the
+  // state map of the sheet); the grid tunes (the nominal one included) are calibrated once per process and shared. The stored frequencies of neighbouring tunes scatter by 1.6e-3 relative around a smooth curve (the fit of the idle run),
+  // the interpolation error is of that size; hits equal those of the exact calibration to the spread of a negligible change of the run (DETAILS 24.22).
+  static constexpr int kTuneGridIntervals = 8;
+  static int TuneNodeQ(int i) { return (i * kPotSteps909 + kTuneGridIntervals / 2) / kTuneGridIntervals; }
+  static uint64_t TuneKey(int q) { return static_cast<uint64_t>(q ^ kPotNominalQ909); }
+  std::shared_ptr<const n909::SheetPhase> TuneSheet(int w, uint64_t own)
+  {
+    const int q = static_cast<int>(own & 0xFFull) ^ kPotNominalQ909;
+    if ((own >> 8) != 0 || q < 0 || q > kPotSteps909) return ExactSheet(w, own);
+    int i = 0; while (i + 1 < kTuneGridIntervals && TuneNodeQ(i + 1) <= q) ++i;
+    const int qa = TuneNodeQ(i), qb = TuneNodeQ(i + 1);
+    if (q == qa) return ExactSheet(w, TuneKey(qa));
+    if (q == qb) return ExactSheet(w, TuneKey(qb));
+    auto a = ExactSheet(w, TuneKey(qa)); if (!a) return nullptr;
+    auto b = ExactSheet(w, TuneKey(qb)); if (!b) return nullptr;
+    if (a->osc.size() != b->osc.size() || a->G.size() != b->G.size()) return ExactSheet(w, own);
+    const double wb = static_cast<double>(q - qa) / static_cast<double>(qb - qa);
+    auto out = std::make_shared<n909::SheetPhase>(*a);
+    for (size_t k = 0; k < out->osc.size(); ++k)
+    {
+      n909::SheetPhase::Osc& o = out->osc[k]; const n909::SheetPhase::Osc& ob = b->osc[k];
+      o.xlo += wb * (ob.xlo - o.xlo); o.xhi += wb * (ob.xhi - o.xhi); o.su += wb * (ob.su - o.su); o.sd += wb * (ob.sd - o.sd);
+    }
+    for (size_t k = 0; k < out->G.size(); ++k) out->G[k] += wb * (b->G[k] - out->G[k]);
+    return out;
+  }
   bool ApplyPhase(Voice909 v, uint64_t params, uint64_t seed, double timeShift = -1.0)
   {
     if (!Ready()) return false; n909::PartNet& net = *net_; std::vector<int> sheets;
@@ -222,7 +253,7 @@ public:
     std::vector<std::shared_ptr<const n909::SheetPhase>> sp; const auto cur = net.snapshot();
     for (int w : sheets) {
       const uint64_t own = (SheetOfVoice(v) == w) ? CalibrationPots(v, params) : 0;
-      auto p = SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
+      auto p = (SheetOfVoice(v) == w && w >= 2 && w <= 4) ? TuneSheet(w, own) : ExactSheet(w, own);
       if (!p) { SetPots(v, params); net.restore(cur); return false; }
       sp.push_back(std::move(p));
     }
@@ -250,7 +281,7 @@ public:
   // Calibration run of a sheet (0 BD, 1 SD, 2 LT, 3 MT, 4 HT): length of the idle run and step ladder in the event windows (the fixed 0.1 us step at the comparator flips grows with the distance to the flip). Per sheet the shortest
   // setting whose stored calibration leaves the hits within the spread of a negligible change of the run (DETAILS 24.12); the SD length stays long because its stored orbit changes with the length.
   static double CalSeconds(int which) { return which == 0 ? 0.1 : which == 1 ? 0.25 : 0.15; }
-  static double CalLadder(int which) { return which >= 3 ? 0.1 : 0.0; }
+  static double CalLadder(int which) { return which == 1 ? 0.2 : which == 2 ? 0.3 : which >= 3 ? 0.1 : 0.0; }
   bool silentNoise = false;   // test hook: the noise source stays at its idle level (compare with net909 runs that have no noise)
   static bool Supports(Voice909 v) { return v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht || v == Voice909::Hc; }
 
@@ -294,7 +325,7 @@ private:
   // Stores of the process (SharedOnce909). The key holds everything of a runner that the result depends on: the base step, the layout of the network (the noise sheet as a block of its own changes the blocks and their unknowns),
   // whether the oscillator automaton is used (length of the settle run, Preroll table), the sheet or voice and its pot state.
   static SharedOnce909<Settled>& SettledStore() { static SharedOnce909<Settled> s(32); return s; }
-  static SharedOnce909<n909::SheetPhase>& SheetStore() { static SharedOnce909<n909::SheetPhase> s(32); return s; }
+  static SharedOnce909<n909::SheetPhase>& SheetStore() { static SharedOnce909<n909::SheetPhase> s(64); return s; }   // 9 tune grid points of each tom sheet + the sheets of the other voices
   SharedOnce909<Settled>::Key SharedKey(int which, uint64_t params) const
   {
     uint64_t dtBits = 0; std::memcpy(&dtBits, &dt_, sizeof dtBits);
@@ -321,7 +352,7 @@ private:
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VTRIG_") + t, 0.0);
     net.setSourceDc("Vnz", 7.5);
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VACCENT_") + t, 2.4);   // the accent of the stored idle state
-    net.clearProbes(); net.fixedDt = 2e-6;
+    net.clearProbes(); net.fixedDt = UsePhase() ? kSettleStepPhase : 2e-6;
     bool probesOk = !UsePhase(); if (probesOk) for (int k = 0; k < kOscillators; ++k) probesOk = net.addProbe(OscNodes()[k]) && probesOk;   // the Preroll table (oscillator frequencies of the pot state) is only needed without the automaton (E-02: its phases come from SheetPhase)
     const double settleSec = std::getenv("DGG_PART_SETTLE") ? std::atof(std::getenv("DGG_PART_SETTLE")) : (UsePhase() ? (v == Voice909::Bd ? kSettlePhaseBd : kSettlePhase) : kSettle);   // test hook: length of the settle run (default kSettle; with the oscillator automaton kSettlePhase: the slow pot-network nodes are settled after 50 ms, hits equal to the 0.5 s run to -44...-78 dB, DETAILS 10.24)
     net.recordFrom = settleSec - 0.25;   // the last 0.25 s of the idle run give the oscillator frequencies of this pot state
@@ -452,7 +483,8 @@ private:
   static constexpr double kBypassTolBase = 1e-4, kBypassTolHit = 2e-3;   // E-12 (speed order 12: 1e-3 -> 2e-3, hit -4...-5 %, vs production <= -42.9 dB, vs NGSpice cells >= -33.6 dB): SD / toms 2e-3 in the hit run (window errors against 1e-4 <= -42 dB, 1.2-3.3 mV; against NGSpice within 2.2 dB of 1e-4), BD and HC 1e-4 (BD 0.8 V at 1e-3: 200-350 ms window -29.5 dB against NGSpice, 1e-4 -39 dB; HC 1e-3 departs from 1e-4 by -50 dB)
   static constexpr double kTriggerDelay = 0.05;   // minimum idle before the trigger: the accent (a held level in the sequencer) and the pot states settle as in the NGSpice decks (50 ms)
   static constexpr double kNoiseAtTrigger = 0.05;   // the noise sequence of a hit is read from 50 ms on when the trigger arrives
-  static constexpr double kSettle = 0.5, kSettlePhase = 0.05, kSettlePhaseBd = 0.01;   // BD: 10 ms of settle run give hits equal to those after 50 ms (first window -54 dB median against the 50 ms run, like a 0.4 % change of the run length)
+  static constexpr double kSettle = 0.5, kSettlePhase = 0.02, kSettlePhaseBd = 0.01;   // BD: 10 ms of settle run give hits equal to those after 50 ms (first window -54 dB median against the 50 ms run, like a 0.4 % change of the run length); HC (settled once): 20 ms
+  static constexpr double kSettleStepPhase = 1e-5;   // step of the settle run with the oscillator automaton (BD, HC): 10 us give hits at the level of the spread of a negligible change of the run (first window of the BD hit -54 dB median)
   double dt_; std::function<bool()> abort_;
   std::unique_ptr<n909::PartNet> net_; n909::PartNet::Snapshot nominal_; bool ready_ = false; bool splitNoise_ = false;
 };

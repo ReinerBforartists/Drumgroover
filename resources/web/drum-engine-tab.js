@@ -2026,9 +2026,17 @@ function deInitCacheVariantControls() {
     if (statusEl) {
       // The text follows the message, not the previous text: a cache bake ("Initializing cache…") wins over a temporary preview render ("Rendering preview…"),
       // neither touches a text that something else put there (playing, export, ...).
-      const ours = (t) => t === 'ready' || t === 'Initializing cache…' || t === 'Rendering preview…';
-      const want = (payload && payload.active) ? 'Initializing cache…' : (payload && payload.preview) ? 'Rendering preview…' : 'ready';
-      if (ours(statusEl.textContent) && statusEl.textContent !== want) statusEl.textContent = want;
+      // The preview render is timed: the elapsed time runs in the status text while it renders, and the time the host measured (request to stored sample) stays for a few seconds after it.
+      const now = performance.now();
+      if (payload && typeof payload.previewSeq === 'number') {
+        if (dePreview.seq === null) dePreview.seq = payload.previewSeq;
+        else if (payload.previewSeq !== dePreview.seq) { dePreview.seq = payload.previewSeq; dePreview.result = 'Preview ready in ' + (payload.previewMs / 1000).toFixed(2) + ' s'; dePreview.until = now + 8000; dePreview.start = 0; }
+      }
+      dePreview.active = !!(payload && payload.active);
+      dePreview.rendering = !!(payload && !payload.active && payload.preview);
+      if (dePreview.rendering && !dePreview.start) dePreview.start = now;
+      if (!dePreview.rendering) dePreview.start = 0;
+      dePreviewRefresh();
     }
 
     const row = document.getElementById('deCacheBakeProgressRow');
@@ -2044,6 +2052,21 @@ function deInitCacheVariantControls() {
     bar.style.width = pct + '%';
     label.textContent = 'Baking variants: ' + payload.done + '/' + payload.total;
   });
+}
+
+// Status text of the preview render: the running time while it renders, the time measured by the host (request to stored sample) for 8 s after it. A cache bake ("Initializing cache…") wins over it; a text that something else put there (playing, export, ...) is left alone.
+const dePreview = { seq: null, result: '', until: 0, start: 0, active: false, rendering: false, timer: null };
+function dePreviewRefresh() {
+  const el = document.getElementById('statusText'); if (!el) return;
+  const now = performance.now();
+  const ours = (t) => t === 'ready' || t === 'Initializing cache…' || t.startsWith('Rendering preview…') || t.startsWith('Preview ready in ');
+  let want = 'ready';
+  if (dePreview.active) want = 'Initializing cache…';
+  else if (dePreview.rendering) want = 'Rendering preview… ' + ((now - dePreview.start) / 1000).toFixed(1) + ' s';
+  else if (now < dePreview.until) want = dePreview.result;
+  if (ours(el.textContent) && el.textContent !== want) el.textContent = want;
+  clearTimeout(dePreview.timer);
+  if (dePreview.rendering || now < dePreview.until) dePreview.timer = setTimeout(dePreviewRefresh, 200);   // the running time and the end of the result text need no message from the host
 }
 
 let deEngineMode = 'internal';
