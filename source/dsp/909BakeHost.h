@@ -14,6 +14,9 @@
 
 namespace dgg {
 
+// Receives the finished part of the output while a run is still going: samples [k0, k0 + n) of the final output (the run returns the same samples), in order and without gaps.
+struct ProgressSink909 { virtual ~ProgressSink909() = default; virtual void Push(size_t k0, const float* y, size_t n) = 0; };
+
 struct RunRequest909
 {
   Voice909 voice = Voice909::Bd;
@@ -23,6 +26,7 @@ struct RunRequest909
   uint64_t noiseSeed = 1;
   int sampleRateHz = 48000;
   double seconds = 0.35;        // length of the rendered hit
+  ProgressSink909* progress = nullptr;   // optional (the circuit runner only): receives the output as it is finished; must outlive the run
   uint64_t streamKnot = ~0ULL;  // position of the trigger in the shared noise stream (knot, ~0 = none: the hit uses its own sequence by noiseSeed); only the circuit runner reads it
 };
 
@@ -116,6 +120,9 @@ public:
   int OutputCount() const { return static_cast<int>(outputs_.size()); }
   const SetKey909& Key(int o) const { return outputs_[o].key; }
   int Variant(int o) const { return outputs_[o].variant; }
+
+  // Run r reports its output while it renders (call before Execute).
+  void SetProgress(int r, ProgressSink909* sink) { runs_[r].req.progress = sink; }
 
   // Renders run r. `ready` receives the outputs whose last missing run this was (every output exactly once over all calls).
   void Execute(int r, ModelRunner909& runner, std::vector<int>& ready)

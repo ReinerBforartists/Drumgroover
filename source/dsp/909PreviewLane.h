@@ -36,6 +36,18 @@ public:
     mCv.notify_one();
   }
 
+  // A job for the time the lane has nothing else to do (it is taken only when no preview job waits, is not counted by Busy, and has to stop itself when a preview arrives: it holds its thread while it runs).
+  void EnqueueBackground(std::function<void()> job)
+  {
+    {
+      std::lock_guard<std::mutex> lock(mMutex);
+      StartThreadsLocked();
+      if (mBackground.size() >= 64) mBackground.pop_front();   // (every preview request queues one; they end at once when a newer request exists)
+      mBackground.push_back(std::move(job));
+    }
+    mCv.notify_one();
+  }
+
   // True while a preview job is queued or running.
   bool Busy() const { return mPending.load() > 0; }
 
@@ -43,7 +55,7 @@ public:
   void CancelPending()
   {
     size_t dropped = 0;
-    { std::lock_guard<std::mutex> lock(mMutex); dropped = mQueue.size(); mQueue.clear(); }
+    { std::lock_guard<std::mutex> lock(mMutex); dropped = mQueue.size(); mQueue.clear(); mBackground.clear(); }
     mPending.fetch_sub(static_cast<int>(dropped));
   }
 
@@ -81,15 +93,16 @@ private:
   {
     for (;;)
     {
-      std::function<void()> job;
+      std::function<void()> job; bool counted = false;
       {
         std::unique_lock<std::mutex> lock(mMutex);
-        mCv.wait(lock, [this]() { return mStop.load() || !mQueue.empty(); });
-        if (mQueue.empty()) { mLive.fetch_sub(1); return; }   // stop requested and nothing left; this thread touches no member after this
-        job = std::move(mQueue.front()); mQueue.pop_front();
+        mCv.wait(lock, [this]() { return mStop.load() || !mQueue.empty() || !mBackground.empty(); });
+        if (mQueue.empty() && mBackground.empty()) { mLive.fetch_sub(1); return; }   // stop requested and nothing left; this thread touches no member after this
+        if (!mQueue.empty()) { job = std::move(mQueue.front()); mQueue.pop_front(); counted = true; }
+        else { job = std::move(mBackground.front()); mBackground.pop_front(); }
       }
       try { job(); } catch (...) {}   // an exception must not leave the thread (it would end the host)
-      mPending.fetch_sub(1);
+      if (counted) mPending.fetch_sub(1);
     }
   }
 
@@ -98,7 +111,7 @@ private:
   std::atomic<int> mLive{0}, mPending{0};
   std::mutex mMutex;
   std::condition_variable mCv;
-  std::deque<std::function<void()>> mQueue;
+  std::deque<std::function<void()>> mQueue, mBackground;
 };
 
 }  // namespace dgg

@@ -44,6 +44,22 @@ public:
     }
   }
 
+  // Samples [k0, k1) of the output from nodes that cover only part of the run: the same sums as Resample for those samples. The caller guarantees t[m - 2] >= t0 + (k1 - 1) / fs + Margin() (or that the nodes are complete).
+  void ResampleRange(const std::vector<double>& t, const std::vector<double>& v, double t0, size_t k0, size_t k1, std::vector<double>& out) const
+  {
+    out.assign(k1 - k0, 0.0); const size_t m = t.size(); if (m < 2) return;
+    auto w = [&](size_t j) { return j == 0 ? 0.5 * (t[1] - t[0]) : j == m - 1 ? 0.5 * (t[m - 1] - t[m - 2]) : 0.5 * (t[j + 1] - t[j - 1]); };
+    size_t lo = static_cast<size_t>(std::lower_bound(t.begin(), t.end(), t0 + static_cast<double>(k0) / fs_ - half_) - t.begin());
+    for (size_t k = k0; k < k1; ++k)
+    {
+      const double tk = t0 + static_cast<double>(k) / fs_;
+      while (lo < m && t[lo] < tk - half_) ++lo;
+      double num = 0.0, den = 0.0;
+      for (size_t j = lo; j < m && t[j] <= tk + half_; ++j) { const double h = Kernel(t[j] - tk) * w(j); num += h * v[j]; den += h; }
+      out[k - k0] = den != 0.0 ? num / den : 0.0;
+    }
+  }
+
 private:
   static constexpr int kTab = 1 << 15;
   double Kernel(double tau) const { const double x = (tau + half_) * (kTab / (2.0 * half_)); const int i = static_cast<int>(x); const double f = x - i; return tab_[static_cast<size_t>(i)] * (1.0 - f) + tab_[static_cast<size_t>(i) + 1] * f; }

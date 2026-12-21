@@ -190,8 +190,8 @@ public:
   }
   static int SheetOfVoice(Voice909 v) { switch (v) { case Voice909::Bd: return 0; case Voice909::Sd: return 1; case Voice909::Lt: return 2; case Voice909::Mt: return 3; case Voice909::Ht: return 4; default: return -1; } }
   // Pots of a voice that the calibration of its sheet depends on (bytes of 909PotParams.h, nominal = 0): BD / LT / MT / HT only on tune (byte 0), the other pots change the oscillator frequency by <= 0.002 %. The calibration runs and is stored for this reduced state.
-  // SD keeps all its pots: its stored orbit carries the whole state of the sheet block into the hit, which depends on pot 2 as well.
-  static uint64_t CalibrationPots(Voice909 v, uint64_t params) { return (v == Voice909::Bd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht) ? (params & 0xFFull) : params; }
+  // SD: tune and tone (bytes 0 and 1): its stored orbit carries the whole state of the sheet block into the hit, which depends on tone; level and snappy (bytes 2 and 3) only act behind the oscillators and relax within the idle before the trigger.
+  static uint64_t CalibrationPots(Voice909 v, uint64_t params) { return (v == Voice909::Bd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht) ? (params & 0xFFull) : v == Voice909::Sd ? (params & 0xFFFFull) : params; }
   static Voice909 VoiceOfSheet(int which) { switch (which) { case 0: return Voice909::Bd; case 1: return Voice909::Sd; case 2: return Voice909::Lt; case 3: return Voice909::Mt; default: return Voice909::Ht; } }
   bool CalibrateSheet(int which, uint64_t ownParams, n909::SheetPhase& sp)
   {
@@ -219,7 +219,7 @@ public:
   {
     return SheetStore().Get(SharedKey(w, own), abort_, [&](n909::SheetPhase& x) { if (CalibrateSheet(w, own, x)) return true; if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d: %s\n", w, x.why.c_str()); return false; });
   }
-  // Tune grid of the tom calibration (LT / MT / HT): the calibration of a tune between two grid tunes is the linear interpolation (in the tune position) of the two exact calibrations at the grid tunes (turning values, slopes and the
+  // Tune grid of the calibration of BD, LT, MT and HT: the calibration of a tune between two grid tunes is the linear interpolation (in the tune position) of the two exact calibrations at the grid tunes (turning values, slopes and the
   // state map of the sheet); the grid tunes (the nominal one included) are calibrated once per process and shared. The stored frequencies of neighbouring tunes scatter by 1.6e-3 relative around a smooth curve (the fit of the idle run),
   // the interpolation error is of that size; hits equal those of the exact calibration to the spread of a negligible change of the run (DETAILS 24.22).
   static constexpr int kTuneGridIntervals = 8;
@@ -246,6 +246,13 @@ public:
     for (size_t k = 0; k < out->G.size(); ++k) out->G[k] += wb * (b->G[k] - out->G[k]);
     return out;
   }
+  // The exact calibrations of the tune grid points of a voice (BD, LT, MT, HT; the SD calibration is not interpolated): done once per process, so that a tune between two grid points needs no calibration of its own.
+  bool WarmTuneGrid(Voice909 v)
+  {
+    const int w = SheetOfVoice(v); if (w < 0 || w == 1 || !Ready()) return false;
+    for (int i = 0; i <= kTuneGridIntervals; ++i) if (!ExactSheet(w, TuneKey(TuneNodeQ(i)))) return false;
+    return true;
+  }
   bool ApplyPhase(Voice909 v, uint64_t params, uint64_t seed, double timeShift = -1.0)
   {
     if (!Ready()) return false; n909::PartNet& net = *net_; std::vector<int> sheets;
@@ -253,7 +260,7 @@ public:
     std::vector<std::shared_ptr<const n909::SheetPhase>> sp; const auto cur = net.snapshot();
     for (int w : sheets) {
       const uint64_t own = (SheetOfVoice(v) == w) ? CalibrationPots(v, params) : 0;
-      auto p = (SheetOfVoice(v) == w && w >= 2 && w <= 4) ? TuneSheet(w, own) : ExactSheet(w, own);
+      auto p = (SheetOfVoice(v) == w && (w <= 0 || (w >= 2 && w <= 4))) ? TuneSheet(w, own) : ExactSheet(w, own);
       if (!p) { SetPots(v, params); net.restore(cur); return false; }
       sp.push_back(std::move(p));
     }
@@ -290,10 +297,14 @@ public:
     out.clear();
     if (!Supports(req.voice) || req.noise != NoisePath909::Reference5us) return false;
     if (!Ready()) return false;
-    return Render(req.voice, req.params, req.anchorCode, req.noiseSeed, req.seconds, req.sampleRateHz, out, req.streamKnot);
+    progress_ = req.progress;
+    const bool ok = Render(req.voice, req.params, req.anchorCode, req.noiseSeed, req.seconds, req.sampleRateHz, out, req.streamKnot);
+    progress_ = nullptr;
+    return ok;
   }
 
 private:
+  ProgressSink909* progress_ = nullptr;   // the sink of the run being rendered (preview), else null
   // Circuit pots of a voice in the order of 909PotParams.h (names of the deck parameters without vr_).
   static const char* const* PotNames(Voice909 v, int& n)
   {
@@ -467,17 +478,41 @@ private:
     net.fineRatio = FineRatio(v); net.hybH = HybridWindow(v); if (const char* fr = std::getenv("DGG_FINERATIO")) net.fineRatio = std::atof(fr);   // test hook: other ladder ratio, 0 = constant fine step
     net.fineLateFrom = t0 + kFineLateFromT; net.fineLateDt = FineLateDt(v);   // from kFineLateFromT after the trigger the fine event step is FineLateDt(v) instead of kFineDt (0: unchanged)
     net.freezeIdle = std::getenv("DGG_PART_FREEZE") ? std::atoi(std::getenv("DGG_PART_FREEZE")) != 0 : !idleOld;   // test hook (E-02): the blocks of the other voices rest during the idle run before the trigger
-    const double tEndHit = t0 + static_cast<double>(nOut) * ts + 2e-4 + fMargin; const bool runOk = v == Voice909::Hc ? RunHcStaged(net, t0, tEndHit) : RunHit(net, t0, tEndHit, v == Voice909::Sd || v == Voice909::Bd); net.quietUntil = -1.0;
+    // Preview: the output is reported while the hit renders. After a window the samples whose filter kernel lies completely within the recorded nodes are final (the same sums as at the end).
+    struct Stream { std::vector<float> y; bool idleOk = false; double idle = 0.0; } stream;
+    if (progress_)
+    {
+      const size_t chunk = static_cast<size_t>(0.005 * fs);
+      stream.y.reserve(nOut);
+      net.afterWindow = [&, chunk](double) {
+        const auto& pr = net.probes[0]; const size_t m = pr.t.size(); if (m < 4) return;
+        if (!stream.idleOk) { if (pr.t.back() < t0) return; stream.idle = IdleLevel(pr.t, pr.v, t0); stream.idleOk = true; }
+        const double covered = pr.t[m - 2] - fMargin;
+        if (covered < t0) return;
+        const size_t kEnd = std::min<size_t>(nOut, static_cast<size_t>((covered - t0) * fs) + 1), k0 = stream.y.size();
+        if (kEnd < k0 + chunk) return;
+        std::vector<double> yk; ofilt.ResampleRange(pr.t, pr.v, t0, k0, kEnd, yk);
+        for (size_t i = 0; i < yk.size(); ++i) stream.y.push_back(static_cast<float>(yk[i] - stream.idle));
+        progress_->Push(k0, stream.y.data() + k0, kEnd - k0);
+      };
+    }
+    const double tEndHit = t0 + static_cast<double>(nOut) * ts + 2e-4 + fMargin; const bool runOk = v == Voice909::Hc ? RunHcStaged(net, t0, tEndHit) : RunHit(net, t0, tEndHit, v == Voice909::Sd || v == Voice909::Bd); net.quietUntil = -1.0; net.afterWindow = nullptr;
     if (!runOk) { out.clear(); return false; }
     if (std::getenv("DGG_PART_STATS")) { for (auto& bp : net.blocks) if (bp->qFixed + bp->qAd > 0) { fprintf(stderr, "quiet block %s: fixed steps %ld (%.1f ms), controlled steps %ld (%.1f ms)\n", bp->name.c_str(), bp->qFixed, 1e3 * bp->qFixedT, bp->qAd, 1e3 * bp->qAdT); fprintf(stderr, "   hold steps %ld, predicted-flip steps %ld; by op-amp (out node): ", bp->nHold, bp->nPred); for (size_t oi = 0; oi < bp->predBy.size(); ++oi) if (bp->predBy[oi] || bp->statBy[oi]) fprintf(stderr, "%s pred %ld stat %ld; ", bp->net.nodeName[static_cast<size_t>(bp->net.op[oi].out)].c_str(), bp->predBy[oi], bp->statBy[oi]); fprintf(stderr, "\n"); bp->nHold = bp->nPred = 0; bp->predBy.clear(); bp->statBy.clear(); bp->qFixed = bp->qAd = 0; bp->qFixedT = bp->qAdT = 0.0; } }
     if (std::getenv("DGG_PART_STATS")) { fprintf(stderr, "PartNet: windows %ld passes %ld unconverged %ld hist", net.windows, net.passes, net.unconverged); for (int i = 1; i < 8; ++i) fprintf(stderr, " %d:%ld", i, net.itHist[i]); fprintf(stderr, " max mismatch %.3g\n", net.ifMaxMismatch); }
     const auto& pr = net.probes[0];
     if (pr.t.size() < 2) { out.clear(); return false; }
-    std::vector<double> yk; ofilt.Resample(pr.t, pr.v, t0, nOut, yk);   // low-pass resampling of the step ends to the host instants (OutputFilter909)
-    const size_t i1 = std::min<size_t>(static_cast<size_t>(std::lower_bound(pr.t.begin(), pr.t.end(), t0) - pr.t.begin()), pr.t.size() - 1), i0 = i1 > 0 ? i1 - 1 : 0;   // idle level: the raw output just before the trigger
-    const double idle = i1 == i0 ? pr.v[i0] : pr.v[i0] + (pr.v[i1] - pr.v[i0]) * std::min(std::max((t0 - pr.t[i0]) / std::max(pr.t[i1] - pr.t[i0], 1e-30), 0.0), 1.0);
-    out.assign(nOut, 0.0f); for (size_t k = 0; k < nOut; ++k) out[k] = static_cast<float>(yk[k] - idle);
+    const size_t kStreamed = stream.y.size();   // samples already final (reported to the preview): only the rest is resampled
+    std::vector<double> yk; ofilt.ResampleRange(pr.t, pr.v, t0, kStreamed, nOut, yk);   // low-pass resampling of the step ends to the host instants (OutputFilter909)
+    const double idle = kStreamed > 0 ? stream.idle : IdleLevel(pr.t, pr.v, t0);
+    out.assign(nOut, 0.0f); std::copy(stream.y.begin(), stream.y.end(), out.begin()); for (size_t k = kStreamed; k < nOut; ++k) out[k] = static_cast<float>(yk[k - kStreamed] - idle);
     return true;
+  }
+  // Idle level of the output: the raw output just before the trigger.
+  static double IdleLevel(const std::vector<double>& t, const std::vector<double>& v, double t0)
+  {
+    const size_t i1 = std::min<size_t>(static_cast<size_t>(std::lower_bound(t.begin(), t.end(), t0) - t.begin()), t.size() - 1), i0 = i1 > 0 ? i1 - 1 : 0;
+    return i1 == i0 ? v[i0] : v[i0] + (v[i1] - v[i0]) * std::min(std::max((t0 - t[i0]) / std::max(t[i1] - t[i0], 1e-30), 0.0), 1.0);
   }
   static constexpr double kNoiseLateFromT = 0.02, kNoiseLateBypass = 0.1;   // noise block of LT / MT / HT: time after the trigger and bypass tolerance (V) from there on (accepted against NGSpice P, all cells <= -33.8 dB)
   static constexpr double kBypassTolBase = 1e-4, kBypassTolHit = 2e-3;   // E-12 (speed order 12: 1e-3 -> 2e-3, hit -4...-5 %, vs production <= -42.9 dB, vs NGSpice cells >= -33.6 dB): SD / toms 2e-3 in the hit run (window errors against 1e-4 <= -42 dB, 1.2-3.3 mV; against NGSpice within 2.2 dB of 1e-4), BD and HC 1e-4 (BD 0.8 V at 1e-3: 200-350 ms window -29.5 dB against NGSpice, 1e-4 -39 dB; HC 1e-3 departs from 1e-4 by -50 dB)

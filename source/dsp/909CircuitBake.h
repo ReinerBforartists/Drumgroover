@@ -25,6 +25,9 @@ public:
     return pcm_.Run(req, out);
   }
 
+  // The tune grid calibrations of the voice (on the circuit that renders it), see CircuitRunner909::WarmTuneGrid.
+  bool WarmTuneGrid(Voice909 v) { return CircuitRunner909::Supports(v) && (CircuitRunner909::SplitNoiseVoice(v) ? circuitTom_ : circuit_).WarmTuneGrid(v); }
+
 private:
   CircuitRunner909 circuit_, circuitTom_; PcmModelRunner909 pcm_; std::function<void(const std::string&)> log_; bool logged_ = false;
 };

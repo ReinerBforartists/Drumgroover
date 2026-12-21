@@ -2088,9 +2088,10 @@ function dePreviewDialogUpdate(p) {
   if (!dePreview.done && p.previewSeq !== dePreview.seq) {
     dePreview.done = true; clearInterval(dePreview.timer);
     dlg.time.textContent = (p.previewMs / 1000).toFixed(2) + ' s';
-    dlg.message.textContent = 'Preview baked (request to stored sample, measured by the host). Click OK to continue.';
+    dlg.message.textContent = (p.previewFirstMs >= 0 ? 'First sound audible after ' + (p.previewFirstMs / 1000).toFixed(2) + ' s. ' : '') + 'Preview baked (request to complete sample, measured by the host). Click OK to continue.';
     dlg.ok.disabled = false;
   } else if (!dePreview.done) {
+    if (p.previewFirstMs >= 0) dlg.message.textContent = 'First sound audible after ' + (p.previewFirstMs / 1000).toFixed(2) + ' s; the rest of the sample is still rendering…';
     if (p.previewBusy) dePreview.idleSince = 0;
     else if (!dePreview.idleSince) dePreview.idleSince = now;
     else if (now - dePreview.idleSince > 1500) {

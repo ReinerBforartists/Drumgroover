@@ -828,6 +828,7 @@ bool DragActive909()
 // The temporary sample of a knob drag renders on its own lane (909PreviewLane.h), not in the baker queue: it never waits for the jobs of a cache bake.
 // Duration of the last finished preview render (request to stored sample) and a counter of the finished ones: the status bar shows them after the render.
 std::atomic<int> gPreview909LastMs{0};
+std::atomic<int> gPreview909FirstMs{-1};   // request to the first finished part of the preview sample (the hits play it from there), -1: none yet
 std::atomic<unsigned> gPreview909Seq{0}, gPreview909Req{0};   // finished renders / queued renders
 void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Release909Preview(dgg::Voice909 voice);
@@ -1501,7 +1502,7 @@ void DrumGroover::OnIdle()
       {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
       {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
       {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly},
-      {"previewMs", gPreview909LastMs.load(std::memory_order_relaxed)}, {"previewSeq", gPreview909Seq.load(std::memory_order_acquire)},
+      {"previewMs", gPreview909LastMs.load(std::memory_order_relaxed)}, {"previewFirstMs", gPreview909FirstMs.load(std::memory_order_relaxed)}, {"previewSeq", gPreview909Seq.load(std::memory_order_acquire)},
       {"previewReq", gPreview909Req.load(std::memory_order_acquire)}, {"previewBusy", dgg::PreviewLane909::Instance().Busy()}
     };
     static nlohmann::json sLastProgress;
@@ -3563,6 +3564,7 @@ uint64_t gPreview909Params[static_cast<int>(dgg::Voice909::kCount)] = {};
 bool gPreview909Has[static_cast<int>(dgg::Voice909::kCount)] = {};
 bool gPreview909Released[static_cast<int>(dgg::Voice909::kCount)] = {};
 std::atomic<unsigned> gPreview909Gen[static_cast<int>(dgg::Voice909::kCount)];
+std::atomic<unsigned> gPreview909Warm{0};   // counts the preview requests of all voices: the tune grid jobs (background of the preview lane) stop when it changes
 std::string Preview909BaseName(dgg::Voice909 v) { return std::string("909tmp_") + dgg::VoiceName909(v); }
 void Release909Preview(dgg::Voice909 voice)
 {
@@ -3576,18 +3578,37 @@ void Forget909PreviewRequests()
 {
   std::lock_guard<std::mutex> lock(gPreview909Mutex);
   for (int v = 0; v < static_cast<int>(dgg::Voice909::kCount); ++v)
-    if (gPreview909Has[v] && !dgg::PreviewSample909::Instance().Get(static_cast<dgg::Voice909>(v), gPreview909Params[v])) gPreview909Has[v] = false;
+    if (gPreview909Has[v] && !dgg::PreviewSample909::Instance().Get(static_cast<dgg::Voice909>(v), gPreview909Params[v]))
+    {
+      gPreview909Has[v] = false;
+      dgg::PreviewSample909::Instance().DropPartial(static_cast<dgg::Voice909>(v), gPreview909Params[v]);   // its render was stopped: the unfinished sample goes
+    }
 }
 void Clear909PreviewFiles()   // leftovers of an earlier session
 {
   std::error_code ec;
   for (int v = 0; v < static_cast<int>(dgg::Voice909::kCount); ++v) std::filesystem::remove(VariantFilePath(Preview909BaseName(static_cast<dgg::Voice909>(v)), 1), ec);
 }
+// The renderer of a preview lane thread (one per thread, shared by the preview jobs and the tune grid jobs).
+dgg::BakeRunner909& Preview909Runner() { thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); }); return runner; }
+// Passes the finished output of one model run of a preview to its partial sample (played while the rest renders).
+struct Preview909Sink : dgg::ProgressSink909
+{
+  std::shared_ptr<dgg::PreviewPartial909> partial; int run = 0;
+  std::atomic<unsigned>* gen = nullptr; unsigned ownGen = 0; std::chrono::steady_clock::time_point requestedAt;
+  void Push(size_t k0, const float* y, size_t n) override
+  {
+    partial->PushRun(run, k0, y, n);
+    if (partial->len.load(std::memory_order_acquire) > 0 && gen->load(std::memory_order_relaxed) == ownGen)   // the first audible part of the request that is current
+    { int none = -1; gPreview909FirstMs.compare_exchange_strong(none, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - requestedAt).count()), std::memory_order_relaxed); }
+  }
+};
 // The pot state of a miss while a knob is moved: bakes the preview sample of that pot state (the velocity of this hit) unless it exists or is being baked.
 void Enqueue909Preview(const dgg::SetKey909& key)
 {
   dgg::AccentRun909 runs[2];
-  if (dgg::AccentRuns909(key.voice, key.accentCode, runs) == 0) return;
+  const int nRuns = dgg::AccentRuns909(key.voice, key.accentCode, runs);
+  if (nRuns == 0) return;
   const int v = static_cast<int>(key.voice);
   {
     std::lock_guard<std::mutex> lock(gPreview909Mutex);
@@ -3595,21 +3616,38 @@ void Enqueue909Preview(const dgg::SetKey909& key)
     std::error_code ec; std::filesystem::remove(VariantFilePath(Preview909BaseName(key.voice), 1), ec);
     gPreview909Params[v] = key.params; gPreview909Has[v] = true; gPreview909Released[v] = false;
   }
-  const unsigned ownGen = gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed) + 1;   // a preview job of this voice that still runs for an older pot state stops (BakeScope below)
+  const unsigned ownGen = gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed) + 1;   // a preview job of this voice that still runs for an older pot state
+  // Only the Level pot moved against the rendered sample of this voice (same hit, same other pots): the level is a pure divider of the circuit output, the sample of the new level is the rendered one times q / q0; no render.
+  if (dgg::PreviewSample909::Instance().Derive(key))
+  {
+    gPreview909Warm.fetch_add(1, std::memory_order_relaxed);
+    gPreview909FirstMs.store(0, std::memory_order_relaxed); gPreview909LastMs.store(0, std::memory_order_relaxed);
+    gPreview909Req.fetch_add(1, std::memory_order_release); gPreview909Seq.fetch_add(1, std::memory_order_release);
+    DggAppLog("909 preview " + dgg::SetBaseName909(key) + ": level move, derived from the rendered sample (no render)");
+    return;
+  } stops (BakeScope below)
   const unsigned abortGen = dgg::BakeAbortCounter().load();
+  const unsigned warmGen = gPreview909Warm.fetch_add(1, std::memory_order_relaxed) + 1;   // the tune grid jobs that run for an earlier preview stop
   const auto requestedAt = std::chrono::steady_clock::now();
+  gPreview909FirstMs.store(-1, std::memory_order_relaxed);
   gPreview909Req.fetch_add(1, std::memory_order_release);
   // The model runs of the hit (one for an anchor accent code, two for a blend) are independent: one baker job per run (BakePlan909), the job that finishes last mixes the sample.
   auto plan = std::make_shared<dgg::BakePlan909>();
   plan->Add(key, 1);
+  // The hits of this pot state play the finished part of the sample while the runs go on (circuit voices; not when a complete sample of this pot state already stands).
+  auto sinks = std::make_shared<std::vector<Preview909Sink>>(static_cast<size_t>(plan->RunCount()));
+  if (plan->RunCount() == nRuns && dgg::CircuitRunner909::Supports(key.voice))
+    if (auto partial = dgg::PreviewSample909::Instance().Begin(key.voice, key.params, static_cast<size_t>(dgg::HitSeconds909(key.voice) * key.sampleRateHz + 0.5), runs, nRuns))
+      for (int r = 0; r < plan->RunCount(); ++r) { Preview909Sink& sk = (*sinks)[static_cast<size_t>(r)]; sk.partial = partial; sk.run = r; sk.gen = &gPreview909Gen[v]; sk.ownGen = ownGen; sk.requestedAt = requestedAt; plan->SetProgress(r, &(*sinks)[static_cast<size_t>(r)]); }
   for (int r = 0; r < plan->RunCount(); ++r)
     dgg::PreviewLane909::Instance().Enqueue([=]() {
+      (void)sinks;   // keeps the sinks of the runs alive until the job is gone
       {
         std::lock_guard<std::mutex> lock(gPreview909Mutex);
         if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) return;   // the knob moved on while this job waited: nothing to bake
       }
       const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
-      thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });
+      dgg::BakeRunner909& runner = Preview909Runner();
       std::vector<int> ready;
       if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
       for (int o : ready)
@@ -3621,13 +3659,19 @@ void Enqueue909Preview(const dgg::SetKey909& key)
           if (gPreview909Has[v] && gPreview909Params[v] == key.params)   // not replaced by a newer pot state meanwhile
           {
             // the temporary sample of a knob turn lives in memory only: nothing of a knob drag is written to the cache folder
-            dgg::PreviewSample909::Instance().Set(key.voice, key.params, std::move(tap));
+            dgg::PreviewSample909::Instance().SetRendered(key, std::move(tap));
             gPreview909LastMs.store(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - requestedAt).count()), std::memory_order_relaxed);
             gPreview909Seq.fetch_add(1, std::memory_order_release);
           }
         }
         DggAppLog("909 preview bake " + dgg::SetBaseName909(key) + ": " + (res == dgg::BakeResult909::Ok ? "Ok " + std::to_string(gPreview909LastMs.load()) + " ms" : "not stored"));
       }
+    });
+  // Behind the preview, in the time the knob rests: the calibrations of the tune grid of the voice (BD, LT, MT, HT), so that every later tune needs none of its own. Stops with the next preview of the voice.
+  if (key.voice != dgg::Voice909::Sd && dgg::CircuitRunner909::Supports(key.voice) && key.voice != dgg::Voice909::Hc)
+    dgg::PreviewLane909::Instance().EnqueueBackground([=]() {
+      const dgg::BakeScope bakeScope(abortGen, &gPreview909Warm, warmGen);   // any preview request stops it
+      if (!dgg::BakeAborted()) Preview909Runner().WarmTuneGrid(key.voice);
     });
 }
 

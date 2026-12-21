@@ -87,26 +87,116 @@ private:
 struct LastHit909 { std::atomic<int> accentCode{-1}, noise{0}, sampleRateHz{0}; };
 inline LastHit909& LastHitOf909(Voice909 v) { static LastHit909 a[static_cast<int>(Voice909::kCount)]; return a[static_cast<int>(v)]; }
 
+// A preview sample that is still being rendered: the output of its model runs as far as it is finished (the blend of the accent runs of every sample that all runs have reached). The buffer has its final size from
+// the start and is only written beyond `len`, so the audio thread reads [0, len) without a lock. A hit that starts before the sample is complete plays what exists and is silent for the rest (it keeps its time).
+class PreviewPartial909
+{
+public:
+  PreviewPartial909(size_t samples, const AccentRun909* runs, int nRuns) : data(samples, 0.0f), mRuns(nRuns) { for (int i = 0; i < nRuns && i < 2; ++i) mAcc[i] = runs[i]; }
+  std::vector<float> data;               // final size; [0, len) is written
+  std::atomic<size_t> len{0};            // finished samples
+  std::atomic<bool> done{false};         // the complete sample is stored (len == data.size())
+  // Run `run` (0 / 1: the accent run) finished samples [k0, k0 + n) of its output.
+  void PushRun(int run, size_t k0, const float* y, size_t n)
+  {
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (run < 0 || run >= mRuns || k0 != mY[run].size() || done.load(std::memory_order_relaxed)) return;
+    mY[run].insert(mY[run].end(), y, y + n);
+    size_t avail = mY[0].size(); if (mRuns == 2) avail = std::min(avail, mY[1].size());
+    avail = std::min(avail, data.size());
+    const size_t from = len.load(std::memory_order_relaxed);
+    for (size_t k = from; k < avail; ++k)
+      data[k] = mRuns == 1 ? mY[0][k] : static_cast<float>(mAcc[0].weight * static_cast<double>(mY[0][k]) + mAcc[1].weight * static_cast<double>(mY[1][k]));   // MixAccentRuns909
+    if (avail > from) len.store(avail, std::memory_order_release);
+  }
+  // The complete sample (the same samples): ends the partial state.
+  void Finish(const std::vector<float>& full)
+  {
+    std::lock_guard<std::mutex> lock(mMutex);
+    if (full.size() == data.size()) { const size_t from = len.load(std::memory_order_relaxed); std::copy(full.begin() + static_cast<std::ptrdiff_t>(from), full.end(), data.begin() + static_cast<std::ptrdiff_t>(from)); len.store(data.size(), std::memory_order_release); }
+    done.store(true, std::memory_order_release);
+  }
+private:
+  std::mutex mMutex; std::vector<float> mY[2]; AccentRun909 mAcc[2]; int mRuns;
+};
+
 // The preview sample of a knob drag (not part of the cache): one per voice, the sound of the pot state the knob is at, played by every hit of that pot state until another preview sample replaces it.
-// It is baked in the background while the knob moves (one hit) and is independent of the cache sets, which are baked after the release.
+// It is baked in the background while the knob moves (one hit) and is independent of the cache sets, which are baked after the release. While it renders, its finished part is already played (PreviewPartial909).
 class PreviewSample909
 {
 public:
   static PreviewSample909& Instance() { static PreviewSample909 inst; return inst; }
   void Set(Voice909 v, uint64_t params, std::vector<float> samples)
   {
-    auto buf = std::make_shared<const std::vector<float>>(std::move(samples));
-    std::lock_guard<std::mutex> lock(mMutex); mSlot[static_cast<int>(v)] = { params, std::move(buf) };
+    SetRendered(nullptr, v, params, std::move(samples));
   }
-  // The preview sample of the voice when it was made for this pot state, else nullptr.
+  // The rendered sample of the hit `key` (accent code, noise path and rate are kept for Derive).
+  void SetRendered(const SetKey909& key, std::vector<float> samples) { SetRendered(&key, key.voice, key.params, std::move(samples)); }
+  // The sample of a request that only moves the Level pot: the rendered sample of the same hit at another level times q / q0 (the level pot is a pure divider of the output). False when the voice has no
+  // rendered sample of the same hit and the same other pots, or it was rendered at level 0.
+  bool Derive(const SetKey909& key)
+  {
+    const int li = LevelPot909(key.voice); if (li < 0) return false;
+    std::shared_ptr<const std::vector<float>> base; int baseQ = 0;
+    {
+      std::lock_guard<std::mutex> lock(mMutex); const Slot& s = mSlot[static_cast<int>(key.voice)];
+      const uint64_t others = ~(0xFFull << (8 * li));
+      if (!s.base || !s.hasMeta || s.baseQ <= 0 || s.meta.accentCode != key.accentCode || s.meta.noise != key.noise || s.meta.sampleRateHz != key.sampleRateHz || (s.baseParams & others) != (key.params & others)) return false;
+      base = s.base; baseQ = s.baseQ;
+    }
+    const double r = static_cast<double>(LevelQ(key.params, li)) / static_cast<double>(baseQ);
+    auto out = std::make_shared<std::vector<float>>(base->size());
+    for (size_t i = 0; i < out->size(); ++i) (*out)[i] = static_cast<float>(static_cast<double>((*base)[i]) * r);
+    std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(key.voice)];
+    if (s.base != base) return false;   // replaced meanwhile
+    s.params = key.params; s.buf = std::move(out); s.partial = nullptr; return true;
+  }
+  // The sample being rendered for this pot state starts: replaces the sample of the voice (hits of this pot state play its finished part).
+  std::shared_ptr<PreviewPartial909> Begin(Voice909 v, uint64_t params, size_t samples, const AccentRun909* runs, int nRuns)
+  {
+    std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(v)];
+    if (s.buf && s.params == params) return nullptr;   // a complete sample of this pot state stands: it plays until the new one replaces it
+    auto p = std::make_shared<PreviewPartial909>(samples, runs, nRuns);
+    s = Slot(); s.params = params; s.partial = p;
+    return p;
+  }
+  // The pot state's render stopped without a sample (Pause / Close): its partial sample goes.
+  void DropPartial(Voice909 v, uint64_t params)
+  {
+    std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(v)];
+    if (s.partial && s.params == params && !s.buf) s = Slot();
+  }
+  // The complete preview sample of the voice when it was made for this pot state, else nullptr.
   std::shared_ptr<const std::vector<float>> Get(Voice909 v, uint64_t params)
   {
     std::lock_guard<std::mutex> lock(mMutex); const Slot& s = mSlot[static_cast<int>(v)];
     return s.buf && s.params == params ? s.buf : nullptr;
   }
+  // The sample of this pot state that is still being rendered, else nullptr.
+  std::shared_ptr<PreviewPartial909> GetPartial(Voice909 v, uint64_t params)
+  {
+    std::lock_guard<std::mutex> lock(mMutex); const Slot& s = mSlot[static_cast<int>(v)];
+    return s.partial && s.params == params ? s.partial : nullptr;
+  }
   void Clear() { std::lock_guard<std::mutex> lock(mMutex); for (Slot& s : mSlot) s = Slot(); }
 private:
-  struct Slot { uint64_t params = 0; std::shared_ptr<const std::vector<float>> buf; };
+  // buf: the sample played for `params`; base: the rendered sample it derives from (buf itself unless Derive made it) with its pots, level and hit (meta).
+  struct Slot { uint64_t params = 0; std::shared_ptr<const std::vector<float>> buf; std::shared_ptr<PreviewPartial909> partial; std::shared_ptr<const std::vector<float>> base; uint64_t baseParams = 0; int baseQ = 0; SetKey909 meta; bool hasMeta = false; };
+  static int LevelQ(uint64_t params, int li) { return static_cast<int>((params >> (8 * li)) & 0xFF) ^ kPotNominalQ909; }
+  void SetRendered(const SetKey909* key, Voice909 v, uint64_t params, std::vector<float> samples)
+  {
+    std::shared_ptr<PreviewPartial909> part;
+    {
+      std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(v)];
+      if (s.partial && s.params == params) part = s.partial;
+    }
+    if (part) part->Finish(samples);   // hits that already play the partial sample go on with the complete one
+    auto buf = std::make_shared<const std::vector<float>>(std::move(samples));
+    std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(v)];
+    s = Slot(); s.params = params; s.buf = buf;
+    const int li = LevelPot909(v);
+    if (key && li >= 0) { s.base = buf; s.baseParams = params; s.baseQ = LevelQ(params, li); s.meta = *key; s.hasMeta = true; }
+  }
   std::mutex mMutex; Slot mSlot[static_cast<int>(Voice909::kCount)];
 };
 
@@ -153,9 +243,10 @@ public:
     {
       // No baked set: cache state: the miss is reported so that the set gets baked; edited state: so that the temporary sample gets baked (once, when none of this pot state exists).
       mBuf = PreviewSample909::Instance().Get(mVoice, k.params);   // (the PCM voices have no noise: a preview sample is the hit)
-      if (cacheState || !mBuf) { ++mMisses; MissQueue909::Instance().Push(k); }
+      if (!mBuf) mPartial = PreviewSample909::Instance().GetPartial(mVoice, k.params);   // being rendered: the finished part plays
+      if (cacheState || (!mBuf && !mPartial)) { ++mMisses; MissQueue909::Instance().Push(k); }
     }
-    if (!mBuf)
+    if (!mBuf && !mPartial)
     {
       // The first hit is computed live, on the audio thread (909LiveHost.h), however long the model takes.
       static std::atomic<unsigned> liveCounter{0};
@@ -190,12 +281,14 @@ public:
   // The circuit of this voice replaces a sounding hit at a retrigger (shown against NGSpice for bass drum, snare, hand clap, hi-hats, crash and ride); the toms sum their hits.
   static bool ReplacesOnRetrigger(Voice909 v) { return v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Hc || IsPcmVoice909(v); }
 private:
+  static constexpr size_t kPartialFade = 96;   // samples (2 ms)
   static constexpr double kHandover0 = 0.3e-3, kHandover1 = 1.0e-3;   // seconds after the new trigger
   long mAge = 0, mFadeOutFrom = -1; bool mFadeIn = false;
   void Render(double* out, int nFrames)
   {
     const float* b; size_t n; bool complete;
     if (mBuf) { b = mBuf->data(); n = mBuf->size(); complete = true; }
+    else if (mPartial) { complete = mPartial->done.load(std::memory_order_acquire); n = mPartial->len.load(std::memory_order_acquire); b = mPartial->data.data(); }   // (done first: a complete sample has its full length)
     else if (mLiveOn)
     {
       // the live hit computes the samples this block needs
@@ -213,16 +306,24 @@ private:
     else return;
     if (std::fabs(mRate - 1.0) < 1e-12)
     {
-      for (int i = 0; i < nFrames && mPos < n; ++i, ++mPos) out[i] += kVoltToSample909 * static_cast<double>(b[mPos]);
+      int i = 0; const bool waiting = mPartial && !complete;
+      for (; i < nFrames && mPos < n; ++i, ++mPos)
+      {
+        // the end of the finished part of a sample that is still rendering fades out (no click where the hit runs into the frontier)
+        const double g = waiting && n - mPos < kPartialFade ? static_cast<double>(n - mPos) / static_cast<double>(kPartialFade) : 1.0;
+        out[i] += kVoltToSample909 * g * static_cast<double>(b[mPos]);
+      }
+      if (waiting) mPos += static_cast<size_t>(nFrames - i);   // not rendered yet: silent, the hit keeps its time
     }
     else
     {
       // transposition: the baked set is read at pitchRatio samples per output sample (Catmull-Rom between the neighbours)
       auto at = [&](long j) { return (j < 0 || j >= static_cast<long>(n)) ? 0.0 : static_cast<double>(b[static_cast<size_t>(j)]); };
-      for (int i = 0; i < nFrames && mPos < n; ++i)
+      const bool waiting = mPartial && !complete;   // a partial sample: the hit goes on in silence beyond its finished part
+      for (int i = 0; i < nFrames && (mPos < n || waiting); ++i)
       {
         const long j = static_cast<long>(mPos); const double t = mFrac;
-        if (!complete && static_cast<size_t>(j) + 2 >= n) break;
+        if (!complete && static_cast<size_t>(j) + 2 >= n) { if (!mPartial) break; mFrac += mRate; const size_t adv0 = static_cast<size_t>(mFrac); mPos += adv0; mFrac -= static_cast<double>(adv0); continue; }   // a partial sample: silent beyond its finished part
         const double y0 = at(j - 1), y1 = at(j), y2 = at(j + 1), y3 = at(j + 2);
         out[i] += kVoltToSample909 * (y1 + 0.5 * t * (y2 - y0 + t * (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3 + t * (3.0 * (y1 - y2) + y3 - y0))));
         mFrac += mRate;
@@ -230,9 +331,10 @@ private:
       }
     }
     if (mPos >= n && complete) EndHit();
+    else if (mPartial && mPos >= mPartial->data.size()) EndHit();   // a partial sample that never completed (its render was stopped) ends with its length
   }
 public:
-  bool IsActive() const override { return mBuf != nullptr || mLiveOn; }
+  bool IsActive() const override { return mBuf != nullptr || mPartial != nullptr || mLiveOn; }
   void Choke() { EndHit(); }
   // Variant slot of a trigger at stream position `sample`: voices triggered at the same sample get the same slot (the same stretch of the shared noise stream, StreamKnot909), other positions an independent one.
   static int SlotOfTrigger(uint64_t sample, int slots)
@@ -285,7 +387,7 @@ public:
   double basePitch = 1.0;    // fixed transposition of the instrument (the floor toms are the low tom pitched down, 909Kit.h); the Pitch knob acts on top of it
 private:
   Voice909 mVoice; NoisePath909 mNoise = NoisePath909::Reference5us;
-  void EndHit() { mBuf.reset(); if (mBankSrc) { LiveBank909::Instance().Release(mVoice, mBankSrc, this); mBankSrc = nullptr; mLiveOn = false; } else if (mLiveOn) { LiveSynth909::Instance().Release(this); mLiveOn = false; } }
+  void EndHit() { mBuf.reset(); mPartial.reset(); if (mBankSrc) { LiveBank909::Instance().Release(mVoice, mBankSrc, this); mBankSrc = nullptr; mLiveOn = false; } else if (mLiveOn) { LiveSynth909::Instance().Release(this); mLiveOn = false; } }
   // Another voice takes over the bank source this hit runs on: it continues with the samples this hit had computed and not played yet; this hit ends.
   void HandOverTo(CachedVoice909& next)
   {
@@ -293,7 +395,7 @@ private:
     mBankSrc = nullptr; mLiveOn = false; mLiveBuf.clear(); mPos = 0; mFrac = 0.0;
   }
   LiveSource909* mBankSrc = nullptr;   // the source of the live bank this hit runs on (PCM voices)
-  std::shared_ptr<const std::vector<float>> mBuf; std::vector<float> mLiveBuf; bool mLiveOn = false, mLiveDone = false; size_t mPos = 0; unsigned mMisses = 0;
+  std::shared_ptr<const std::vector<float>> mBuf; std::shared_ptr<PreviewPartial909> mPartial; std::vector<float> mLiveBuf; bool mLiveOn = false, mLiveDone = false; size_t mPos = 0; unsigned mMisses = 0;
   double mFrac = 0.0, mRate = 1.0;
 };
 
