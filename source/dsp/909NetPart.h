@@ -75,6 +75,7 @@ class PartNet {
   double fineLateFrom = 1e30, fineLateDt = 0.0;   // from this time on the fine-event step is fineLateDt (0: off)
   double hybH = 0.0;   // > 0: hybrid block runner for the blocks with fine events (Radau IIA between the comparator events, radau.h); the relaxation window is hybH instead of H
   static constexpr double kHybGrid = 5e-6, kHybH0Fact = 4.0; static constexpr int kHybMaxFail = 8;   // output raster of the Radau steps, start step after production steps (x last production step), aborted Radau segments after which a hit runs on the production steps
+  double calLadder = 0.0;   // > 0: in the event windows of the calibration run (idle run, error-controlled) the step is max(fixed step, calLadder x distance to the comparator flip) up to eventHMax
   double fineRatio = 0.0;   // > 0: inside the fine event window the step is max(fine step, fineRatio x distance to the comparator flip) up to the base step (0: the constant fine step)
   double fineEventDt = 0.0;   /* > 0: blocks with fineEvents run their fixed-step windows with this step around predicted / just happened comparator flips (op-amp outputs in saturation: input difference extrapolated to its zero crossing within eventMargin, or eventHold after a flip) and with fixedDt otherwise; default off */ double quietUntil = -1.0, eventHMax = 3e-6, eventMargin = 20e-6, eventHold = 12e-6, quietH = 60e-6;
   double nwAtolV = 1e-6, nwAtolI = 1e-8; bool predictor = false, reassemble = false; double bypassTol = 0.0; int jacReuse = 0; bool prestamp = false, compactRec = false, partialLU = false;   // Newton tolerances and predictor start of the blocks (Net defaults: 1e-6 / 1e-8, off)
@@ -383,6 +384,7 @@ class PartNet {
           if (t < b.holdUntil) ++b.nHold; else if (tev <= eventMargin) { ++b.nPred; for (size_t i = 0; i < NO; ++i) if (b.sat[i] != 0) { const double d = b.vdPrev[i], r = (b.vdPrev[i] - b.vdPrev2[i]) / std::max(b.hLast, 1e-12); if (r * d < 0.0 && -d / r <= eventMargin) ++b.predBy[i]; else if (!(r * d < 0.0) && std::fabs(d) < 0.05) ++b.statBy[i]; } } }
         const bool idleQa = qaRtol > 0.0 && quietUntil > 0.0 && t1 <= quietUntil + 1e-12;   // error-controlled steps only in the idle run, not in the event-controlled blocks during the hit
         double hh = nearEv ? fixedDt : std::min(idleQa ? qaHmax : eventHMax, std::max(fixedDt, 0.5 * (tev - eventMargin))); if (quietKnotCap && t >= quietKnotCapFrom - 1e-13) hh = std::min(hh, quietCap(t)); if (quietEvDt > 0.0 && t >= tailFrom - 1e-13) { if (t < b.holdUntil || tevP <= eventMargin) hh = std::min(hh, quietEvDt); if (b.hLast > 0.0) hh = std::min(hh, 2.0 * b.hLast); }
+        if (calLadder > 0.0 && nearEv && idleQa) { const double dist = t < b.holdUntil ? std::max(t - (b.holdUntil - eventHold), 0.0) : tev; hh = std::min(std::max(hh, calLadder * dist), eventHMax); }
         hh = std::min(hh, std::min(t1, nextBreak(t)) - t);
         if (idleQa && !nearEv && hh > 2.0 * fixedDt)   // error-controlled step between the events (start after a fixed-step phase: new history, first step is not checked)
         {

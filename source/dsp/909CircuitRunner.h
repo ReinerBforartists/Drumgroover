@@ -205,7 +205,7 @@ public:
     net.quietUntil = 1e3; const double qh = net.quietH; net.quietH = kPhaseSample; net.clearProbes(); net.recordFrom = 1e9;
     sp.rt.clear(); sp.rx.clear(); const int blk = sp.block; const double tSkip = 0.01;
     net.afterWindow = [&](double t) { if (t < tSkip) return; sp.rt.push_back(t); const auto& xv = net.blocks[static_cast<size_t>(blk)]->net.x; sp.rx.insert(sp.rx.end(), xv.begin(), xv.end()); };
-    const bool ok = net.run(kPhaseCalSeconds); net.afterWindow = nullptr; net.quietUntil = -1.0; net.quietH = qh; net.freezeIdle = false; net.fixedDt = dt_;
+    net.calLadder = CalLadder(which); const bool ok = net.run(CalSeconds(which)); net.afterWindow = nullptr; net.calLadder = 0.0; net.quietUntil = -1.0; net.quietH = qh; net.freezeIdle = false; net.fixedDt = dt_;
     if (std::getenv("DGG_PART_PHASELOG")) fprintf(stderr, "sheet %d calibration: run %s, %zu samples\n", which, ok ? "ok" : "FAILED", sp.rt.size());
     const bool fitted = ok && sp.fit();
     if (std::getenv("DGG_PART_PHASELOG") && fitted)
@@ -246,7 +246,11 @@ public:
     }
     return true;
   }
-  static constexpr double kPhaseSample = 20e-6, kPhaseCalSeconds = 0.3;
+  static constexpr double kPhaseSample = 20e-6;
+  // Calibration run of a sheet (0 BD, 1 SD, 2 LT, 3 MT, 4 HT): length of the idle run and step ladder in the event windows (the fixed 0.1 us step at the comparator flips grows with the distance to the flip). Per sheet the shortest
+  // setting whose stored calibration leaves the hits within the spread of a negligible change of the run (DETAILS 24.12); the SD length stays long because its stored orbit changes with the length.
+  static double CalSeconds(int which) { return which == 0 ? 0.1 : which == 1 ? 0.25 : 0.15; }
+  static double CalLadder(int which) { return which >= 3 ? 0.1 : 0.0; }
   bool silentNoise = false;   // test hook: the noise source stays at its idle level (compare with net909 runs that have no noise)
   static bool Supports(Voice909 v) { return v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht || v == Voice909::Hc; }
 
@@ -369,7 +373,7 @@ private:
   {
     net.bypassTol = kBypassTolBase; net.fixedDt = dt_; net.maxIt = 6; net.ifRel = 1e-6; net.bpOrigin = 0.0; net.bpStep = 0.0; net.kfDt = 0.0; net.kfWidth = 0.0;
     net.quietUntil = -1.0; net.eventHMax = 3e-6; net.eventMargin = 20e-6; net.eventHold = 12e-6; net.quietH = 60e-6; net.qaRtol = 0.0; net.qaAtol = 1e-5; net.qaHmax = 1e-4; net.statR = 0.0; net.freezeIdle = false;
-    net.fineEventDt = 0.0; net.fineRatio = 0.0; net.hybH = 0.0; net.fineMargin = -1.0; net.fineHold = -1.0; net.fineNodes.clear(); net.afterWindow = nullptr; net.recordFrom = -1.0;
+    net.fineEventDt = 0.0; net.fineRatio = 0.0; net.calLadder = 0.0; net.hybH = 0.0; net.fineMargin = -1.0; net.fineHold = -1.0; net.fineNodes.clear(); net.afterWindow = nullptr; net.recordFrom = -1.0;
     net.bpEnd = 1e30; net.tailFrom = 1e30; net.tailDt = 0.0; net.tailEvHMax = 0.0; net.tailKnotsFrom = 1e30; net.quietKnotCap = false; net.quietKnotCapFrom = 0.0; net.qkDt = 0.0; net.qkWidth = 0.0; net.quietEvDt = 0.0;
     net.kfTailFrom = 1e30; net.kfTailDt = 0.0; net.kfTailWidth = -1.0; net.freezeHit = false; net.tanOn = false; net.tanAdd = false; net.tanCutAbs = 1e30; net.tanNoise = nullptr; net.fineLateFrom = 1e30; net.fineLateDt = 0.0;
     for (auto& bp : net.blocks) { bp->passive = false; bp->frozenIdle = false; bp->liveHit = false; bp->fineEvents = false; bp->hitDt = 0.0; bp->net.clampSkipV = -1.0; bp->net.trapFrom = 1e30; bp->net.trapStep = false; bp->net.iq.clear(); }
