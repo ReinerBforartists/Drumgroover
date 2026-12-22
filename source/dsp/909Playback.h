@@ -185,6 +185,12 @@ public:
     std::lock_guard<std::mutex> lock(mMutex); const Slot& s = mSlot[static_cast<int>(v)];
     return s.buf && s.params == params ? s.buf : nullptr;
   }
+  // The sample of the voice composed from reference hits, whatever its pot state: stands in while the one of the newest knob position is being composed.
+  std::shared_ptr<const std::vector<float>> LatestApprox(Voice909 v)
+  {
+    std::lock_guard<std::mutex> lock(mMutex); const Slot& s = mSlot[static_cast<int>(v)];
+    return s.approx ? s.buf : nullptr;
+  }
   // The sample of this pot state that is still being rendered, else nullptr.
   std::shared_ptr<PreviewPartial909> GetPartial(Voice909 v, uint64_t params)
   {
@@ -247,16 +253,17 @@ public:
         LiveBank909::Instance().Release(mVoice, s, this); mLiveBuf.clear();
       }
     }
-    // Only the factory pot state (params 0: every circuit pot at its nominal position) lives in the cache. A pot state set with a knob never does: its first hit is computed live, the following hits play the
-    // temporary sample of that pot state (in memory, one per voice) or are computed live again (another velocity than the temporary sample, or the sample is not ready yet).
-    const bool cacheState = k.params == 0 && !KnobEditing909().load(std::memory_order_relaxed);
+    // While a knob is being moved nothing of the cache is played: the hit takes the temporary sample of the current pot state (in memory, one per voice). Otherwise the cache set of the pot state plays, and
+    // until it is baked the temporary sample.
+    const bool cacheState = !KnobEditing909().load(std::memory_order_relaxed);
     mBuf = cacheState ? PickVariant(k) : nullptr; mPos = 0; mFrac = 0.0;
     mRate = std::clamp(pitchRatio * basePitch, 0.25, 4.0);
     if (!mBuf)
     {
-      // No baked set: cache state: the miss is reported so that the set gets baked; edited state: so that the temporary sample gets baked (once, when none of this pot state exists).
+      // No baked set: not editing: the miss is reported so that the set gets baked; editing: so that the temporary sample gets made (once, when none of this pot state exists).
       mBuf = PreviewSample909::Instance().Get(mVoice, k.params);   // (the PCM voices have no noise: a preview sample is the hit)
       if (!mBuf) mPartial = PreviewSample909::Instance().GetPartial(mVoice, k.params);   // being rendered: the finished part plays
+      if (!mBuf && !mPartial && !cacheState) mBuf = PreviewSample909::Instance().LatestApprox(mVoice);   // editing: never a live computation while a composed sample exists
       if (cacheState || (!mBuf && !mPartial)) { ++mMisses; MissQueue909::Instance().Push(k); }
     }
     if (!mBuf && !mPartial)

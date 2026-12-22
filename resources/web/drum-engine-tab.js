@@ -2030,7 +2030,6 @@ function deInitCacheVariantControls() {
       const want = (payload && payload.active) ? 'Initializing cache…' : (payload && payload.preview) ? 'Rendering preview…' : 'ready';
       if (ours(statusEl.textContent) && statusEl.textContent !== want) statusEl.textContent = want;
     }
-    dePreviewDialogUpdate(payload);
 
     const row = document.getElementById('deCacheBakeProgressRow');
     const bar = document.getElementById('deCacheBakeProgressBar');
@@ -2045,62 +2044,6 @@ function deInitCacheVariantControls() {
     bar.style.width = pct + '%';
     label.textContent = 'Baking variants: ' + payload.done + '/' + payload.total;
   });
-}
-
-// Timing dialog of the preview render (measurement aid): opens when the host queues a preview (previewReq changes), runs a timer while it renders and, when the sample is stored (previewSeq changes),
-// shows the time the host measured from the request to the stored sample; it stays until OK is clicked. If the lane has gone idle without a stored sample (Pause / Close, a newer pot state replaced it) it says so.
-const dePreview = { req: null, seq: null, dlg: null, start: 0, done: false, idleSince: 0, timer: null };
-function dePreviewBuildDialog() {
-  const overlay = document.createElement('div');
-  overlay.className = 'app-modal-overlay';
-  overlay.id = 'dePreviewDialog';
-  const box = document.createElement('div');
-  box.className = 'app-modal-box';
-  box.style.width = '360px';
-  const el = (cls, text) => { const d = document.createElement('div'); d.className = cls; if (text) d.textContent = text; return d; };
-  const title = el('app-modal-title', 'Preview bake');
-  const time = el('app-modal-title');
-  time.style.cssText = 'font-size:32px; font-variant-numeric:tabular-nums; text-align:center; margin:10px 0;';
-  const message = el('app-modal-message', 'Rendering the preview sample…');
-  const actions = el('app-modal-actions');
-  const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn'; ok.textContent = 'OK'; ok.disabled = true;
-  ok.addEventListener('click', () => { clearInterval(dePreview.timer); overlay.remove(); dePreview.dlg = null; });
-  actions.appendChild(ok);
-  box.append(title, time, message, actions);
-  overlay.appendChild(box);
-  document.body.appendChild(overlay);
-  return { overlay, time, message, ok };
-}
-function dePreviewDialogUpdate(p) {
-  if (!p || typeof p.previewReq !== 'number') return;
-  const now = performance.now();
-  if (dePreview.req === null) { dePreview.req = p.previewReq; dePreview.seq = p.previewSeq; return; }   // the first message only sets the counters
-  const d = dePreview.dlg;
-  if (p.previewReq !== dePreview.req) {
-    dePreview.req = p.previewReq;
-    if (!d) {
-      dePreview.dlg = dePreviewBuildDialog(); dePreview.done = false; dePreview.start = now; dePreview.idleSince = 0;
-      clearInterval(dePreview.timer);
-      dePreview.timer = setInterval(() => { if (dePreview.dlg && !dePreview.done) dePreview.dlg.time.textContent = ((performance.now() - dePreview.start) / 1000).toFixed(1) + ' s'; }, 100);
-    } else if (!dePreview.done) { dePreview.start = now; dePreview.idleSince = 0; }   // a newer pot state replaced the render: the timer starts over
-  }
-  const dlg = dePreview.dlg; if (!dlg) { dePreview.seq = p.previewSeq; return; }
-  if (!dePreview.done && p.previewSeq !== dePreview.seq) {
-    dePreview.done = true; clearInterval(dePreview.timer);
-    dlg.time.textContent = (p.previewMs / 1000).toFixed(2) + ' s';
-    dlg.message.textContent = (p.previewFirstMs >= 0 ? 'First sound audible after ' + (p.previewFirstMs / 1000).toFixed(2) + ' s. ' : '') + 'Preview baked (request to complete sample, measured by the host). Click OK to continue.';
-    dlg.ok.disabled = false;
-  } else if (!dePreview.done) {
-    if (p.previewFirstMs >= 0) dlg.message.textContent = 'First sound audible after ' + (p.previewFirstMs / 1000).toFixed(2) + ' s; the rest of the sample is still rendering…';
-    if (p.previewBusy) dePreview.idleSince = 0;
-    else if (!dePreview.idleSince) dePreview.idleSince = now;
-    else if (now - dePreview.idleSince > 1500) {
-      dePreview.done = true; clearInterval(dePreview.timer);
-      dlg.message.textContent = 'The render ended without a stored sample (stopped by Pause / Close or replaced by a newer pot state). Click OK to continue.';
-      dlg.ok.disabled = false;
-    }
-  }
-  dePreview.seq = p.previewSeq;
 }
 
 let deEngineMode = 'internal';

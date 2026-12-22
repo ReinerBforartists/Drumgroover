@@ -807,6 +807,11 @@ nlohmann::json CustomParamsToJson909(const dgg::CachedVoice909& v)
 // A circuit pot of a voice moved during a knob drag: its pot state, until the preview sample of it has been requested (ServiceKnobPreview909).
 std::atomic<bool> gPotDirty909[static_cast<int>(dgg::Voice909::kCount)];
 std::atomic<uint64_t> gPotDirtyParams909[static_cast<int>(dgg::Voice909::kCount)];
+// Counts the knob edits of each voice: a bake of an earlier pot state of the voice stops at the next edit (Enqueue909Sets).
+std::atomic<unsigned> gEditGen909[static_cast<int>(dgg::Voice909::kCount)];
+// Released pot states whose cache sets are not queued yet (ServiceKnobPreview909 queues them once the knobs rest). UI thread only.
+std::vector<std::pair<dgg::Voice909, uint64_t>> gPendingBake909;
+bool BakePending909(dgg::Voice909 v, uint64_t params) { return std::find(gPendingBake909.begin(), gPendingBake909.end(), std::make_pair(v, params)) != gPendingBake909.end(); }
 void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val)
 {
   if (v.SetPot(p, val))   // a circuit pot: part of the set key
@@ -814,13 +819,16 @@ void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val)
     if (dgg::KnobEditing909().load(std::memory_order_relaxed))
     {
       const int i = static_cast<int>(v.voice());
+      gEditGen909[i].fetch_add(1, std::memory_order_relaxed);
+      gPendingBake909.erase(std::remove_if(gPendingBake909.begin(), gPendingBake909.end(), [&](const auto& e) { return e.first == v.voice(); }), gPendingBake909.end());
       gPotDirtyParams909[i].store(v.Params(), std::memory_order_relaxed); gPotDirty909[i].store(true, std::memory_order_release);
     }
     return;
   }
   if (p == "pitchRatio") v.pitchRatio = val;
 }
-// Editing state of the 909 circuit pots: while a knob is being moved, a hit that finds no baked set triggers the one preview sample of its voice (Enqueue909Preview); the release bakes the cache sets (HandleCommitVoiceParam).
+// Editing state of the 909 circuit pots: while a knob is being moved, hits play the temporary sample of the pot state (snare / bass drum: composed from the reference hits); the release bakes the cache sets of
+// the final pot state from the circuit (HandleCommitVoiceParam).
 std::atomic<bool>& gDragging909 = dgg::KnobEditing909();   // shared with CachedVoice909::Trigger: while true, hits play the temporary sample, not a cache set
 std::atomic<int64_t> gEditMs909{0};
 int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -833,10 +841,7 @@ bool DragActive909()
   gDragging909.store(false, std::memory_order_relaxed); return false;
 }
 // The temporary sample of a knob drag renders on its own lane (909PreviewLane.h), not in the baker queue: it never waits for the jobs of a cache bake.
-// Duration of the last finished preview render (request to stored sample) and a counter of the finished ones: the status bar shows them after the render.
-std::atomic<int> gPreview909LastMs{0};
-std::atomic<int> gPreview909FirstMs{-1};   // request to the first finished part of the preview sample (the hits play it from there), -1: none yet
-std::atomic<unsigned> gPreview909Seq{0}, gPreview909Req{0};   // finished renders / queued renders
+std::atomic<int> gPreview909LastMs{0};   // duration of the last finished preview render (request to stored sample), for the log
 void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Release909Preview(dgg::Voice909 voice);
 void Forget909PreviewRequests();
@@ -861,10 +866,12 @@ bool Preview909Key(dgg::Voice909 voice, uint64_t params, double hostRate, dgg::S
   return k.sampleRateHz > 0;
 }
 void Apply909KnobReference(const dgg::SetKey909& key);   // defined with the other bake queues below
-void ServiceKnobPreview909(double hostRate)
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
+int gPendingBakeTarget909 = 0;   // variants per set, as at the release
+// Snare and bass drum: the sample put together from the reference hits follows the knob at once (called with every knob edit, so a hit right after it finds the sample instead of being computed live on the
+// audio thread); the other voices render their preview sample once the knob rests (ServiceKnobPreview909).
+void Apply909DirtyReference(double hostRate)
 {
-  constexpr int64_t kRestMs = 50;   // a stale preview stops within 16-47 ms (PreviewLane909), so a false start during a drag costs little
-  // Snare and bass drum: the sample put together from the reference hits follows the knob at once; the circuit render waits for the knob to rest like the other voices.
   for (const dgg::Voice909 voice : { dgg::Voice909::Sd, dgg::Voice909::Bd })
   {
     const int v = static_cast<int>(voice);
@@ -872,6 +879,20 @@ void ServiceKnobPreview909(double hostRate)
     if (gPotDirty909[v].load(std::memory_order_acquire) && DragActive909() && Preview909Key(voice, gPotDirtyParams909[v].load(std::memory_order_relaxed), hostRate, k))
       Apply909KnobReference(k);
   }
+}
+void ServiceKnobPreview909(double hostRate)
+{
+  // The cache sets of a released pot state are queued only after the knobs have rested this long: the mouse wheel reports a release after every pause of 220 ms, and a bake takes all cores while the knob is still being turned.
+  constexpr int64_t kBakeRestMs = 1500;
+  if (!gPendingBake909.empty() && !DragActive909() && NowMs() - gEditMs909.load(std::memory_order_relaxed) >= kBakeRestMs)
+  {
+    for (const auto& e : gPendingBake909)
+      Enqueue909Sets(dgg::KeysForParams909(e.first, e.second, static_cast<int>(std::lround(hostRate))),
+        gPendingBakeTarget909, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
+    gPendingBake909.clear();
+  }
+  constexpr int64_t kRestMs = 50;   // a stale preview stops within 16-47 ms (PreviewLane909), so a false start during a drag costs little
+  Apply909DirtyReference(hostRate);
   if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kRestMs) return;
   for (int i = 0; i < static_cast<int>(dgg::Voice909::kCount); ++i)
   {
@@ -1524,9 +1545,7 @@ void DrumGroover::OnIdle()
       {"active", snap.active}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
       {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
       {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
-      {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly},
-      {"previewMs", gPreview909LastMs.load(std::memory_order_relaxed)}, {"previewFirstMs", gPreview909FirstMs.load(std::memory_order_relaxed)}, {"previewSeq", gPreview909Seq.load(std::memory_order_acquire)},
-      {"previewReq", gPreview909Req.load(std::memory_order_acquire)}, {"previewBusy", dgg::PreviewLane909::Instance().Busy()}
+      {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly}
     };
     static nlohmann::json sLastProgress;
     static auto sLastProgressSend = std::chrono::steady_clock::time_point{};
@@ -3091,6 +3110,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
   {
     DGG_Log("HandleSetVoiceParam: unknown family='" + family + "'");
   }
+  Apply909DirtyReference(GetSampleRate());
 }
 
 // ---------------------------------------------------------------------
@@ -3113,18 +3133,12 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
     {
       if (pool.Voices().empty()) return;
       const dgg::CachedVoice909& v0 = pool.Voices()[0];
-      if (v0.Params() != 0)   // a pot state set with a knob is not baked into the cache: its temporary sample (memory) stays and serves the following hits
-      {
-        // Snare and bass drum: a sample put together from reference hits raises no miss, so the circuit render of the final state is requested here.
-        dgg::SetKey909 k;
-        if (!dgg::PreviewSample909::Instance().IsExact(v0.voice(), v0.Params())
-          && dgg::KnobReference909::Instance().Bank(v0.voice(), static_cast<int>(std::lround(GetSampleRate()))) && Preview909Key(v0.voice(), v0.Params(), GetSampleRate(), k))
-          Enqueue909Preview(k);
-        return;
-      }
+      // Snare and bass drum: until the circuit render of the final state is in the cache, its hits play the sample composed from the reference hits (the release can come before OnIdle has composed it).
+      dgg::SetKey909 k;
+      if (v0.Params() != 0 && Preview909Key(v0.voice(), v0.Params(), GetSampleRate(), k)) Apply909KnobReference(k);
       Release909Preview(v0.voice());
-      Enqueue909Sets(dgg::KeysForParams909(v0.voice(), v0.Params(), static_cast<int>(std::lround(GetSampleRate()))),
-        mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
+      if (!BakePending909(v0.voice(), v0.Params())) gPendingBake909.emplace_back(v0.voice(), v0.Params());   // queued by ServiceKnobPreview909 once the knobs rest
+      gPendingBakeTarget909 = mCacheVariantCount.load(std::memory_order_relaxed);
     };
     if (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
     {
@@ -3536,6 +3550,9 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
 
   // variant 1 of every set first, so every set becomes playable early
   std::stable_sort(missing.begin(), missing.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+  // A set of a knob-set pot state stops at the next knob edit of its voice; the factory sets (params 0) only at Pause / Close.
+  const std::atomic<unsigned>* editGen = keys.front().params != 0 ? &gEditGen909[static_cast<int>(keys.front().voice)] : nullptr;
+  const unsigned ownEditGen = editGen ? editGen->load(std::memory_order_relaxed) : 0;
   auto plan = std::make_shared<dgg::BakePlan909>();
   int early = 0;   // runs of the first two variants
   for (const auto& m : missing) { plan->Add(m.first, m.second); if (m.second <= 2) early = plan->RunCount(); }
@@ -3547,7 +3564,7 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
 
   auto bakeRun = [=](int r) {
     return [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
-      const dgg::BakeScope bakeScope(abortGen);   // Pause and Close raise the counter: a hit being rendered then stops and is not stored
+      const dgg::BakeScope bakeScope(abortGen, editGen, ownEditGen);   // Pause, Close or (knob-set pot state) a new knob edit: a hit being rendered then stops and is not stored
       thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });   // the complete circuit (Net909) renders the hit; the PCM voices have their own models
       std::vector<int> ready;
       if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
@@ -3565,7 +3582,7 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
         }
         DGG_Log("BakeTiming: " + baseName + " v" + std::to_string(k) + " took " + std::to_string(ms) + "ms ("
           + std::to_string(tap.size()) + " samples, result=" + std::to_string(static_cast<int>(res)) + ")");
-        DggAppLog("909 bake " + baseName + " v" + std::to_string(k) + ": " + (aborted ? "stopped (Pause or Close, not stored)" : res == dgg::BakeResult909::Ok ? "Ok" : "RunFailed")
+        DggAppLog("909 bake " + baseName + " v" + std::to_string(k) + ": " + (aborted ? "stopped (Pause, Close or knob moved, not stored)" : res == dgg::BakeResult909::Ok ? "Ok" : "RunFailed")
           + ", " + std::to_string(tap.size()) + " samples, " + std::to_string(static_cast<int>(ms)) + " ms");
         dgg::VariantPoolBaker808::Instance().FinishUnits(aborted ? 0 : 1);
         UnmarkSlotInFlight(baseName, k, abortGen);
@@ -3610,6 +3627,7 @@ void Release909Preview(dgg::Voice909 voice)
 // Pause / Close dropped the queued preview jobs and stopped the running ones: a pot state that was requested but has no sample must be requestable again.
 void Forget909PreviewRequests()
 {
+  gPendingBake909.clear();   // a released pot state is not queued after Pause / Close; its next miss queues it
   std::lock_guard<std::mutex> lock(gPreview909Mutex);
   for (int v = 0; v < static_cast<int>(dgg::Voice909::kCount); ++v)
     if (gPreview909Has[v] && !dgg::PreviewSample909::Instance().Get(static_cast<dgg::Voice909>(v), gPreview909Params[v]))
@@ -3629,12 +3647,9 @@ dgg::BakeRunner909& Preview909Runner() { thread_local dgg::BakeRunner909 runner(
 struct Preview909Sink : dgg::ProgressSink909
 {
   std::shared_ptr<dgg::PreviewPartial909> partial; int run = 0;
-  std::atomic<unsigned>* gen = nullptr; unsigned ownGen = 0; std::chrono::steady_clock::time_point requestedAt;
   void Push(size_t k0, const float* y, size_t n) override
   {
     partial->PushRun(run, k0, y, n);
-    if (partial->len.load(std::memory_order_acquire) > 0 && gen->load(std::memory_order_relaxed) == ownGen)   // the first audible part of the request that is current
-    { int none = -1; gPreview909FirstMs.compare_exchange_strong(none, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - requestedAt).count()), std::memory_order_relaxed); }
   }
 };
 // Snare and bass drum: the preview sample of a pot state that has none yet, put together from the reference hits of the circuit (909KnobReference.h). Nothing happens while the library is not ready.
@@ -3660,7 +3675,9 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   dgg::AccentRun909 runs[2];
   const int nRuns = dgg::AccentRuns909(key.voice, key.accentCode, runs);
   if (nRuns == 0) return;
-  Apply909KnobReference(key);
+  // A voice with its reference hits ready needs no preview render: the sample composed from them is the sound of this pot state. The render below serves the voices without reference hits (toms, hand clap)
+  // and snare / bass drum while their library is not ready.
+  if (key.noise == dgg::NoisePath909::Reference5us && dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz)) { Apply909KnobReference(key); return; }
   const int v = static_cast<int>(key.voice);
   {
     std::lock_guard<std::mutex> lock(gPreview909Mutex);
@@ -3673,16 +3690,13 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   if (dgg::PreviewSample909::Instance().Derive(key))
   {
     gPreview909Warm.fetch_add(1, std::memory_order_relaxed);
-    gPreview909FirstMs.store(0, std::memory_order_relaxed); gPreview909LastMs.store(0, std::memory_order_relaxed);
-    gPreview909Req.fetch_add(1, std::memory_order_release); gPreview909Seq.fetch_add(1, std::memory_order_release);
+    gPreview909LastMs.store(0, std::memory_order_relaxed);
     DggAppLog("909 preview " + dgg::SetBaseName909(key) + ": level move, derived from the rendered sample (no render)");
     return;
   }
   const unsigned abortGen = dgg::BakeAbortCounter().load();
   const unsigned warmGen = gPreview909Warm.fetch_add(1, std::memory_order_relaxed) + 1;   // the tune grid jobs that run for an earlier preview stop
   const auto requestedAt = std::chrono::steady_clock::now();
-  gPreview909FirstMs.store(dgg::PreviewSample909::Instance().Get(key.voice, key.params) ? 0 : -1, std::memory_order_relaxed);   // 0: a sample from reference hits already plays
-  gPreview909Req.fetch_add(1, std::memory_order_release);
   // The model runs of the hit (one for an anchor accent code, two for a blend) are independent: one baker job per run (BakePlan909), the job that finishes last mixes the sample.
   auto plan = std::make_shared<dgg::BakePlan909>();
   plan->Add(key, 1);
@@ -3690,7 +3704,7 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   auto sinks = std::make_shared<std::vector<Preview909Sink>>(static_cast<size_t>(plan->RunCount()));
   if (plan->RunCount() == nRuns && dgg::CircuitRunner909::Supports(key.voice))
     if (auto partial = dgg::PreviewSample909::Instance().Begin(key.voice, key.params, static_cast<size_t>(dgg::HitSeconds909(key.voice) * key.sampleRateHz + 0.5), runs, nRuns))
-      for (int r = 0; r < plan->RunCount(); ++r) { Preview909Sink& sk = (*sinks)[static_cast<size_t>(r)]; sk.partial = partial; sk.run = r; sk.gen = &gPreview909Gen[v]; sk.ownGen = ownGen; sk.requestedAt = requestedAt; plan->SetProgress(r, &(*sinks)[static_cast<size_t>(r)]); }
+      for (int r = 0; r < plan->RunCount(); ++r) { Preview909Sink& sk = (*sinks)[static_cast<size_t>(r)]; sk.partial = partial; sk.run = r; plan->SetProgress(r, &(*sinks)[static_cast<size_t>(r)]); }
   for (int r = 0; r < plan->RunCount(); ++r)
     dgg::PreviewLane909::Instance().Enqueue([=]() {
       (void)sinks;   // keeps the sinks of the runs alive until the job is gone
@@ -3714,7 +3728,6 @@ void Enqueue909Preview(const dgg::SetKey909& key)
             // the temporary sample of a knob turn lives in memory only: nothing of a knob drag is written to the cache folder
             dgg::PreviewSample909::Instance().SetRendered(key, std::move(tap));
             gPreview909LastMs.store(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - requestedAt).count()), std::memory_order_relaxed);
-            gPreview909Seq.fetch_add(1, std::memory_order_release);
           }
         }
         DggAppLog("909 preview bake " + dgg::SetBaseName909(key) + ": " + (res == dgg::BakeResult909::Ok ? "Ok " + std::to_string(gPreview909LastMs.load()) + " ms" : "not stored"));
@@ -4142,8 +4155,10 @@ void DrumGroover::DrainCacheMisses()
   while (dgg::MissQueue909::Instance().Pop(miss909))
   {
     DGG_Log("CacheMiss909: " + dgg::SetBaseName909(miss909));
-    if (DragActive909() || miss909.params != 0) Enqueue909Preview(miss909);   // a knob is being moved or the pot state is not the factory state: the one temporary sample of the voice (memory only), replaced by the next pot state
-    else Enqueue909Set(miss909, mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true);
+    if (DragActive909()) { Enqueue909Preview(miss909); continue; }   // a knob is being moved: the one temporary sample of the voice (memory only), replaced by the next pot state
+    if (miss909.params != 0) Apply909KnobReference(miss909);   // snare and bass drum: what the hits play while the set below is rendered
+    if (BakePending909(miss909.voice, miss909.params)) continue;   // just released: queued when the knobs rest
+    Enqueue909Set(miss909, mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true);
   }
   if (mParamDragging.load(std::memory_order_relaxed))
   {
