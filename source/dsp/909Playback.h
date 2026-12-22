@@ -149,7 +149,20 @@ public:
     for (size_t i = 0; i < out->size(); ++i) (*out)[i] = static_cast<float>(static_cast<double>((*base)[i]) * r);
     std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(key.voice)];
     if (s.base != base) return false;   // replaced meanwhile
-    s.params = key.params; s.buf = std::move(out); s.partial = nullptr; return true;
+    s.params = key.params; s.buf = std::move(out); s.partial = nullptr; s.approx = false; return true;
+  }
+  // A sample put together from reference hits (909KnobReference.h): plays for this pot state until the circuit render of the state replaces it. The rendered sample Derive works from is kept.
+  void SetApprox(Voice909 v, uint64_t params, std::vector<float> samples)
+  {
+    auto buf = std::make_shared<const std::vector<float>>(std::move(samples));
+    std::lock_guard<std::mutex> lock(mMutex); Slot& s = mSlot[static_cast<int>(v)];
+    s.params = params; s.buf = std::move(buf); s.partial = nullptr; s.approx = true;
+  }
+  // True when the sample of this pot state is a circuit render (or derived from one), not one put together from reference hits.
+  bool IsExact(Voice909 v, uint64_t params)
+  {
+    std::lock_guard<std::mutex> lock(mMutex); const Slot& s = mSlot[static_cast<int>(v)];
+    return s.buf && s.params == params && !s.approx;
   }
   // The sample being rendered for this pot state starts: replaces the sample of the voice (hits of this pot state play its finished part).
   std::shared_ptr<PreviewPartial909> Begin(Voice909 v, uint64_t params, size_t samples, const AccentRun909* runs, int nRuns)
@@ -181,7 +194,7 @@ public:
   void Clear() { std::lock_guard<std::mutex> lock(mMutex); for (Slot& s : mSlot) s = Slot(); }
 private:
   // buf: the sample played for `params`; base: the rendered sample it derives from (buf itself unless Derive made it) with its pots, level and hit (meta).
-  struct Slot { uint64_t params = 0; std::shared_ptr<const std::vector<float>> buf; std::shared_ptr<PreviewPartial909> partial; std::shared_ptr<const std::vector<float>> base; uint64_t baseParams = 0; int baseQ = 0; SetKey909 meta; bool hasMeta = false; };
+  struct Slot { uint64_t params = 0; std::shared_ptr<const std::vector<float>> buf; std::shared_ptr<PreviewPartial909> partial; std::shared_ptr<const std::vector<float>> base; uint64_t baseParams = 0; int baseQ = 0; SetKey909 meta; bool hasMeta = false; bool approx = false; };
   static int LevelQ(uint64_t params, int li) { return static_cast<int>((params >> (8 * li)) & 0xFF) ^ kPotNominalQ909; }
   void SetRendered(const SetKey909* key, Voice909 v, uint64_t params, std::vector<float> samples)
   {

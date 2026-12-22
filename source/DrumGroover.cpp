@@ -11,6 +11,7 @@
 #include "dsp/909FactoryDefaults.h"
 #include "dsp/909ModelRunner.h"
 #include "dsp/909CircuitBake.h"
+#include "dsp/909KnobReference.h"
 #include "dsp/BakeAbort.h"
 
 #include <fstream>
@@ -313,6 +314,12 @@ uintmax_t CacheMaxBytes() { return (uintmax_t)ReadCacheLimitGiB() * 1024ULL * 10
 std::filesystem::path VariantFilePath(const std::string& baseName, int k)
 {
   return GetCacheDir() / (baseName + "_v" + std::to_string(k) + ".f32");
+}
+
+// The reference hits of a voice for knob editing (909KnobReference.h), one file per voice and sample rate.
+std::filesystem::path Knob909ReferencePath(dgg::Voice909 voice, int sampleRateHz)
+{
+  return GetCacheDir() / ("909_" + std::string(dgg::VoiceName909(voice)) + "_ref_sr" + std::to_string(sampleRateHz) + ".bin");
 }
 
 // default.index: one base name per line -- the factory-default sets.
@@ -836,28 +843,43 @@ void Forget909PreviewRequests();
 void Clear909PreviewFiles();
 // The knob rests (no edit for kRestMs): the preview sample of its pot state is requested now, for the kind of hit the voice played last, so it is ready (or being rendered) when the next hit comes.
 // A voice that has not been hit yet renders for the default hit: velocity 100, the reference noise path, the host rate.
+// The key of the preview of a pot state: the kind of hit the voice played last, else the default hit. False without a sample rate.
+bool Preview909Key(dgg::Voice909 voice, uint64_t params, double hostRate, dgg::SetKey909& k)
+{
+  const dgg::LastHit909& lh = dgg::LastHitOf909(voice);
+  const int code = lh.accentCode.load(std::memory_order_relaxed);
+  k.voice = voice; k.params = params;
+  if (code >= 0)
+  {
+    k.accentCode = code;
+    k.noise = static_cast<dgg::NoisePath909>(lh.noise.load(std::memory_order_relaxed)); k.sampleRateHz = lh.sampleRateHz.load(std::memory_order_relaxed);
+  }
+  else
+  {
+    k.accentCode = dgg::CodeForVelocity909(voice, 100.0 / 127.0); k.noise = dgg::NoisePath909::Reference5us; k.sampleRateHz = static_cast<int>(std::lround(hostRate));
+  }
+  return k.sampleRateHz > 0;
+}
+void Apply909KnobReference(const dgg::SetKey909& key);   // defined with the other bake queues below
 void ServiceKnobPreview909(double hostRate)
 {
   constexpr int64_t kRestMs = 50;   // a stale preview stops within 16-47 ms (PreviewLane909), so a false start during a drag costs little
+  // Snare and bass drum: the sample put together from the reference hits follows the knob at once; the circuit render waits for the knob to rest like the other voices.
+  for (const dgg::Voice909 voice : { dgg::Voice909::Sd, dgg::Voice909::Bd })
+  {
+    const int v = static_cast<int>(voice);
+    dgg::SetKey909 k;
+    if (gPotDirty909[v].load(std::memory_order_acquire) && DragActive909() && Preview909Key(voice, gPotDirtyParams909[v].load(std::memory_order_relaxed), hostRate, k))
+      Apply909KnobReference(k);
+  }
   if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kRestMs) return;
   for (int i = 0; i < static_cast<int>(dgg::Voice909::kCount); ++i)
   {
     if (!gPotDirty909[i].exchange(false, std::memory_order_acquire)) continue;
     const dgg::Voice909 voice = static_cast<dgg::Voice909>(i);
     if (!DragActive909() || dgg::IsPcmVoice909(voice)) continue;   // released meanwhile (the cache sets of the final state follow), or a voice that is computed live
-    const dgg::LastHit909& lh = dgg::LastHitOf909(voice);
-    const int code = lh.accentCode.load(std::memory_order_relaxed);
-    dgg::SetKey909 k; k.voice = voice; k.params = gPotDirtyParams909[i].load(std::memory_order_relaxed);
-    if (code >= 0)
-    {
-      k.accentCode = code;
-      k.noise = static_cast<dgg::NoisePath909>(lh.noise.load(std::memory_order_relaxed)); k.sampleRateHz = lh.sampleRateHz.load(std::memory_order_relaxed);
-    }
-    else
-    {
-      k.accentCode = dgg::CodeForVelocity909(voice, 100.0 / 127.0); k.noise = dgg::NoisePath909::Reference5us; k.sampleRateHz = static_cast<int>(std::lround(hostRate));
-      if (k.sampleRateHz <= 0) continue;
-    }
+    dgg::SetKey909 k;
+    if (!Preview909Key(voice, gPotDirtyParams909[i].load(std::memory_order_relaxed), hostRate, k)) continue;
     Enqueue909Preview(k);
   }
 }
@@ -1091,6 +1113,7 @@ DrumGroover::~DrumGroover()
   {
     dgg::BakeAbortCounter().fetch_add(1);   // the hits being rendered stop within milliseconds, so the shutdowns below do not wait for them
     dgg::PreviewLane909::Instance().Shutdown();
+    dgg::KnobReference909::Instance().Stop();
     dgg::VariantPoolBaker808::Instance().Shutdown();
   }
 }
@@ -3090,7 +3113,15 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
     {
       if (pool.Voices().empty()) return;
       const dgg::CachedVoice909& v0 = pool.Voices()[0];
-      if (v0.Params() != 0) return;   // a pot state set with a knob is not baked into the cache: its temporary sample (memory) stays and serves the following hits
+      if (v0.Params() != 0)   // a pot state set with a knob is not baked into the cache: its temporary sample (memory) stays and serves the following hits
+      {
+        // Snare and bass drum: a sample put together from reference hits raises no miss, so the circuit render of the final state is requested here.
+        dgg::SetKey909 k;
+        if (!dgg::PreviewSample909::Instance().IsExact(v0.voice(), v0.Params())
+          && dgg::KnobReference909::Instance().Bank(v0.voice(), static_cast<int>(std::lround(GetSampleRate()))) && Preview909Key(v0.voice(), v0.Params(), GetSampleRate(), k))
+          Enqueue909Preview(k);
+        return;
+      }
       Release909Preview(v0.voice());
       Enqueue909Sets(dgg::KeysForParams909(v0.voice(), v0.Params(), static_cast<int>(std::lround(GetSampleRate()))),
         mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
@@ -3206,6 +3237,9 @@ void DrumGroover::HandleClearCache(const nlohmann::json& payload)
     const uintmax_t freed = deleteSets(true);
     std::error_code ec;
     std::filesystem::remove(dir / "default.index", ec);
+    dgg::KnobReference909::Instance().Clear();
+    for (const dgg::Voice909 voice : { dgg::Voice909::Sd, dgg::Voice909::Bd })
+      std::filesystem::remove(Knob909ReferencePath(voice, static_cast<int>(std::lround(GetSampleRate()))), ec);
     ApplyFactoryDefaults();
 
     DGG_Log("HandleClearCache[default]: freed " + std::to_string(freed) + " bytes, rebaking defaults");
@@ -3603,12 +3637,30 @@ struct Preview909Sink : dgg::ProgressSink909
     { int none = -1; gPreview909FirstMs.compare_exchange_strong(none, static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - requestedAt).count()), std::memory_order_relaxed); }
   }
 };
+// Snare and bass drum: the preview sample of a pot state that has none yet, put together from the reference hits of the circuit (909KnobReference.h). Nothing happens while the library is not ready.
+void Apply909KnobReference(const dgg::SetKey909& key)
+{
+  if (!dgg::KnobReference909::Covers(key.voice) || key.noise != dgg::NoisePath909::Reference5us) return;
+  if (dgg::PreviewSample909::Instance().Get(key.voice, key.params)) return;
+  const auto bank = dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz);
+  std::vector<float> y;
+  if (!bank || !bank->Compose(key.params, key.accentCode, y)) return;
+  const int v = static_cast<int>(key.voice);
+  std::lock_guard<std::mutex> lock(gPreview909Mutex);
+  if (gPreview909Has[v] && gPreview909Params[v] != key.params)   // a circuit render of another pot state: obsolete, and this sample replaces its result
+  {
+    gPreview909Has[v] = false;
+    gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed);
+  }
+  dgg::PreviewSample909::Instance().SetApprox(key.voice, key.params, std::move(y));
+}
 // The pot state of a miss while a knob is moved: bakes the preview sample of that pot state (the velocity of this hit) unless it exists or is being baked.
 void Enqueue909Preview(const dgg::SetKey909& key)
 {
   dgg::AccentRun909 runs[2];
   const int nRuns = dgg::AccentRuns909(key.voice, key.accentCode, runs);
   if (nRuns == 0) return;
+  Apply909KnobReference(key);
   const int v = static_cast<int>(key.voice);
   {
     std::lock_guard<std::mutex> lock(gPreview909Mutex);
@@ -3629,7 +3681,7 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   const unsigned abortGen = dgg::BakeAbortCounter().load();
   const unsigned warmGen = gPreview909Warm.fetch_add(1, std::memory_order_relaxed) + 1;   // the tune grid jobs that run for an earlier preview stop
   const auto requestedAt = std::chrono::steady_clock::now();
-  gPreview909FirstMs.store(-1, std::memory_order_relaxed);
+  gPreview909FirstMs.store(dgg::PreviewSample909::Instance().Get(key.voice, key.params) ? 0 : -1, std::memory_order_relaxed);   // 0: a sample from reference hits already plays
   gPreview909Req.fetch_add(1, std::memory_order_release);
   // The model runs of the hit (one for an anchor accent code, two for a blend) are independent: one baker job per run (BakePlan909), the job that finishes last mixes the sample.
   auto plan = std::make_shared<dgg::BakePlan909>();
@@ -3680,7 +3732,11 @@ void Enqueue909Preview(const dgg::SetKey909& key)
 // check "Cancel" would drop the queue and the rest of the default sets would be queued again right behind it.
 void Enqueue909FactoryDefaults(double sr, int target, uint64_t cancelGen)
 {
-  Enqueue909Sets(dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(sr))), target, /*loadIfComplete=*/true, cancelGen);
+  const int rate = static_cast<int>(std::lround(sr));
+  Enqueue909Sets(dgg::FactoryDefaultKeys909(rate), target, /*loadIfComplete=*/true, cancelGen);
+  if (dgg::VariantPoolBaker808::Instance().CancelGeneration() != cancelGen) return;
+  // The reference hits of knob editing (snare, bass drum): rendered once per sample rate behind the cache bake, stored next to the cache sets.
+  dgg::KnobReference909::Instance().Start(rate, [rate](dgg::Voice909 v) { return Knob909ReferencePath(v, rate); }, []() { return dgg::VariantPoolBaker808::Instance().IsIdle(); }, [](const std::string& m) { DggAppLog(m); });
 }
 
 // The factory-default entries of the instrument table's Ride, HiHat and Cymbal rows, in bake order (ride, hi-hat, cymbal).
