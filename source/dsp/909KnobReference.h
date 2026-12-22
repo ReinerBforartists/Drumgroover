@@ -50,6 +50,7 @@ struct KnobBank909
   virtual ~KnobBank909() = default;
   Voice909 voice = Voice909::Sd;
   int sampleRateHz = 0;
+  bool shipped = false;             // the library that came with the plugin: serves every host rate
   size_t samples = 0;               // per hit
   std::vector<float> data;
   std::vector<int16_t> packed;
@@ -59,11 +60,21 @@ struct KnobBank909
   virtual SetKey909 Key(int h) const = 0;                // hit h (0..Hits() - 1)
   virtual size_t DataSize() const = 0;                   // data / packed / warp of the finished library
   virtual size_t PackedSize() const { return 0; }
+  virtual size_t GainSize() const { return 0; }          // values at the end of each anchor block of data that are not audio
   virtual size_t WarpSize() const = 0;
   virtual void Finish(std::vector<std::vector<float>>& hits) = 0;   // fills data, packed and warp; the hits are used up
   virtual void Prepare() {}                              // what is derived from data after Finish or Load
   // The hit of the pot state `params` at accent code `accentCode`; false when the code is not validated.
   virtual bool Compose(uint64_t params, int accentCode, std::vector<float>& out) const = 0;
+  // Compose at the host rate: a library of another rate (the shipped one) is converted to it.
+  bool ComposeAt(uint64_t params, int accentCode, int rateHz, std::vector<float>& out) const
+  {
+    if (rateHz == sampleRateHz) return Compose(params, accentCode, out);
+    std::vector<float> y;
+    if (rateHz <= 0 || !Compose(params, accentCode, y)) return false;
+    Resample(y, sampleRateHz, rateHz, static_cast<size_t>(HitSeconds909(voice) * rateHz + 0.5), out);
+    return true;
+  }
 
 protected:
   SetKey909 KeyOf(int anchor, const double* pots) const
@@ -81,6 +92,42 @@ protected:
     return i;
   }
   static int EvenQ(int i, int n) { return (i * kPotSteps909 + (n - 1) / 2) / (n - 1); }
+
+  static double BesselI0(double x) { double s = 1.0, t = 1.0; for (int k = 1; k < 60; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; if (t < 1e-18 * s) break; } return s; }
+  // Rate conversion: Kaiser-windowed sinc over kZeros zero crossings. Downwards it cuts where the output filter of the circuit render does at that rate
+  // (909OutputFilter.h); upwards it only interpolates, the library holds nothing above its own cut.
+  static void Resample(const std::vector<float>& x, int from, int to, size_t n, std::vector<float>& out)
+  {
+    static constexpr int kZeros = 32, kFine = 512;
+    static const std::vector<float> table = []()
+    {
+      std::vector<float> t(static_cast<size_t>(kZeros * kFine) + 2, 0.0f);
+      const double pi = 3.14159265358979323846;
+      for (int i = 0; i <= kZeros * kFine; ++i)
+      {
+        const double u = static_cast<double>(i) / kFine, w = u / kZeros;
+        const double sinc = i ? std::sin(pi * u) / (pi * u) : 1.0;
+        t[static_cast<size_t>(i)] = static_cast<float>(sinc * BesselI0(OutputFilter909::kBeta * std::sqrt(std::max(0.0, 1.0 - w * w))) / BesselI0(OutputFilter909::kBeta));
+      }
+      return t;
+    }();
+    const double step = static_cast<double>(from) / to, fc = to < from ? OutputFilter909::kCutFraction * to / from : 1.0, reach = kZeros / fc;
+    const long last = static_cast<long>(x.size()) - 1;
+    out.assign(n, 0.0f);
+    for (size_t i = 0; i < n; ++i)
+    {
+      const double t = static_cast<double>(i) * step;
+      const long j1 = std::min(last, static_cast<long>(std::floor(t + reach)));
+      double sum = 0.0;
+      for (long j = std::max(0L, static_cast<long>(std::ceil(t - reach))); j <= j1; ++j)
+      {
+        const double p = std::fabs(t - static_cast<double>(j)) * fc * kFine; const size_t k = static_cast<size_t>(p);
+        if (k >= static_cast<size_t>(kZeros * kFine)) continue;
+        sum += x[static_cast<size_t>(j)] * (table[k] + (p - static_cast<double>(k)) * (table[k + 1] - table[k]));
+      }
+      out[i] = static_cast<float>(fc * sum);
+    }
+  }
 
   // out += g * (x played k times as fast; silent beyond its end).
   template <class T> static void AddWarped(const T* x, size_t n, double k, double g, float* out)
@@ -214,6 +261,7 @@ struct BdBank909 : KnobBank909
   size_t AnchorSize() const { return (kTune + kAttack) * samples + static_cast<size_t>(kGainTune) * kDecay * Coarse(); }
   size_t DataSize() const override { return AnchorSize() * kAnchorCount909; }
   size_t WarpSize() const override { return 0; }
+  size_t GainSize() const override { return static_cast<size_t>(kGainTune) * kDecay * Coarse(); }
 
   // Per anchor: carriers, attack differences, gain curves.
   const float* Carrier(int a, int t) const { return data.data() + a * AnchorSize() + static_cast<size_t>(t) * samples; }
@@ -466,18 +514,21 @@ struct HcBank909 : KnobBank909
   }
 };
 
-// The libraries of the current host rate: each loaded from its file, or rendered once in the background (threads of its own below normal priority) and then stored.
+// The libraries: each taken from what ships with the plugin (909KnobAsset.h; one rate, serves all). A build without it loads the library of the host rate from its
+// file, or renders it once in the background (threads of its own below normal priority) and stores it.
 class KnobReference909
 {
 public:
   using Log = std::function<void(const std::string&)>;
+  using Asset = std::function<bool(KnobBank909&)>;   // fills a bank of kAssetRateHz from the shipped data of its voice; false if there is none
+  static constexpr int kAssetRateHz = 48000;
   static KnobReference909& Instance() { static KnobReference909 inst; return inst; }
   // The voices with a library, in the order they are built (the small one first).
   static constexpr Voice909 kVoices[] = { Voice909::Hc, Voice909::Sd, Voice909::Bd, Voice909::Lt, Voice909::Mt, Voice909::Ht };
   static bool Covers(Voice909 v) { return CircuitCovers909(v, NoisePath909::Reference5us); }
 
   // Starts or resumes; nothing happens while the libraries of this rate are ready or being rendered. file: the file of a voice. mayRun: false while other work has priority.
-  void Start(int sampleRateHz, std::function<std::filesystem::path(Voice909)> file, std::function<bool()> mayRun, Log log)
+  void Start(int sampleRateHz, std::function<std::filesystem::path(Voice909)> file, std::function<bool()> mayRun, Log log, Asset asset = nullptr)
   {
     if (sampleRateHz <= 0) return;
     std::lock_guard<std::mutex> control(mControl);
@@ -488,10 +539,10 @@ public:
     JoinLocked();
     if (mRate != sampleRateHz) { mHits.clear(); mHitsVoice = Voice909::kCount; mRate = sampleRateHz; }
     mAbortGen = abortGen; mRunning.store(true);
-    mThread = std::thread([this, sampleRateHz, file, mayRun, log, abortGen, own = mStop.load()]()
+    mThread = std::thread([this, sampleRateHz, file, mayRun, log, asset, abortGen, own = mStop.load()]()
     {
       for (Voice909 v : kVoices)
-        if (!Bank(v, sampleRateHz)) Build(v, sampleRateHz, file(v), mayRun, log, abortGen, own);
+        if (!Bank(v, sampleRateHz) && !LoadShipped(v, asset, log)) Build(v, sampleRateHz, file(v), mayRun, log, abortGen, own);
       mRunning.store(false);
     });
   }
@@ -508,7 +559,7 @@ public:
   {
     if (!Covers(v)) return nullptr;
     std::lock_guard<std::mutex> lock(mBankMutex); const auto& b = mBanks[static_cast<int>(v)];
-    return b && b->sampleRateHz == sampleRateHz ? b : nullptr;
+    return b && (b->shipped || b->sampleRateHz == sampleRateHz) ? b : nullptr;
   }
   bool Running() const { return mRunning.load(); }
 
@@ -530,6 +581,21 @@ private:
     else b = std::make_shared<TomBank909>(v);
     b->sampleRateHz = sampleRateHz; b->samples = static_cast<size_t>(HitSeconds909(v) * sampleRateHz + 0.5);
     return b;
+  }
+
+  bool LoadShipped(Voice909 v, const Asset& asset, const Log& log)
+  {
+    if (!asset) return false;
+    try
+    {
+      auto bank = Make(v, kAssetRateHz);
+      if (!asset(*bank)) return false;
+      bank->shipped = true; bank->Prepare();
+      Publish(bank);
+      if (log) log(std::string("909 ") + VoiceName909(v) + " knob reference: built in");
+      return true;
+    }
+    catch (...) { return false; }
   }
 
   static std::shared_ptr<KnobBank909> Load(Voice909 v, const std::filesystem::path& file, int sampleRateHz)

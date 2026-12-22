@@ -11,7 +11,7 @@
 #include "dsp/909FactoryDefaults.h"
 #include "dsp/909ModelRunner.h"
 #include "dsp/909CircuitBake.h"
-#include "dsp/909KnobReference.h"
+#include "dsp/909KnobAsset.h"
 #include "dsp/BakeAbort.h"
 
 #include <fstream>
@@ -316,7 +316,7 @@ std::filesystem::path VariantFilePath(const std::string& baseName, int k)
   return GetCacheDir() / (baseName + "_v" + std::to_string(k) + ".f32");
 }
 
-// The reference hits of a voice for knob editing (909KnobReference.h), one file per voice and sample rate.
+// The library files of a build without shipped reference hits, one per voice and sample rate.
 std::filesystem::path Knob909ReferencePath(dgg::Voice909 voice, int sampleRateHz)
 {
   return GetCacheDir() / ("909_" + std::string(dgg::VoiceName909(voice)) + "_ref_sr" + std::to_string(sampleRateHz) + ".bin");
@@ -3659,7 +3659,7 @@ void Apply909KnobReference(const dgg::SetKey909& key)
   if (dgg::PreviewSample909::Instance().Get(key.voice, key.params)) return;
   const auto bank = dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz);
   std::vector<float> y;
-  if (!bank || !bank->Compose(key.params, key.accentCode, y)) return;
+  if (!bank || !bank->ComposeAt(key.params, key.accentCode, key.sampleRateHz, y)) return;
   const int v = static_cast<int>(key.voice);
   std::lock_guard<std::mutex> lock(gPreview909Mutex);
   if (gPreview909Has[v] && gPreview909Params[v] != key.params)   // a circuit render of another pot state: obsolete, and this sample replaces its result
@@ -3748,8 +3748,8 @@ void Enqueue909FactoryDefaults(double sr, int target, uint64_t cancelGen)
   const int rate = static_cast<int>(std::lround(sr));
   Enqueue909Sets(dgg::FactoryDefaultKeys909(rate), target, /*loadIfComplete=*/true, cancelGen);
   if (dgg::VariantPoolBaker808::Instance().CancelGeneration() != cancelGen) return;
-  // The reference hits of knob editing: rendered once per sample rate behind the cache bake, stored next to the cache sets.
-  dgg::KnobReference909::Instance().Start(rate, [rate](dgg::Voice909 v) { return Knob909ReferencePath(v, rate); }, []() { return dgg::VariantPoolBaker808::Instance().IsIdle(); }, [](const std::string& m) { DggAppLog(m); });
+  // The reference hits of knob editing: the ones built into the plugin; without them rendered once per sample rate behind the cache bake and stored next to the cache sets.
+  dgg::KnobReference909::Instance().Start(rate, [rate](dgg::Voice909 v) { return Knob909ReferencePath(v, rate); }, []() { return dgg::VariantPoolBaker808::Instance().IsIdle(); }, [](const std::string& m) { DggAppLog(m); }, dgg::LoadKnobAsset909);
 }
 
 // The factory-default entries of the instrument table's Ride, HiHat and Cymbal rows, in bake order (ride, hi-hat, cymbal).

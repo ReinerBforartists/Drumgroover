@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Reiner Prokein
 cmake_minimum_required(VERSION 3.16)
 
-project(DrumGroover VERSION 0.8.1 LANGUAGES CXX)
+project(DrumGroover VERSION 0.8.1 LANGUAGES C CXX)
 
 set(IPLUG2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/iPlug2")
 
@@ -118,6 +118,19 @@ if(WIN32)
   list(APPEND DGG_PLATFORM_SOURCES "${DGG_WEB_BUNDLE_CPP}")
 endif()
 
+# The 909 reference hits for knob editing ship inside the plugin (source/dsp/909KnobAsset.h). They are zlib streams: Windows compiles the inflate part of the
+# zlib in iPlug2/WDL into the DLL and takes the files as RCDATA; macOS links the system zlib and copies the files into the bundle (below).
+set(DGG_REF909_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/ref909")
+if(WIN32)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DggEmbedRef909.cmake")
+  set(DGG_REF909_RC "${CMAKE_BINARY_DIR}/dgg_ref909.rc")
+  dgg_embed_ref909("${DGG_REF909_RC}" "${DGG_REF909_DIR}")
+  list(APPEND DGG_PLATFORM_SOURCES "${DGG_REF909_RC}")
+  foreach(unit adler32 crc32 inflate inffast inftrees uncompr zutil)
+    list(APPEND DGG_PLATFORM_SOURCES "${IPLUG2_DIR}/WDL/zlib/${unit}.c")
+  endforeach()
+endif()
+
 # Windows: use our own WebView2 backend (source/platform/DggWebView_win.cpp) instead of the one in
 # iPlug2, so the iPlug2 tree can stay a pristine checkout. WebView.cmake is normally only included
 # inside iplug_add_plugin(); including it here first defines iPlug2::WebView so we can swap the source.
@@ -148,6 +161,14 @@ iplug_add_plugin(${PROJECT_NAME}
   FORMATS VST3
   UI WEBVIEW
 )
+
+if(APPLE)
+  find_package(ZLIB REQUIRED)
+  target_link_libraries(${PROJECT_NAME}-vst3 PRIVATE ZLIB::ZLIB)
+  add_custom_command(TARGET ${PROJECT_NAME}-vst3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${DGG_REF909_DIR}" "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}-vst3>/Resources/ref909"
+    VERBATIM)
+endif()
 
 # DrumGroover.cpp includes the 909 circuit and PCM model tables through 909ModelRunner.h and 909CircuitBake.h: the object file exceeds the default section limit of MSVC (C1128).
 if(MSVC)
