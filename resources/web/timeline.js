@@ -112,6 +112,7 @@ function tlDeleteSlots(indices) {
 // RENDERING — Timeline
 // =========================================
 function renderTimeline() {
+  songEngine.followLengthChanges();
   const savedScrollY = window.scrollY;
   const track = document.getElementById('tlTrack');
   const ruler = document.getElementById('tlRuler');

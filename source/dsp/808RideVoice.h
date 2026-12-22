@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Reiner Prokein
 #pragma once
-// TR808RideVoice -- the engine of the Ride and Cymbal/Crash instruments. A hit is played from the variant pool (808VariantPoolCache.h) when a baked
+// RideVoice808 -- the engine of the Ride and Cymbal/Crash instruments. A hit is played from the variant pool (808VariantPoolCache.h) when a baked
 // set exists; otherwise (and always while baking) it is synthesised live with the fast model of 808CyFast.h: metal bank and
 // BP1/BP2 as exact modes, the rest of the circuit as one reduced-Newton network.
 //
@@ -17,12 +17,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <array>
 #include <string>
 #include <vector>
 
 namespace dgg {
 
-class TR808RideVoice final : public DrumVoice
+class RideVoice808 final : public DrumVoice
 {
 public:
   enum class Articulation { BowTip, BowShank, BellTip, BellShank, Edge, Mute, Crash };
@@ -60,11 +61,11 @@ public:
   // voice instances do not start at the same oscillator phase. Call after SetSampleRate(), before Trigger().
   void WarmupFreeRunningOscillatorsForBake(double seconds) { mFastBankWarmupSec += seconds; }
 
-  // Variant pool key. pitchRatio is part of it (see 808VariantPools.h::TR808VariantKey128), and so is the articulation: every articulation gets its
+  // Variant pool key. pitchRatio is part of it (see 808VariantPools.h::VariantKey128808), and so is the articulation: every articulation gets its
   // own baked set.
-  static dgg::TR808VariantKey128 MakeVariantPoolKey(int art, double decay01, double tone01, double levelKnob01, double pitchRatio, double sampleRateHz, int accentStep = 0)
+  static dgg::VariantKey128808 MakeVariantPoolKey(int art, double decay01, double tone01, double levelKnob01, double pitchRatio, double sampleRateHz, int accentStep = 0)
   {
-    dgg::TR808VariantKey128 key;
+    dgg::VariantKey128808 key;
     uint64_t lo = (uint64_t)(art & 0xF);
     lo = (lo << 12) | QuantizeVariantKnob01(decay01);
     lo = (lo << 12) | QuantizeVariantKnob01(tone01);
@@ -78,7 +79,7 @@ public:
   // The quantized settings a key stands for -- the exact inverse of MakeVariantPoolKey(). A bake renders these (not the raw knob values),
   // so a cached set is a pure function of its key.
   struct VariantPoolParams { int art; double decay, tone, level, pitch, sampleRateHz; int accentStep; };
-  static VariantPoolParams DecodeVariantPoolKey(const dgg::TR808VariantKey128& key)
+  static VariantPoolParams DecodeVariantPoolKey(const dgg::VariantKey128808& key)
   {
     VariantPoolParams p;
     p.pitch = dgg::DequantizeVariant(key.lo & 0xFFF);
@@ -93,7 +94,7 @@ public:
 
   // Cache file base name for a key, e.g. "Ride_BowTip_decay65_tone15_level60_pitch100_sr44100" (knobs in hundredths).
   // Crash is the cymbal; every other articulation is Ride.
-  static std::string VariantPoolBaseName(const dgg::TR808VariantKey128& key)
+  static std::string VariantPoolBaseName(const dgg::VariantKey128808& key)
   {
     static const char* kArtNames[7] = { "Ride_BowTip", "Ride_BowShank", "Ride_BellTip", "Ride_BellShank", "Ride_Edge", "Ride_Mute", "Cymbal_Crash" };
     const VariantPoolParams p = DecodeVariantPoolKey(key);
@@ -120,8 +121,26 @@ public:
   // the loudness (linear, applied to the output). An accented hit plays from its own set of the variant pool (key with the Accent amount in steps of 1 %), baked on demand; until a variant exists it is synthesised live with the accent voltage on the accent stage of the circuit model.
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
 
+  // Can a hit of this articulation and accent continue the circuit this voice is running? Only a live (synthesised) hit has a circuit state; the settings must be unchanged, and a hit the
+  // variant pool can play comes from the cache as always.
+  bool CanContinue(double accent01, Articulation art) const
+  {
+    if (!mActive || !mFastActive || mCachePlayback || mEnvelopeChokeSec < kNoAutoChokeSec || art != mArt || Settings() != mSettings) return false;
+    if (!diagUseVariantPool) return true;
+    const dgg::VariantKey128808 key = MakeVariantPoolKey(static_cast<int>(art), decayKnob01, toneKnob, levelKnob, pitchRatio, mSampleRate, dgg::QuantizeAccentStep(std::clamp(accent01, 0.0, 1.0)));
+    return dgg::RideVariantPool808::Instance().GetStatus(key).ready == 0;
+  }
+
   void Trigger(double velocity01, Articulation art)
   {
+    if (CanContinue(mAccent, art) && mFast.p->Retrigger(kAccentRefVolt + mAccent * (kAccentMaxVolt - kAccentRefVolt)))
+    {   // the same circuit is triggered again: DC blocker and level follower run on; the new velocity is faded in over 1 ms (digital, against a step)
+      mVelSteps = std::max(1L, (long)(0.001 * mSampleRate)); mVelStep = (velocity01 - mVelocity) / (double)mVelSteps;
+      mElapsed = 0.0; mQuietStreakSamples = 0; mPeakSinceTrigger = 0.0; mEnvPeak = 0.0; mFadeStartSec = -1.0;
+      if (cacheOnly) (dgg::QuantizeAccentStep(mAccent) > 0 ? dgg::CacheMissAccentSeq() : dgg::CacheMissSeq()).fetch_add(1, std::memory_order_relaxed);
+      return;
+    }
+    mArt = art; mSettings = Settings(); mVelSteps = 0;
     mVelocity = velocity01;
     mElapsed = 0.0;
     mActive = true;
@@ -144,8 +163,8 @@ public:
     const int accentStep = dgg::QuantizeAccentStep(mAccent);   // 0 = a normal hit
     if (diagUseVariantPool)
     {
-      const dgg::TR808VariantKey128 variantKey = MakeVariantPoolKey(static_cast<int>(art), decayKnob01, toneKnob, levelKnob, pitchRatio, mSampleRate, accentStep);
-      mCachePlayback = dgg::TR808RideVariantPool::Instance().GetRandomIndexed(variantKey, mDebugVariantPoolIndex, &mDebugVariantPoolSize);
+      const dgg::VariantKey128808 variantKey = MakeVariantPoolKey(static_cast<int>(art), decayKnob01, toneKnob, levelKnob, pitchRatio, mSampleRate, accentStep);
+      mCachePlayback = dgg::RideVariantPool808::Instance().GetRandomIndexed(variantKey, mDebugVariantPoolIndex, &mDebugVariantPoolSize);
     }
     // A miss on a plugin voice is reported (the plugin bakes the key: the normal set at once, an accented set on demand); this hit is synthesised live with the fast model below.
     // While a set is only partly baked, GetRandomIndexed() plays one of the variants that exist.
@@ -165,7 +184,7 @@ public:
   // decay knob of the ring being choked.
   void Choke()
   {
-    if (!mActive) return;
+    if (!mActive || mEnvelopeChokeSec < kNoAutoChokeSec) return;   // already fading: a second choke must not restart the fade at full level
     mChokeStartSec = mElapsed;
     mEnvelopeChokeSec = kMuteChokeFadeSec;
     mChokeExpRate = (mEnvelopeChokeSec > 0.0) ? (std::log(0.001) / mEnvelopeChokeSec) : 0.0;
@@ -224,6 +243,7 @@ public:
         mixedNew *= 0.5 * (1.0 + std::cos(3.141592653589793 * x));
       }
 
+      if (mVelSteps > 0) { mVelocity += mVelStep; --mVelSteps; }
       const double outSampleNew = mixedNew * level * mVelocity;
       out[i] += std::max(-1.0, std::min(1.0, outSampleNew));
       mElapsed += dt;
@@ -265,6 +285,12 @@ private:
     const int lo = std::min(9, (int)x);
     return kPts[lo] + (x - (double)lo) * (kPts[lo + 1] - kPts[lo]);
   }
+
+  std::array<double, 5> Settings() const { return {decayKnob01, toneKnob, levelKnob, pitchRatio, mSampleRate}; }
+  Articulation mArt = Articulation::BowTip;
+  std::array<double, 5> mSettings{};
+  double mVelStep = 0.0;
+  long mVelSteps = 0;
 
   // Returns true once the caller should stop (mActive already cleared).
   bool SilenceEarlyExitCheck(double outSample)

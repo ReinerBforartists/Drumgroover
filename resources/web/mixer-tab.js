@@ -215,6 +215,7 @@
       // 270° sweep, common for audio knobs.
       const deg = -135 + t * 270;
       marker.style.transform = `rotate(${deg}deg)`;
+      knobEl.style.setProperty('--p', Math.min(1, Math.max(0, t)).toFixed(4));
       if (valEl) valEl.textContent = format(value);
     }
     function showTooltip() {

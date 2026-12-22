@@ -22,7 +22,7 @@
 
 namespace dgg {
 
-class TR808CbVoice final : public DrumVoice
+class CbVoice808 final : public DrumVoice
 {
 public:
   // Knob position 0..1 as the UI shows it (VR5, taper A).
@@ -32,7 +32,7 @@ public:
   // Jack voltage -> sample: the common jack factor (peak up to kPeakVoltWorstCase at level 1).
   static constexpr double kPeakVoltWorstCase = 1.47;
   static constexpr double kVoltToSample = dgg::kJackVoltToSample;
-  static constexpr double kAccentFullScaleVolt = cbfast::TR808CbFast::kAccentFullScaleVolt, kAccentMaxVolt = 14.0;
+  static constexpr double kAccentFullScaleVolt = cbfast::CbFast808::kAccentFullScaleVolt, kAccentMaxVolt = 14.0;
   // The gate phase at the trigger is drawn within kPhaseSpanSec.
   static constexpr double kPhaseSpanSec = 1.0;
   // A hit ends when the 10 ms RMS of the output has stayed below kHitSilenceVolt for kHitSilenceHoldSec (not before kHitMinSeconds, not after kHitMaxSeconds).
@@ -51,11 +51,20 @@ public:
 
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
 
+  // A sounding cowbell is the one running circuit: a further hit retriggers it.
+  bool HoldsCircuit() const { return mActive; }
+
   void Trigger(double velocity01) override
   {
-    mActive = false;
     const int vel = Velocity127(velocity01);
-    if (vel <= 0) return;
+    if (vel <= 0) { mActive = false; return; }
+    if (mActive && levelKnob == mLevelApplied)
+    {
+      mModel.Retrigger(kAccentFullScaleVolt + mAccent * (kAccentMaxVolt - kAccentFullScaleVolt));
+      mGainSteps = std::max(1L, (long)(0.001 * mSampleRate)); mGainStep = (kVoltToSample * (double)vel / 127.0 - mGain) / (double)mGainSteps;   // 1 ms fade of the velocity (digital)
+      mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0; return;
+    }
+    mActive = false; mGainSteps = 0;
     if (levelKnob != mLevelApplied) { mModel.SetLevel(levelKnob); mLevelApplied = levelKnob; }
     mModel.Start(kAccentFullScaleVolt + mAccent * (kAccentMaxVolt - kAccentFullScaleVolt), NextPhaseOffsetSec());
     mGain = kVoltToSample * (double)vel / 127.0;
@@ -78,6 +87,7 @@ public:
         while (mFrac >= 1.0) { mFrac -= 1.0; mY0 = mY1; mY1 = mModel.Step(); }
       }
       if (!std::isfinite(v)) { mActive = false; return; }
+      if (mGainSteps > 0) { mGain += mGainStep; --mGainSteps; }
       out[i] += v * mGain;   // no clamp, no limiter: the path is floating point
       mWinSq += v * v;
       if (++mInWin == mWinSamples)
@@ -92,6 +102,8 @@ public:
   bool IsActive() const override { return mActive; }
 
 private:
+  double mGainStep = 0.0;
+  long mGainSteps = 0;
   // splitmix64 on a per-voice stream: uniform in [0, kPhaseSpanSec)
   double NextPhaseOffsetSec()
   {
@@ -105,7 +117,7 @@ private:
   }
   static inline std::atomic<uint32_t> gSeedCounter{1};
 
-  cbfast::TR808CbFast mModel;
+  cbfast::CbFast808 mModel;
   bool mActive = false;
   double mAccent = 0.0;
   double mGain = 0.0, mRate = 1.0, mFrac = 0.0, mY0 = 0.0, mY1 = 0.0, mLevelApplied = -1.0, mWinSq = 0.0;

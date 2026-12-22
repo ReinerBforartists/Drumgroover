@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Reiner Prokein
 cmake_minimum_required(VERSION 3.16)
 
-project(DrumGroover VERSION 0.8.1 LANGUAGES CXX)
+project(DrumGroover VERSION 0.8.1 LANGUAGES C CXX)
 
 set(IPLUG2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/iPlug2")
 
@@ -67,6 +67,30 @@ if(DGG_AVX2)
   endif()
 endif()
 
+# Optional profile-guided build (MSVC, Release only), about 4 % faster baking with identical output. Three steps:
+# configure with -DDGG_PGO=INSTRUMENT and build, run the plugin once as a training run, configure with
+# -DDGG_PGO=OPTIMIZE and build again (see "Profile-guided build" in README.md). The profile is kept in <build>/pgo.
+set(DGG_PGO "OFF" CACHE STRING "Profile-guided optimisation (MSVC): OFF, INSTRUMENT or OPTIMIZE")
+set_property(CACHE DGG_PGO PROPERTY STRINGS OFF INSTRUMENT OPTIMIZE)
+if(NOT DGG_PGO STREQUAL "OFF")
+  if(NOT MSVC)
+    message(FATAL_ERROR "DGG_PGO is only implemented for MSVC.")
+  endif()
+  set(DGG_PGD "${CMAKE_BINARY_DIR}/pgo/DrumGroover.pgd")
+  file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/pgo")
+  add_compile_options($<$<CONFIG:Release>:/GL>)
+  if(DGG_PGO STREQUAL "INSTRUMENT")
+    add_link_options($<$<CONFIG:Release>:/LTCG> $<$<CONFIG:Release>:/GENPROFILE:PGD=${DGG_PGD}>)
+  elseif(DGG_PGO STREQUAL "OPTIMIZE")
+    if(NOT EXISTS "${DGG_PGD}")
+      message(FATAL_ERROR "DGG_PGO=OPTIMIZE needs the profile of an instrumented build: ${DGG_PGD} not found.")
+    endif()
+    add_link_options($<$<CONFIG:Release>:/LTCG> $<$<CONFIG:Release>:/USEPROFILE:PGD=${DGG_PGD}>)
+  else()
+    message(FATAL_ERROR "DGG_PGO must be OFF, INSTRUMENT or OPTIMIZE (is '${DGG_PGO}').")
+  endif()
+endif()
+
 # PROJECT_ROOT_PATH: lets DrumGroover.cpp call LoadIndexHtml() with a path
 # whose parent directory is the project root (where resources/web/ lives),
 # instead of __FILE__'s own directory (source/, one level too deep — see
@@ -94,6 +118,19 @@ if(WIN32)
   list(APPEND DGG_PLATFORM_SOURCES "${DGG_WEB_BUNDLE_CPP}")
 endif()
 
+# The 909 reference hits for knob editing ship inside the plugin (source/dsp/909KnobAsset.h). They are zlib streams: Windows compiles the inflate part of the
+# zlib in iPlug2/WDL into the DLL and takes the files as RCDATA; macOS links the system zlib and copies the files into the bundle (below).
+set(DGG_REF909_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/ref909")
+if(WIN32)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DggEmbedRef909.cmake")
+  set(DGG_REF909_RC "${CMAKE_BINARY_DIR}/dgg_ref909.rc")
+  dgg_embed_ref909("${DGG_REF909_RC}" "${DGG_REF909_DIR}")
+  list(APPEND DGG_PLATFORM_SOURCES "${DGG_REF909_RC}")
+  foreach(unit adler32 crc32 inflate inffast inftrees uncompr zutil)
+    list(APPEND DGG_PLATFORM_SOURCES "${IPLUG2_DIR}/WDL/zlib/${unit}.c")
+  endforeach()
+endif()
+
 # Windows: use our own WebView2 backend (source/platform/DggWebView_win.cpp) instead of the one in
 # iPlug2, so the iPlug2 tree can stay a pristine checkout. WebView.cmake is normally only included
 # inside iplug_add_plugin(); including it here first defines iPlug2::WebView so we can swap the source.
@@ -118,8 +155,23 @@ iplug_add_plugin(${PROJECT_NAME}
     source/dsp/Song.cpp
     source/dsp/Scheduler.cpp
     source/dsp/PreviewScheduler.cpp
+    source/dsp/909PcmHatAvx2.cpp
   WEB_RESOURCES
     ${DGG_WEB_RESOURCES}
   FORMATS VST3
   UI WEBVIEW
 )
+
+if(APPLE)
+  find_package(ZLIB REQUIRED)
+  target_link_libraries(${PROJECT_NAME}-vst3 PRIVATE ZLIB::ZLIB)
+  add_custom_command(TARGET ${PROJECT_NAME}-vst3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${DGG_REF909_DIR}" "$<TARGET_BUNDLE_CONTENT_DIR:${PROJECT_NAME}-vst3>/Resources/ref909"
+    VERBATIM)
+endif()
+
+# DrumGroover.cpp includes the 909 circuit and PCM model tables through 909ModelRunner.h and 909CircuitBake.h: the object file exceeds the default section limit of MSVC (C1128).
+if(MSVC)
+  set_source_files_properties(source/DrumGroover.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
+

@@ -136,6 +136,20 @@ let focusedTrackId = null;
 class SongEngine {
   constructor() {
     this.songSequence = [];
+    this.knownSpans = new WeakMap();   // slot -> length in bars, see followLengthChanges()
+  }
+
+  // A block that gets longer or shorter after it was placed (length, repeats, undo) takes the clips behind it along: they
+  // move by the same number of bars, so gaps stay as they are. New and restored slot objects are only noted down.
+  followLengthChanges() {
+    let shift = 0;
+    for (const slot of this.songSequence) {
+      slot.startBar += shift;
+      if (!findBlock(slot.blockId)) continue;
+      const span = this.slotSpanBars(slot), before = this.knownSpans.get(slot);
+      if (before !== undefined) shift += span - before;
+      this.knownSpans.set(slot, span);
+    }
   }
 
   // Returns the number of bars a slot occupies.
@@ -274,6 +288,7 @@ class SongEngine {
 
   // Expanded sequence: loops expanded into consecutive entries.
   getExpandedSequence() {
+    this.followLengthChanges();
     const expanded = [];
     this.songSequence.forEach(slot => {
       const block = findBlock(slot.blockId);
@@ -413,7 +428,7 @@ async function generateSequence(regenGenerated = true) {
 // =========================================
 // ACCENT LANE
 // =========================================
-// The Accent lane is a marker list stored like a track (block.data.accent, one marker per position, like the ACCENT row of the TR-808
+// The Accent lane is a marker list stored like a track (block.data.accent, one marker per position, like the ACCENT row of the 808
 // sequencer). Every instrument that plays at a marker's position plays accented; the Accent amount of the Drum Engine says how much that
 // differs from a normal hit.
 const ACCENT_MATCH_TOL = 0.02;   // beats: a note counts as being on a marker when it lies this close to it

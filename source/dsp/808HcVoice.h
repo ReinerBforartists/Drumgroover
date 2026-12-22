@@ -21,7 +21,7 @@
 
 namespace dgg {
 
-class TR808HcVoice final : public DrumVoice
+class HcVoice808 final : public DrumVoice
 {
 public:
   // Which position of SW12 this instance is (set once per pool): true = Hand Clap (throw O), false = Maracas (throw S).
@@ -43,16 +43,24 @@ public:
   void SetSampleRate(double sr) override
   {
     DrumVoice::SetSampleRate(sr);
-    mHostRatio = hcfast::TR808HcFast::kFs / sr;
+    mHostRatio = hcfast::HcFast808::kFs / sr;
   }
 
   void SetAccent(double accent01) override { mAccent = std::clamp(accent01, 0.0, 1.0); }
   // The velocity is the loudness of this note (it scales the output linearly, as in the Lo-Fi engine). The circuit runs at the trigger amplitude of the accent set by
   // SetAccent (the Accent lane and the Accent amount): 0 = the normal note, 4.09 V, the reference point every level and the Yocto2 comparison are calibrated at;
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
+  // A hit with less accent than the running clap still holds: the same circuit takes it (the capacitor keeps the higher charge). NGSpice 14 V then 4.09 V after 50 ms: the new hit alone is 2.5 to 4.2 dB too quiet,
+  // the continued model is within 0.9 dB. At equal or higher accent the old clap is retired (closer to NGSpice there).
+  bool TakesWeaker(double accent01) const { return mActive && clap && mRetireSteps < 0 && mModel.RemainingVolt() > hcfast::HcFast808::AccentToVolt(accent01) + 0.1; }
+
   void Trigger(double velocity01) override
   {
-    mActive = false;
+    if (Velocity127(velocity01) > 0 && TakesWeaker(mAccent) && mModel.RetriggerClap(hcfast::HcFast808::AccentToVolt(mAccent)))
+    {
+      mVelGain = (double)Velocity127(velocity01) / 127.0; mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0; return;
+    }
+    mActive = false; mRetireSteps = -1;
     const int vel = Velocity127(velocity01);
     if (vel <= 0) return;
     mVelGain = (double)vel / 127.0;
@@ -63,8 +71,8 @@ public:
     mRate = std::clamp(pitchRatio, 0.25, 4.0) * mHostRatio;
     mDirect = std::fabs(mRate - 1.0) < 1e-12;
     mFrac = 0.0; mSamples = 0; mQuiet = 0; mInWin = 0; mWinSq = 0.0;
-    mWinSamples = std::max(1L, (long)(kRmsWindowSec * hcfast::TR808HcFast::kFs)); mHoldSamples = (long)(kHitSilenceHoldSec * hcfast::TR808HcFast::kFs);
-    mMinSamples = (long)(kHitMinSeconds * hcfast::TR808HcFast::kFs); mMaxSamples = (long)(kHitMaxSeconds * hcfast::TR808HcFast::kFs);
+    mWinSamples = std::max(1L, (long)(kRmsWindowSec * hcfast::HcFast808::kFs)); mHoldSamples = (long)(kHitSilenceHoldSec * hcfast::HcFast808::kFs);
+    mMinSamples = (long)(kHitMinSeconds * hcfast::HcFast808::kFs); mMaxSamples = (long)(kHitMaxSeconds * hcfast::HcFast808::kFs);
     mActive = true;
     if (!mDirect) { mY[0] = 0.0; mY[1] = NextModel(); mY[2] = NextModel(); mY[3] = NextModel(); }   // history of the cubic interpolation: the first output sample is the first model sample
   }
@@ -85,11 +93,25 @@ public:
         mFrac += mRate;
       }
       if (!mActive) return;
-      out[i] += v * kVoltToSample * mVelGain;   // no clamp, no limiter: the path is floating point, only the gain is set
+      double g = mVelGain;
+      if (mRetireSteps >= 0)
+      {
+        if (mRetireSteps == 0) { mActive = false; return; }
+        g *= (double)mRetireSteps-- / (double)(mRetireLength + 1);
+      }
+      out[i] += v * kVoltToSample * g;   // no clamp, no limiter: the path is floating point, only the gain is set
     }
   }
 
   bool IsActive() const override { return mActive; }
+
+  // The hand clap is one circuit: a new hit takes over (NGSpice, same noise sequence: from the second trigger on the double hit has the level of the second hit alone within 0.24 dB), so the plugin retires the
+  // sounding clap. The 1 ms fade is a digital measure against a click, not circuit behaviour. Maracas ring on: their old tail does not differ measurably.
+  void Retire()
+  {
+    if (!mActive || !clap || mRetireSteps >= 0) return;
+    mRetireLength = std::max(1L, std::lround(0.001 * mSampleRate)); mRetireSteps = mRetireLength;
+  }
 
 private:
   // next model sample (volts); runs the hit-end detection in model time
@@ -115,7 +137,8 @@ private:
   static inline std::atomic<uint32_t> gVoiceCounter{1};
 
   double mVelGain = 1.0, mAccent = 0.0;
-  hcfast::TR808HcFast mModel;
+  long mRetireSteps = -1, mRetireLength = 48;
+  hcfast::HcFast808 mModel;
   bool mActive = false, mDirect = true;
   double mHostRatio = 1.0, mRate = 1.0, mFrac = 0.0, mWinSq = 0.0, mLast = 0.0, mY[4] = {};
   long mSamples = 0, mQuiet = 0, mInWin = 0, mWinSamples = 480, mHoldSamples = 1440, mMinSamples = 2880, mMaxSamples = 144000;

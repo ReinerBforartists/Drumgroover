@@ -13,7 +13,7 @@
 #include <string>
 
 // Shared multi-variant render-cache for the 808 voices (Ride/Cymbal share
-// TR808RideVoice; HiHat is its own class). The real 808 metal-bank/
+// RideVoice808; HiHat is its own class). The real 808 metal-bank/
 // MNA oscillators never repeat a hit identically, so this stores up to
 // `TargetVariantCount()` independent recordings per (quantized) key and
 // serves a random one per Trigger() instead of always the same one.
@@ -34,7 +34,7 @@ namespace dgg
 {
 
 template <typename Key, typename KeyHash = std::hash<Key>>
-class TR808VariantPoolCache
+class VariantPoolCache808
 {
 public:
   struct Status { int ready = 0; int target = 0; };
@@ -44,7 +44,7 @@ public:
   static constexpr int kMinVariants = 1;
   static constexpr int kMaxVariants = 20;
 
-  explicit TR808VariantPoolCache(int defaultTarget = 7) { SetTargetVariantCount(defaultTarget); }
+  explicit VariantPoolCache808(int defaultTarget = 7) { SetTargetVariantCount(defaultTarget); }
 
   void SetTargetVariantCount(int n)
   {
@@ -109,22 +109,37 @@ public:
   // Appends one freshly rendered variant. No-op past the current target
   // (guards against an in-flight bake job finishing after a target
   // decrease, or two bake jobs racing on the same key).
-  void AddVariant(const Key& key, std::vector<float>&& buf)
+  void AddVariant(const Key& key, std::vector<float>&& buf) { AddVariantAt(key, 0, std::move(buf)); }
+
+  // Same, with the number of the variant slot the buffer was baked for (1-based; 0 = unknown). Lets a caller pick the variant of a given slot (GetBySlot), independent of the order the variants arrived in.
+  void AddVariantAt(const Key& key, int slot, std::vector<float>&& buf)
   {
     std::lock_guard<std::mutex> lock(mMutex);
     auto& variants = mMap[key];
     if ((int)variants.size() >= mTarget) return;
     variants.push_back(std::make_shared<std::vector<float>>(std::move(buf)));
+    mSlots[key].push_back(slot);
+  }
+
+  // The variant baked for `slot`, or nullptr when that slot is not ready (the caller falls back, e.g. to GetRandom).
+  std::shared_ptr<const std::vector<float>> GetBySlot(const Key& key, int slot)
+  {
+    std::lock_guard<std::mutex> lock(mMutex);
+    auto it = mMap.find(key); auto st = mSlots.find(key);
+    if (it == mMap.end() || st == mSlots.end()) return nullptr;
+    for (size_t i = 0; i < st->second.size() && i < it->second.size(); ++i) if (st->second[i] == slot) return it->second[i];
+    return nullptr;
   }
 
   // Drops every variant of `key` (a rebake replaces the whole set).
-  void ClearKey(const Key& key) { std::lock_guard<std::mutex> lock(mMutex); mMap.erase(key); }
+  void ClearKey(const Key& key) { std::lock_guard<std::mutex> lock(mMutex); mMap.erase(key); mSlots.erase(key); }
 
-  void ClearForTest() { std::lock_guard<std::mutex> lock(mMutex); mMap.clear(); }
+  void ClearForTest() { std::lock_guard<std::mutex> lock(mMutex); mMap.clear(); mSlots.clear(); }
 
 private:
   std::mutex mMutex;
   std::unordered_map<Key, std::vector<std::shared_ptr<const std::vector<float>>>, KeyHash> mMap;
+  std::unordered_map<Key, std::vector<int>, KeyHash> mSlots;   // slot number of each variant of mMap (same order)
   int mTarget;
   std::mt19937 mRng{std::random_device{}()};
 };

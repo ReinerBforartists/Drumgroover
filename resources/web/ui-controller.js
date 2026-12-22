@@ -473,14 +473,20 @@ async function withBlockDataUndoAsync(label, block, asyncMutateFn) {
 }
 
 function withSongSequenceUndo(label, mutateFn) {
-  const before = JSON.stringify(songEngine.songSequence);
+  // Positions are kept together with the clip lengths they were laid out with: a block may have changed its length meanwhile.
+  const snapshot = () => {
+    songEngine.followLengthChanges();
+    return { seq: JSON.stringify(songEngine.songSequence), spans: songEngine.songSequence.map(s => songEngine.slotSpanBars(s)) };
+  };
+  const before = snapshot();
   mutateFn();
-  const after = JSON.stringify(songEngine.songSequence);
+  const after = snapshot();
   renderTimeline();
   rebuildFullFromEditedBlocks();
   renderStats(readParams(), readGrid());
-  const restore = (str) => {
-    songEngine.songSequence = JSON.parse(str);
+  const restore = (snap) => {
+    songEngine.songSequence = JSON.parse(snap.seq);
+    songEngine.songSequence.forEach((slot, i) => songEngine.knownSpans.set(slot, snap.spans[i]));
     renderTimeline();
     rebuildFullFromEditedBlocks();
     renderStats(readParams(), readGrid());
@@ -2793,7 +2799,7 @@ function wireKnob(slider) {
 
   const updateRotation = () => { const min=+slider.min||0,max=+slider.max||100,val=+slider.value;
     const percent = Math.min(1,Math.max(0,(val-min)/(max-min)));
-    marker.style.transform = `rotate(${(percent*270)-135}deg)`; editInput.value = slider.value; };
+    marker.style.transform = `rotate(${(percent*270)-135}deg)`; visual.style.setProperty('--p', percent.toFixed(4)); editInput.value = slider.value; };
   updateRotation(); slider.addEventListener('input', updateRotation);
 
   let dragging=false,startY=0,startVal=0;

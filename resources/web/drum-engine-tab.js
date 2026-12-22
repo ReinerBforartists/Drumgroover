@@ -50,9 +50,11 @@ function deInstanceDefaults(family, index) {
 }
 
 // Knob groups of a row in the order of its controls: consecutive controls of the same group title form one group.
-function deGroupsOfRow(row) {
+function deGroupsOfRow(row) { return deGroupsOfControls(row.controls); }
+
+function deGroupsOfControls(controls) {
   const groups = [];
-  for (const c of row.controls) {
+  for (const c of controls) {
     let g = groups[groups.length - 1];
     if (!g || g.title !== c.group) { g = { title: c.group, params: [] }; groups.push(g); }
     g.params.push({ key: c.key, label: c.label, name: c.label, tooltip: c.tooltip, min: c.min, max: c.max, step: c.step });
@@ -62,7 +64,7 @@ function deGroupsOfRow(row) {
 
 // A card of an instance of the table. Instances of the Rim Shot circuit have no morph pad.
 function deInstanceOfRow(row) {
-  return { index: row.paramIndex, note: row.gm, name: row.name, groups: deGroupsOfRow(row), defaults: row.defaults, pad: row.engine.kind !== 'RmRim' };
+  return { index: row.paramIndex, note: row.gm, name: row.name, groups: deGroupsOfRow(row), groups909: row.controls909 ? deGroupsOfControls(row.controls909) : undefined, defaults: row.defaults, pad: row.engine.kind !== 'RmRim' };
 }
 
 let KICK_INSTANCES = [];
@@ -619,6 +621,31 @@ function deBuildKnobGroupRow(family, group, index, titleMap, note) {
   return cluster;
 }
 
+// The knob clusters of a card. Rows that play a 909 voice (groups909: the circuit pots of the 909 voice) get those clusters in front of the Pitch cluster; the clusters of the 808 circuit show in the
+// 808 / Lo-Fi engine modes, the 909 ones in the 909 mode (deApplyEngineClusters). Pitch (digital transpose) belongs to every engine.
+function deAppendKnobGroups(knobRow, family, groups, groups909, index, titleMap, note) {
+  let pitchCluster = null;
+  for (const group of groups) {
+    const cluster = deBuildKnobGroupRow(family, group, index, titleMap, note);
+    if (groups909 && group.params.length === 1 && group.params[0].key === 'pitchRatio') pitchCluster = cluster;   // the Pitch stage (digital transpose) belongs to every engine
+    else if (groups909) cluster.dataset.engine = '808';
+    knobRow.appendChild(cluster);
+  }
+  if (!groups909) return;
+  for (const group of groups909) {
+    const cluster = deBuildKnobGroupRow(family, group, index, titleMap, note);
+    cluster.dataset.engine = '909';
+    if (pitchCluster) knobRow.insertBefore(cluster, pitchCluster); else knobRow.appendChild(cluster);
+  }
+}
+
+function deApplyEngineClusters(panel) {
+  const is909 = deEngineMode === '909';
+  panel.querySelectorAll('.knob-cluster[data-engine]').forEach((el) => {
+    el.style.display = (el.dataset.engine === '909') === is909 ? '' : 'none';
+  });
+}
+
 function deBuildParamPanel(family, schema) {
   const panel = document.createElement('div');
   panel.className = 'de-param-panel';
@@ -631,7 +658,7 @@ function deBuildParamPanel(family, schema) {
     for (const inst of instances) {
       // An instance without a morph pad (Rim Shot circuit): its knob groups and Volume only.
       if (inst.pad === false)
-        cardsWrap.appendChild(deBuildTomInstanceCard({ groups: inst.groups }, { family, index: inst.index, note: inst.note, name: inst.name, defaults: inst.defaults }));
+        cardsWrap.appendChild(deBuildTomInstanceCard({ groups: inst.groups }, { family, index: inst.index, note: inst.note, name: inst.name, defaults: inst.defaults, groups909: inst.groups909 }));
       else cardsWrap.appendChild(deBuildInstanceCard(family, inst, padCfg));
     }
     panel.appendChild(cardsWrap);
@@ -674,9 +701,8 @@ function deBuildParamPanel(family, schema) {
 
       const knobRow = document.createElement('div');
       knobRow.className = 'de-knob-groups-row de-instance-card-knobs';
-      for (const group of groupsForCard) {
-        knobRow.appendChild(deBuildKnobGroupRow(family, group, idx, undefined, art.note));
-      }
+      const groups909 = tableRow && tableRow.controls909 ? deGroupsOfControls(tableRow.controls909) : undefined;   // rows that play a 909 voice (Crash, Ride)
+      deAppendKnobGroups(knobRow, family, groupsForCard, groups909, idx, undefined, art.note);
       main.appendChild(knobRow);
       container.appendChild(main);
 
@@ -740,6 +766,7 @@ function deBuildParamPanel(family, schema) {
         if (padEl) {
           const zoomShell = document.createElement('div');
           zoomShell.className = 'knob-cluster de-instance-card-pad-zoom';
+          if (groups909) zoomShell.dataset.engine = '808';   // the morph pad belongs to the 808 circuit of the card
           padEl.replaceWith(zoomShell);
           zoomShell.appendChild(padEl);
           deWireClusterZoom(zoomShell);
@@ -823,9 +850,7 @@ function deBuildTomInstanceCard(schema, inst) {
 
   const knobRow = document.createElement('div');
   knobRow.className = 'de-knob-groups-row de-instance-card-knobs';
-  for (const group of schema.groups) {
-    knobRow.appendChild(deBuildKnobGroupRow(inst.family || 'tom', group, inst.index, undefined, inst.previewNote != null ? inst.previewNote : inst.note));
-  }
+  deAppendKnobGroups(knobRow, inst.family || 'tom', schema.groups, inst.groups909, inst.index, undefined, inst.previewNote != null ? inst.previewNote : inst.note);
   main.appendChild(knobRow);
   container.appendChild(main);
 
@@ -956,6 +981,11 @@ const KICK_PAD_AXIS = {
   decayKnob01: { axis: 'y', type: 'linear', spread: 0.5 },
 };
 
+// The morph pad of the 909 pots: Kick Attack (x) / Decay (y), Snare Tone (x) / Snappy (y), the pot ranges 0..1 around the centre 0.5.
+const KICK909_PAD_AXIS = {
+  attack909: { axis: 'x', type: 'linear', spread: 0.5 },
+  decay909:  { axis: 'y', type: 'linear', spread: 0.5 },
+};
 const KICK_PAD_LOG_PARAMS = new Set(
   Object.keys(KICK_PAD_AXIS).filter((k) => KICK_PAD_AXIS[k].type === 'log')
 );
@@ -995,6 +1025,7 @@ function deApplyVoiceValues(values, root) {
 
 function deBuildInstancePadUnit(cfg) {
   const { inst, container, titleRowEl, axisConfig, logParams, cornersCache, instanceDefaults, padTooltipCount, family } = cfg;
+  const padFam = cfg.padFamily || family;   // the key of the pad position (the 909 pad of a card has its own)
 
   function corners() { return deGetPadCorners(cornersCache, axisConfig, instanceDefaults, inst.index); }
 
@@ -1025,7 +1056,7 @@ function deBuildInstancePadUnit(cfg) {
   const volKnobRow = document.createElement('div');
   volKnobRow.style.display = 'flex';
   volKnobRow.style.gap = '6px';
-  volKnobRow.appendChild(deBuildArticulationLevelKnob(inst.note, inst.name));
+  if (!cfg.noVolume) volKnobRow.appendChild(deBuildArticulationLevelKnob(inst.note, inst.name));
   volStack.appendChild(volKnobRow);
   volUnit.appendChild(volStack);
   volKnobsContainer.appendChild(volUnit);
@@ -1034,10 +1065,10 @@ function deBuildInstancePadUnit(cfg) {
 
   volWrap.appendChild(volCluster);
 
-  body.append(pad, volWrap);
+  if (cfg.noVolume) body.append(pad); else body.append(pad, volWrap);
   wrap.appendChild(body);
 
-  const padKey = family ? family + ':' + inst.index : null;
+  const padKey = padFam ? padFam + ':' + inst.index : null;
   let x = 0.5, y = 0.5, timer = null, dragging = false;
 
   function setSynced(synced) { dot.classList.toggle('unsynced', !synced); }
@@ -1064,7 +1095,7 @@ function deBuildInstancePadUnit(cfg) {
         if (!dePadPositionsCache) dePadPositionsCache = {};
         dePadPositionsCache[padKey] = { x, y, synced: false };
         if (typeof hostBridge !== 'undefined' && hostBridge.send) {
-          hostBridge.send('setPadPos', { family: family, index: inst.index, x, y, synced: false });
+          hostBridge.send('setPadPos', { family: padFam, index: inst.index, x, y, synced: false });
         }
       }
     });
@@ -1114,8 +1145,8 @@ function deBuildInstancePadUnit(cfg) {
     updateDot();
     setSynced(true);
   }
-  if (family) {
-    dePadResyncCallbacks[family + ':' + inst.index] = resyncPad;
+  if (padFam) {
+    dePadResyncCallbacks[padFam + ':' + inst.index] = resyncPad;
   }
   resyncPad();
 
@@ -1143,11 +1174,13 @@ function deBuildInstancePadUnit(cfg) {
   pad.addEventListener('pointerup', () => {
     dragging = false;
     stopLoop();
+    // The pad of the 909 pots ends a knob drag: the final values are committed like those of a released knob (the cache sets of the final pot state are baked).
+    if (cfg.commitOnRelease) for (const key in axisConfig) if (sliders[key]) deSendVoiceParamCommit(family, key, Number(sliders[key].value), inst.index);
     if (padKey) {
       if (!dePadPositionsCache) dePadPositionsCache = {};
       dePadPositionsCache[padKey] = { x, y, synced: true };
       if (typeof hostBridge !== 'undefined' && hostBridge.send) {
-        hostBridge.send('setPadPos', { family: family, index: inst.index, x, y, synced: true });
+        hostBridge.send('setPadPos', { family: padFam, index: inst.index, x, y, synced: true });
       }
     }
   });
@@ -1158,8 +1191,23 @@ function deBuildInstancePadUnit(cfg) {
   resetBtn.className = 'btn btn-refresh';
   resetBtn.textContent = 'Reset';
   resetBtn.dataset.tooltip = 'Reset\nRestores all parameters to the default sound.';
-  titleRowEl.appendChild(resetBtn);
+  if (!cfg.noVolume) titleRowEl.appendChild(resetBtn);
+  const resetPad = () => {
+    x = 0.5;
+    y = 0.5;
+    updateDot();
+    setSynced(true);
+    if (padKey) {
+      if (!dePadPositionsCache) dePadPositionsCache = {};
+      dePadPositionsCache[padKey] = { x, y, synced: true };
+      if (typeof hostBridge !== 'undefined' && hostBridge.send) {
+        hostBridge.send('setPadPos', { family: padFam, index: inst.index, x, y, synced: true });
+      }
+    }
+  };
+  container.addEventListener('de-reset-pads', resetPad);
   resetBtn.addEventListener('click', () => {
+    container.dispatchEvent(new CustomEvent('de-reset-pads'));
     deApplyVoiceValues(instanceDefaults(inst.index), container);
     x = 0.5;
     y = 0.5;
@@ -1169,7 +1217,7 @@ function deBuildInstancePadUnit(cfg) {
       if (!dePadPositionsCache) dePadPositionsCache = {};
       dePadPositionsCache[padKey] = { x, y, synced: true };
       if (typeof hostBridge !== 'undefined' && hostBridge.send) {
-        hostBridge.send('setPadPos', { family: family, index: inst.index, x, y, synced: true });
+        hostBridge.send('setPadPos', { family: padFam, index: inst.index, x, y, synced: true });
       }
     }
   });
@@ -1178,8 +1226,8 @@ function deBuildInstancePadUnit(cfg) {
     if (!deVoiceParamStateCache || deVoiceParamStateConfigured) return;
     deApplyVoiceValues(instanceDefaults(inst.index), container);
   }
-  if (family) {
-    deInstanceSyncCallbacks[family + ':' + inst.index] = syncInstanceIfFresh;
+  if (padFam) {
+    deInstanceSyncCallbacks[padFam + ':' + inst.index] = syncInstanceIfFresh;
   }
   syncInstanceIfFresh();
   setSynced(true);
@@ -1208,9 +1256,7 @@ function deBuildInstanceCard(family, inst, padCfg) {
   const knobRow = document.createElement('div');
   knobRow.className = 'de-knob-groups-row de-instance-card-knobs';
   const titleMap = undefined;
-  for (const group of (inst.groups || DE_PARAM_SCHEMAS[family].groups)) {
-    knobRow.appendChild(deBuildKnobGroupRow(family, group, inst.index, titleMap, inst.note));
-  }
+  deAppendKnobGroups(knobRow, family, inst.groups || DE_PARAM_SCHEMAS[family].groups, inst.groups909, inst.index, titleMap, inst.note);
   main.appendChild(knobRow);
   container.appendChild(main);
 
@@ -1228,10 +1274,25 @@ function deBuildInstanceCard(family, inst, padCfg) {
   if (padEl) {
     const zoomShell = document.createElement('div');
     zoomShell.className = 'knob-cluster de-instance-card-pad-zoom';
+    if (inst.groups909 && padCfg.pad909) zoomShell.dataset.engine = '808';
     padEl.replaceWith(zoomShell);
     zoomShell.appendChild(padEl);
     deWireClusterZoom(zoomShell);
     container.appendChild(zoomShell);
+  }
+  // The morph pad of the 909 pots of the card (the pad above morphs the knobs of the 808 circuit).
+  if (inst.groups909 && padCfg.pad909) {
+    const unit909 = deBuildInstancePadUnit({ inst, container, titleRowEl: resetSlot, family, ...padCfg, ...padCfg.pad909, noVolume: true });
+    const pad909 = unit909.querySelector('.de-kick-pad');
+    if (pad909) {
+      const zoomShell909 = document.createElement('div');
+      zoomShell909.className = 'knob-cluster de-instance-card-pad-zoom';
+      zoomShell909.dataset.engine = '909';
+      pad909.replaceWith(zoomShell909);
+      zoomShell909.appendChild(pad909);
+      deWireClusterZoom(zoomShell909);
+      container.appendChild(zoomShell909);
+    }
   }
 
   return container;
@@ -1240,6 +1301,11 @@ function deBuildInstanceCard(family, inst, padCfg) {
 const SNARE_PAD_AXIS = {
   toneKnob:   { axis: 'x', type: 'linear', spread: 0.5 },
   snappyKnob: { axis: 'y', type: 'linear', spread: 0.5 },
+};
+
+const SNARE909_PAD_AXIS = {
+  tone909:   { axis: 'x', type: 'linear', spread: 0.5 },
+  snappy909: { axis: 'y', type: 'linear', spread: 0.5 },
 };
 
 const SNARE_PAD_LOG_PARAMS = new Set(
@@ -1264,6 +1330,7 @@ const DE_INSTANCED_FAMILIES = {
       axisConfig: KICK_PAD_AXIS, logParams: KICK_PAD_LOG_PARAMS,
       cornersCache: deKickPadCornersCache, instanceDefaults: (index) => deInstanceDefaults('kick', index),
       padTooltipCount: 'all 19',
+      pad909: { axisConfig: KICK909_PAD_AXIS, logParams: new Set(), cornersCache: new Map(), padFamily: 'kick909', commitOnRelease: true },
     },
   },
   snare: {
@@ -1272,6 +1339,7 @@ const DE_INSTANCED_FAMILIES = {
       axisConfig: SNARE_PAD_AXIS, logParams: SNARE_PAD_LOG_PARAMS,
       cornersCache: deSnarePadCornersCache, instanceDefaults: (index) => deInstanceDefaults('snare', index),
       padTooltipCount: 'all 4',
+      pad909: { axisConfig: SNARE909_PAD_AXIS, logParams: new Set(), cornersCache: new Map(), padFamily: 'snare909', commitOnRelease: true },
     },
   },
 };
@@ -1457,7 +1525,7 @@ function deInitVoiceParamTabs() {
   });
 }
 
-const DE_POLY_FAMILIES = ['kick', 'snare', 'tom', 'ride'];
+const DE_POLY_FAMILIES = ['snare', 'tom', 'ride'];
 
 // =========================================
 // Undo for the Drum Engine tab
@@ -2049,6 +2117,7 @@ function deRefreshParamPanelForFamily(family) {
   panel.querySelectorAll('.de-knob-groups-row, .de-kick-pad, .de-instance-card-pad-zoom, .de-param-instance-row').forEach((el) => {
     el.style.display = isLoFi ? 'none' : '';
   });
+  if (!isLoFi) deApplyEngineClusters(panel);
 }
 
 let deEngineParamsBuilt = false;
@@ -2062,6 +2131,34 @@ let deEngineParamsBuilt = false;
 // e.g. of the sounds of a knob edit, only shows in the status line.
 const DE_CACHE_NAMES = { ride: 'Ride', hihat: 'Hi-Hat', cymbal: 'Cymbals', kick: 'Kick', snare: 'Snare', tom: 'Toms', rimshot: 'Rim Shot', claves: 'Claves', handclap: 'Hand Clap', maracas: 'Maracas', hc: 'Hand Clap / Maracas', cowbell: 'Cowbell', cb: 'Cowbell', pc2: 'PC-2' };
 let deCacheDialog = null;
+let deCachePaused = false;          // the user paused the first-start bake: the dialog stays with Resume / Close
+let deCacheBase = 0;                // sounds already ready before a Resume (the host plans only what is still missing)
+let deCacheShown = { done: 0, total: 0 };   // last numbers shown
+let deCacheSession = false;         // the dialog was shown for this bake: it stays until the bake is over, whatever the host's first-start flag does after a Resume
+let deCacheResuming = false;        // Resume was clicked: keep the dialog until the host has queued the remaining sounds (at most a few seconds)
+// Stopwatch of the dialog: counts the seconds the bake runs (not while paused), ticks once a second, stops when the bake is over;
+// the dialog then stays with the total time until OK is clicked.
+const deCacheClock = { acc: 0, last: 0, timer: null, finished: false };
+function deCacheClockText() {
+  const s = Math.floor(deCacheClock.acc / 1000);
+  return 'Elapsed: ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function deCacheClockTick() {
+  const now = Date.now();
+  if (!deCachePaused && !deCacheClock.finished) deCacheClock.acc += now - deCacheClock.last;
+  deCacheClock.last = now;
+  if (deCacheDialog) deCacheDialog.time.textContent = deCacheClockText();
+}
+function deCacheClockStart() {
+  clearInterval(deCacheClock.timer);
+  deCacheClock.acc = 0; deCacheClock.last = Date.now(); deCacheClock.finished = false;
+  deCacheClock.timer = setInterval(deCacheClockTick, 1000);
+}
+function deCacheClockStop() {
+  deCacheClockTick();
+  deCacheClock.finished = true;
+  clearInterval(deCacheClock.timer); deCacheClock.timer = null;
+}
 
 function deCacheNameList(keys) {
   return keys.map((k) => DE_CACHE_NAMES[k] || k).join(', ');
@@ -2086,47 +2183,129 @@ function deBuildCacheDialog() {
   barOuter.appendChild(bar);
   const count = el('app-modal-message');
   count.style.margin = '6px 0 0';
+  const time = el('app-modal-message');
+  time.style.cssText = 'margin:6px 0 0; font-variant-numeric:tabular-nums; color:var(--text);';
+  time.textContent = 'Elapsed: 0:00';
   const actions = el('app-modal-actions');
-  // Cancel instead of Hide: while the bake runs there is nothing to do behind the dialog, but letting it run is a
-  // choice -- running jobs finish and write their file, queued ones are dropped, and the next bake resumes where this
-  // one left off (C++ HandleCancelCacheBake).
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'btn';
-  cancel.textContent = 'Cancel';
-  cancel.dataset.tooltip = 'Cancel\nStops the calculation now. Finished sounds stay on disk; the rest is picked up where it left off the next time a bake runs.';
-  cancel.addEventListener('click', () => {
+  // Pause / Resume / Close: Pause stops the calculation (running jobs finish and write their file, queued ones are dropped, C++ HandleCancelCacheBake);
+  // the dialog then stays with Resume (continues where it stopped) and Close (gives up for now: the rest is picked up at the next start).
+  const mkBtn = (text, tip) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = text; b.dataset.tooltip = tip; return b; };
+  const pause = mkBtn('Pause', 'Pause\nStops the calculation at once: no new sound is started, the sounds being calculated are discarded. Finished sounds stay on disk. Afterwards you can resume or close this window.');
+  const resume = mkBtn('Resume', 'Resume\nContinues the calculation where it stopped.');
+  const close = mkBtn('Close', 'Close\nEnds the calculation. Finished sounds stay on disk; the remaining sounds are calculated at the next start. Sounds not yet in the cache are rendered on demand.');
+  pause.addEventListener('click', () => {
+    deCachePaused = true;
+    const statusEl = document.getElementById('statusText');
+    if (statusEl) statusEl.textContent = 'Cache bake paused';
+    if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('cancelCacheBake', {});
+    if (deCacheDialog) deRenderCachePaused(deCacheDialog, { pendingJobs: 1 });
+  });
+  resume.addEventListener('click', () => {
+    deCachePaused = false;
+    deCacheBase = deCacheShown.done;   // the host plans only what is still missing: the display goes on from here
+    deCacheResuming = true; deCacheSession = true; setTimeout(() => { deCacheResuming = false; }, 8000);
+    const statusEl = document.getElementById('statusText');
+    if (statusEl) statusEl.textContent = 'Cache bake resumed';
+    if (deCacheDialog) { deCacheDialog.title.textContent = 'Preparing the sound cache'; deCacheDialog.activity.textContent = 'Calculating the next sounds…'; deSetCacheButtons(deCacheDialog, 'running'); }
+    if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('resumeCacheBake', {});
+  });
+  const ok = mkBtn('OK', 'OK\nCloses this window.');
+  ok.addEventListener('click', () => {
+    if (deCacheDialog) { deCacheDialog.overlay.remove(); deCacheDialog = null; }
+    deCacheSession = false;
+  });
+  close.addEventListener('click', () => {
+    deCachePaused = false; deCacheBase = 0;
+    deCacheClockStop();
     if (deCacheDialog) { deCacheDialog.overlay.remove(); deCacheDialog = null; }
     const statusEl = document.getElementById('statusText');
-    if (statusEl) statusEl.textContent = 'Cache bake cancelled';
-    if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('cancelCacheBake', {});
+    if (statusEl) statusEl.textContent = 'Cache bake stopped; the rest is calculated at the next start';
+    if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('abortCacheBake', {});
   });
-  actions.appendChild(cancel);
-  box.append(title, message, activity, barOuter, count, actions);
+  actions.append(pause, resume, close, ok);
+  box.append(title, message, activity, barOuter, count, time, actions);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
-  return { overlay, title, message, activity, bar, count };
+  const d = { overlay, title, message, activity, bar, count, time, pause, resume, close, ok };
+  deSetCacheButtons(d, 'running');
+  deCacheClockStart();
+  return d;
+}
+
+// Buttons of the dialog: while running only Pause; paused: Resume and Close (Resume only once the jobs already running have finished their file).
+function deSetCacheButtons(d, mode) {
+  const fin = mode === 'done';
+  d.pause.style.display = mode === 'running' ? '' : 'none';
+  d.resume.style.display = (mode === 'running' || fin) ? 'none' : '';
+  d.close.style.display = (mode === 'running' || fin) ? 'none' : '';
+  d.ok.style.display = fin ? '' : 'none';
+  d.resume.disabled = false;   // available at once: the jobs still finishing do not conflict with it (the host skips sets already in flight)
+}
+
+// The paused state of the dialog (the host's progress is not used for the numbers: the last values before the pause stay).
+function deRenderCachePaused(d, p) {
+  const pausing = (p.pendingJobs || 0) > 0;
+  d.title.textContent = pausing ? 'Pausing the sound cache…' : 'Sound cache paused';
+  d.message.textContent = pausing
+    ? 'The sounds being calculated are stopped and discarded.'
+    : 'Finished sounds stay on disk. Resume calculates the missing ones; Close ends the calculation and leaves the rest for the next start. Cache rendering is paused; sounds not yet in the cache are rendered on demand.';
+  d.activity.textContent = '';
+  const total = deCacheShown.total;
+  d.bar.style.width = Math.round(100 * Math.min(1, Math.max(0, total > 0 ? deCacheShown.done / total : 0))) + '%';
+  d.count.textContent = total > 0 ? deCacheShown.done + ' of ' + total + ' sounds ready' : '';
+  deSetCacheButtons(d, pausing ? 'pausing' : 'paused');
 }
 
 function deUpdateCacheBakeDialog(p) {
   const busy = !!p && (p.pendingJobs || 0) > 0;
-  const show = busy && !!p.firstRun;
+  if (deCachePaused) {   // paused by the user: the dialog stays until Resume or Close
+    if (!deCacheDialog) deCacheDialog = deBuildCacheDialog();
+    if (p && (p.defaultsTotal || 0) > 0) deCacheShown = { done: p.defaultsReady || 0, total: p.defaultsTotal };   // valid files on disk
+    deRenderCachePaused(deCacheDialog, p || {});
+    return;
+  }
+  if (busy) deCacheResuming = false;
+  const show = busy && (!!p.firstRun || deCacheSession);
   if (!show) {
-    if (deCacheDialog) { deCacheDialog.overlay.remove(); deCacheDialog = null; }
+    if (deCacheResuming && deCacheDialog) return;   // between Resume and the first queued job the dialog stays
+    if (deCacheDialog) {
+      // The bake is over: the dialog stays with the total time until OK is clicked.
+      if (!deCacheClock.finished) {
+        deCacheClockStop();
+        const d = deCacheDialog;
+        d.title.textContent = 'Sound cache ready';
+        d.message.textContent = 'All sounds are calculated and stored.';
+        d.activity.textContent = '';
+        d.bar.style.width = '100%';
+        d.count.textContent = deCacheShown.total > 0 ? deCacheShown.total + ' of ' + deCacheShown.total + ' sounds ready' : '';
+        d.time.textContent = 'Total time: ' + deCacheClockText().replace('Elapsed: ', '');
+        deSetCacheButtons(d, 'done');
+        deCacheBase = 0;
+      }
+      return;
+    }
+    deCacheSession = false;
+    if (!busy) { deCacheBase = 0; deCacheShown = { done: 0, total: 0 }; }
     return;
   }
   if (!deCacheDialog) deCacheDialog = deBuildCacheDialog();
+  else if (deCacheClock.finished) { deCacheClockStart(); deCacheDialog.time.textContent = deCacheClockText(); }   // a new bake while the old result still stands: start over
+  deCacheSession = true;
   const d = deCacheDialog;
   const labels = p.labels || [];
-  d.title.textContent = p.firstRun ? 'Preparing the sound cache' : 'Updating the sound cache';
-  d.message.textContent = p.firstRun
-    ? 'First start: the sounds of all instruments are calculated and stored once. An instrument stays silent until its sound is ready. This only happens on the first start, and again after the cache was cleared.'
-    : 'Sounds are calculated and stored. An instrument stays silent until its sound is ready.';
+  const firstStart = !!p.firstRun || deCacheSession;
+  d.title.textContent = firstStart ? 'Preparing the sound cache' : 'Updating the sound cache';
+  d.message.textContent = firstStart
+    ? 'First start: the sounds of all instruments are calculated and stored once. Sounds not yet in the cache are rendered on demand. This only happens on the first start, and again after the cache was cleared.'
+    : 'Sounds are calculated and stored. Sounds not yet in the cache are rendered on demand.';
   d.activity.textContent = labels.length ? 'Calculating: ' + deCacheNameList(labels) : 'Calculating the next sounds…';
-  const total = p.unitsTotal || 0;
-  const frac = total > 0 ? (p.unitsDone || 0) / total : 0;
+  // Sounds on disk / sounds there should be: the host counts the valid, completely stored files (the same numbers before and after a Pause / Resume and after a restart).
+  const total = p.defaultsTotal || 0, done = p.defaultsReady || 0;
+  deCacheShown = { done, total };
+  const shownDone = done, frac = total > 0 ? shownDone / total : 0;
   d.bar.style.width = Math.round(100 * Math.min(1, Math.max(0, frac))) + '%';
-  d.count.textContent = total > 0 ? (p.unitsDone || 0) + ' of ' + total + ' sounds ready' : '';
+  d.count.textContent = total > 0 ? shownDone + ' of ' + total + ' sounds ready' : '';
+  deSetCacheButtons(d, 'running');
 }
 
 // Tells the host the UI is up: it writes default.index and bakes the factory-default sets. The defaults themselves are the host's

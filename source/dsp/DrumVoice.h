@@ -72,6 +72,10 @@ public:
   // Only the circuit voices that have an accent stage use it; the others ignore it.
   virtual void SetAccent(double /*accent01*/) {}
 
+  // The previous hit of the same pool, as seen by the NEXT Trigger(): its age and its accent. Called by VoicePool before Trigger(); not called for the first hit.
+  // Only voices whose circuit keeps a charge from hit to hit (snare) use it.
+  virtual void SetPreviousHit(double /*secondsAgo*/, double /*accent01*/) {}
+
   // Renders nFrames mono samples and ADDS them to out (does not overwrite)
   // — caller mixes multiple voices into the same buffer.
   // Must be safely callable every block even when inactive

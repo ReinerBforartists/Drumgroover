@@ -5,9 +5,17 @@
 
 #include "dsp/RhythmEngine.h"
 #include "dsp/808VariantPoolBaker.h"
+#include "dsp/909PreviewLane.h"
 #include "dsp/808FactoryDefaults.h"
+#include "dsp/909Playback.h"
+#include "dsp/909FactoryDefaults.h"
+#include "dsp/909ModelRunner.h"
+#include "dsp/909CircuitBake.h"
+#include "dsp/909KnobAsset.h"
+#include "dsp/BakeAbort.h"
 
 #include <fstream>
+#include <mutex>
 #include <filesystem>
 #include <chrono>
 #include <ctime>
@@ -162,6 +170,39 @@ std::filesystem::path GetCacheDir()
   return dir;
 }
 
+// Always-on application log (Release builds too): <temp>\DrumGroover.log (next to DrumGroover_debug.log), one line per event, about 1 MB at most (the previous file becomes DrumGroover.log.old).
+// DGG_Log() above is the developer log that exists only with -DDGG_DEBUG_LOG=1. This one carries what is needed to diagnose an installation: model versions,
+// whether the HC model packages were found, the first-start decision and the result of every 909 bake.
+void DggAppLog(const std::string& msg)
+{
+  static std::mutex mu;
+  try
+  {
+    std::lock_guard<std::mutex> lk(mu);
+    std::error_code ec;
+    std::filesystem::path path = std::filesystem::temp_directory_path(ec) / "DrumGroover.log";
+    if (ec) path = GetCacheDir().parent_path() / "DrumGroover.log";
+    ec.clear();
+    if (std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > (1u << 20))
+      std::filesystem::rename(path, std::filesystem::path(path.string() + ".old"), ec);
+    std::ofstream f(path, std::ios::app);
+    if (!f) return;
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
+    std::tm tmBuf;
+    localtime_s(&tmBuf, &t);
+    char timeBuf[40];
+    sprintf_s(timeBuf, "%04d-%02d-%02d %02d:%02d:%02d.%03lld", tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday, tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec, (long long)ms);
+    f << "[" << timeBuf << "] " << msg << "\n";
+  }
+  catch (...) { /* logging must never crash the plugin */ }
+}
+
+
+bool VariantFileValid(const std::filesystem::path& path);   // defined with the other cache helpers below (used by OnWebContentLoaded)
+void CountFactoryDefaultFiles(double sr, int target, int& ready, int& total);   // defined behind FactoryDefaultEntries()
+
 std::filesystem::path GetSettingsPath()
 {
   std::filesystem::path base;
@@ -180,7 +221,10 @@ std::filesystem::path GetSettingsPath()
 }
 
 // Mixer presets: one JSON file per preset in %APPDATA%\DrumGroover\MixerPresets\<engine>\ ({"name": ..., "mixer": <mixer state>}).
-std::string MixerPresetEngineName(int engineMode) { return engineMode == static_cast<int>(EngineMode::LoFi) ? "lofi" : "808"; }
+std::string MixerPresetEngineName(int engineMode) { return engineMode == static_cast<int>(EngineMode::LoFi) ? "lofi" : "808"; }   // the 909 mode shares the 808 mixer presets
+const char* EngineModeName(int engineMode) { return engineMode == static_cast<int>(EngineMode::LoFi) ? "lofi" : engineMode == static_cast<int>(EngineMode::Kit909) ? "909" : "internal"; }
+// "tr909" is the legacy id of the 909 mode in saved states
+int EngineModeFromName(const std::string& name) { return name == "lofi" ? static_cast<int>(EngineMode::LoFi) : name == "909" || name == "tr909" ? static_cast<int>(EngineMode::Kit909) : static_cast<int>(EngineMode::Internal); }
 
 std::filesystem::path GetMixerPresetDir(const std::string& engine)
 {
@@ -272,6 +316,12 @@ std::filesystem::path VariantFilePath(const std::string& baseName, int k)
   return GetCacheDir() / (baseName + "_v" + std::to_string(k) + ".f32");
 }
 
+// The library files of a build without shipped reference hits, one per voice and sample rate.
+std::filesystem::path Knob909ReferencePath(dgg::Voice909 voice, int sampleRateHz)
+{
+  return GetCacheDir() / ("909_" + std::string(dgg::VoiceName909(voice)) + "_ref_sr" + std::to_string(sampleRateHz) + ".bin");
+}
+
 // default.index: one base name per line -- the factory-default sets.
 std::unordered_set<std::string> ReadDefaultIndex()
 {
@@ -309,7 +359,7 @@ void WriteDefaultIndex(const std::set<std::string>& names)
 // never holds a truncated file; the existence of the final file is the validity proof.
 bool SaveVariantToDisk(const std::filesystem::path& path, const std::vector<float>& buf)
 {
-  const auto tmp = path.string() + ".tmp";
+  const auto tmp = path.string() + "." + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";   // per thread: a stopped job and a resumed one never share a temporary file
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
     if (!f) return false;
@@ -632,9 +682,12 @@ int NoteToChannel(int note)
 
 // True from the moment the factory-default sets are (re)created (no default.index yet) until all baking is done.
 std::atomic<bool> gFirstRunBake{false};
+// > 0 while EnqueueFactoryDefaultBakes() is still queuing sets: until its first job exists the baker looks idle, and OnIdle would end the first-start state (and with it
+// the dialog) right after Resume.
+std::atomic<int> gDefaultEnqueueRunning{0};
 
 // Voice parameter setters.
-void SetKickVoiceParam(dgg::TR808KickVoice& v, const std::string& p, double val)
+void SetKickVoiceParam(dgg::KickVoice808& v, const std::string& p, double val)
 {
   if (p == "decayKnob01")      v.decayKnob01 = val;
   else if (p == "toneKnob")    v.toneKnob = val;
@@ -642,12 +695,12 @@ void SetKickVoiceParam(dgg::TR808KickVoice& v, const std::string& p, double val)
   else if (p == "pitchRatio")  v.pitchRatio = val;  // digital BD transpose, shared convention with Ride/HiHat/Cymbal
 }
 
-nlohmann::json KickVoiceParamsToJson(const dgg::TR808KickVoice& v)
+nlohmann::json KickVoiceParamsToJson(const dgg::KickVoice808& v)
 {
   return { {"decayKnob01", v.decayKnob01}, {"toneKnob", v.toneKnob}, {"levelKnob", v.levelKnob}, {"pitchRatio", v.pitchRatio} };
 }
 
-void SetSnareVoiceParam(dgg::TR808SnareVoice& v, const std::string& p, double val)
+void SetSnareVoiceParam(dgg::SnareVoice808& v, const std::string& p, double val)
 {
   if (p == "toneKnob")         v.toneKnob = val;
   else if (p == "snappyKnob")  v.snappyKnob = val;
@@ -655,7 +708,7 @@ void SetSnareVoiceParam(dgg::TR808SnareVoice& v, const std::string& p, double va
   else if (p == "pitchRatio")  v.pitchRatio = val;  // digital SD transpose, shared convention with Kick/Ride/HiHat/Cymbal
 }
 
-nlohmann::json SnareVoiceParamsToJson(const dgg::TR808SnareVoice& v)
+nlohmann::json SnareVoiceParamsToJson(const dgg::SnareVoice808& v)
 {
   return { {"toneKnob", v.toneKnob}, {"snappyKnob", v.snappyKnob}, {"levelKnob", v.levelKnob}, {"pitchRatio", v.pitchRatio} };
 }
@@ -683,48 +736,48 @@ nlohmann::json HiHatVoiceParamsToJson(const dgg::HiHat808Voice& v)
   };
 }
 
-void SetTomVoiceParam(dgg::TR808TomVoice& v, const std::string& p, double val)
+void SetTomVoiceParam(dgg::TomVoice808& v, const std::string& p, double val)
 {
   if (p == "tuningKnob")          v.tuningKnob = val;
   else if (p == "levelKnob")      v.levelKnob = val;
   else if (p == "pitchRatio")     v.pitchRatio = val;
 }
 
-nlohmann::json RmVoiceParamsToJson(const dgg::TR808RmVoice& v)
+nlohmann::json RmVoiceParamsToJson(const dgg::RmVoice808& v)
 {
   return { {"levelKnob", v.levelKnob}, {"pitchRatio", v.pitchRatio} };
 }
-void SetRmVoiceParam(dgg::TR808RmVoice& v, const std::string& p, double val)
+void SetRmVoiceParam(dgg::RmVoice808& v, const std::string& p, double val)
 {
   if (p == "levelKnob")           v.levelKnob = val;
   else if (p == "pitchRatio")     v.pitchRatio = val;
 }
-nlohmann::json HcVoiceParamsToJson(const dgg::TR808HcVoice& v)
+nlohmann::json HcVoiceParamsToJson(const dgg::HcVoice808& v)
 {
   return { {"levelKnob", v.levelKnob}, {"pitchRatio", v.pitchRatio} };
 }
-void SetHcVoiceParam(dgg::TR808HcVoice& v, const std::string& p, double val)
+void SetHcVoiceParam(dgg::HcVoice808& v, const std::string& p, double val)
 {
   if (p == "levelKnob")           v.levelKnob = val;
   else if (p == "pitchRatio")     v.pitchRatio = val;
 }
-bool IsHcKind(dgg::EngineKind k) { return k == dgg::EngineKind::HcClap || k == dgg::EngineKind::HcMaracas; }
-nlohmann::json CbVoiceParamsToJson(const dgg::TR808CbVoice& v)
+bool IsHcKind(dgg::CustomKind k) { return k == dgg::CustomKind::HandClap || k == dgg::CustomKind::Maracas; }
+nlohmann::json CbVoiceParamsToJson(const dgg::CbVoice808& v)
 {
   return { {"levelKnob", v.levelKnob}, {"pitchRatio", v.pitchRatio} };
 }
-void SetCbVoiceParam(dgg::TR808CbVoice& v, const std::string& p, double val)
+void SetCbVoiceParam(dgg::CbVoice808& v, const std::string& p, double val)
 {
   if (p == "levelKnob")           v.levelKnob = val;
   else if (p == "pitchRatio")     v.pitchRatio = val;
 }
-bool IsCbKind(dgg::EngineKind k) { return k == dgg::EngineKind::Cowbell; }
-nlohmann::json Pc2VoiceParamsToJson(const dgg::TR808Pc2Voice& v)
+bool IsCbKind(dgg::CustomKind k) { return k == dgg::CustomKind::Cowbell; }
+nlohmann::json Pc2VoiceParamsToJson(const dgg::Pc2Voice808& v)
 {
   return { {"levelKnob", v.levelKnob}, {"lfoRateKnob", v.lfoRateKnob}, {"lfoDepthKnob", v.lfoDepthKnob}, {"pitchKnob", v.pitchKnob},
            {"decayKnob", v.decayKnob}, {"sweepKnob", v.sweepKnob}, {"lfoWaveKnob", v.lfoWaveKnob}, {"vcoWaveKnob", v.vcoWaveKnob} };
 }
-void SetPc2VoiceParam(dgg::TR808Pc2Voice& v, const std::string& p, double val)
+void SetPc2VoiceParam(dgg::Pc2Voice808& v, const std::string& p, double val)
 {
   if (p == "levelKnob")           v.levelKnob = val;
   else if (p == "lfoRateKnob")    v.lfoRateKnob = val;
@@ -735,20 +788,142 @@ void SetPc2VoiceParam(dgg::TR808Pc2Voice& v, const std::string& p, double val)
   else if (p == "lfoWaveKnob")    v.lfoWaveKnob = val;
   else if (p == "vcoWaveKnob")    v.vcoWaveKnob = val;
 }
-bool IsPc2Kind(dgg::EngineKind k) { return k == dgg::EngineKind::Pc2; }
-nlohmann::json TomVoiceParamsToJson(const dgg::TR808TomVoice& v)
+bool IsPc2Kind(dgg::CustomKind k) { return k == dgg::CustomKind::Pc2; }
+nlohmann::json CustomParamsToJson909(const dgg::CachedVoice909& v)
+{
+  nlohmann::json j = { {"pitchRatio", v.pitchRatio} };
+  double p[8] = {}; v.PotValues(p);
+  switch (v.voice())
+  {
+    case dgg::Voice909::Lt: case dgg::Voice909::Mt: case dgg::Voice909::Ht: j["tune909"] = p[0]; j["decay909"] = p[1]; j["level909"] = p[2]; break;
+    case dgg::Voice909::Bd: j["tune909"] = p[0]; j["attack909"] = p[1]; j["level909"] = p[2]; j["decay909"] = p[3]; break;
+    case dgg::Voice909::Sd: j["tune909"] = p[0]; j["tone909"] = p[1]; j["level909"] = p[2]; j["snappy909"] = p[3]; break;
+    case dgg::Voice909::Hc: j["level909"] = p[0]; break;
+    case dgg::Voice909::Hh: case dgg::Voice909::Ho: j["level909"] = p[0]; j["decay909"] = p[1]; break;
+    default: break;
+  }
+  return j;
+}
+// A circuit pot of a voice moved during a knob drag: its pot state, until the preview sample of it has been requested (ServiceKnobPreview909).
+std::atomic<bool> gPotDirty909[static_cast<int>(dgg::Voice909::kCount)];
+std::atomic<uint64_t> gPotDirtyParams909[static_cast<int>(dgg::Voice909::kCount)];
+// Counts the knob edits of each voice: a bake of an earlier pot state of the voice stops at the next edit (Enqueue909Sets).
+std::atomic<unsigned> gEditGen909[static_cast<int>(dgg::Voice909::kCount)];
+// Released pot states whose cache sets are not queued yet (ServiceKnobPreview909 queues them once the knobs rest). UI thread only.
+std::vector<std::pair<dgg::Voice909, uint64_t>> gPendingBake909;
+bool BakePending909(dgg::Voice909 v, uint64_t params) { return std::find(gPendingBake909.begin(), gPendingBake909.end(), std::make_pair(v, params)) != gPendingBake909.end(); }
+void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val)
+{
+  if (v.SetPot(p, val))   // a circuit pot: part of the set key
+  {
+    if (dgg::KnobEditing909().load(std::memory_order_relaxed))
+    {
+      const int i = static_cast<int>(v.voice());
+      gEditGen909[i].fetch_add(1, std::memory_order_relaxed);
+      gPendingBake909.erase(std::remove_if(gPendingBake909.begin(), gPendingBake909.end(), [&](const auto& e) { return e.first == v.voice(); }), gPendingBake909.end());
+      gPotDirtyParams909[i].store(v.Params(), std::memory_order_relaxed); gPotDirty909[i].store(true, std::memory_order_release);
+    }
+    return;
+  }
+  if (p == "pitchRatio") v.pitchRatio = val;
+}
+// Editing state of the 909 circuit pots: while a knob is being moved, hits play the temporary sample of the pot state (snare / bass drum: composed from the reference hits); the release bakes the cache sets of
+// the final pot state from the circuit (HandleCommitVoiceParam).
+std::atomic<bool>& gDragging909 = dgg::KnobEditing909();   // shared with CachedVoice909::Trigger: while true, hits play the temporary sample, not a cache set
+std::atomic<int64_t> gEditMs909{0};
+int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void Mark909Edit() { gEditMs909.store(NowMs(), std::memory_order_relaxed); gDragging909.store(true, std::memory_order_relaxed); }
+bool DragActive909()
+{
+  constexpr int64_t kDragWatchdogMs = 3000;   // no knob edit for this long: the release was lost, the drag is over
+  if (!gDragging909.load(std::memory_order_relaxed)) return false;
+  if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kDragWatchdogMs) return true;
+  gDragging909.store(false, std::memory_order_relaxed); return false;
+}
+// The temporary sample of a knob drag renders on its own lane (909PreviewLane.h), not in the baker queue: it never waits for the jobs of a cache bake.
+std::atomic<int> gPreview909LastMs{0};   // duration of the last finished preview render (request to stored sample), for the log
+void Enqueue909Preview(const dgg::SetKey909& key);   // defined with the other bake queues below
+void Release909Preview(dgg::Voice909 voice);
+void Forget909PreviewRequests();
+void Clear909PreviewFiles();
+// The knob rests (no edit for kRestMs): the preview sample of its pot state is requested now, for the kind of hit the voice played last, so it is ready (or being rendered) when the next hit comes.
+// A voice that has not been hit yet renders for the default hit: velocity 100, the reference noise path, the host rate.
+// The key of the preview of a pot state: the kind of hit the voice played last, else the default hit. False without a sample rate.
+bool Preview909Key(dgg::Voice909 voice, uint64_t params, double hostRate, dgg::SetKey909& k)
+{
+  const dgg::LastHit909& lh = dgg::LastHitOf909(voice);
+  const int code = lh.accentCode.load(std::memory_order_relaxed);
+  k.voice = voice; k.params = params;
+  if (code >= 0)
+  {
+    k.accentCode = code;
+    k.noise = static_cast<dgg::NoisePath909>(lh.noise.load(std::memory_order_relaxed)); k.sampleRateHz = lh.sampleRateHz.load(std::memory_order_relaxed);
+  }
+  else
+  {
+    k.accentCode = dgg::CodeForVelocity909(voice, 100.0 / 127.0); k.noise = dgg::NoisePath909::Reference5us; k.sampleRateHz = static_cast<int>(std::lround(hostRate));
+  }
+  return k.sampleRateHz > 0;
+}
+void Apply909KnobReference(const dgg::SetKey909& key);   // defined with the other bake queues below
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
+int gPendingBakeTarget909 = 0;   // variants per set, as at the release
+// Circuit voices: the sample put together from the reference hits follows the knob at once (called with every knob edit, so a hit right after it finds the sample instead of being computed live on the
+// audio thread); while a library is not ready the voice renders its preview sample once the knob rests (ServiceKnobPreview909).
+void Apply909DirtyReference(double hostRate)
+{
+  for (const dgg::Voice909 voice : dgg::KnobReference909::kVoices)
+  {
+    const int v = static_cast<int>(voice);
+    dgg::SetKey909 k;
+    if (gPotDirty909[v].load(std::memory_order_acquire) && DragActive909() && Preview909Key(voice, gPotDirtyParams909[v].load(std::memory_order_relaxed), hostRate, k))
+      Apply909KnobReference(k);
+  }
+}
+void ServiceKnobPreview909(double hostRate)
+{
+  // The cache sets of a released pot state are queued only after the knobs have rested this long: the mouse wheel reports a release after every pause of 220 ms, and a bake takes all cores while the knob is still being turned.
+  constexpr int64_t kBakeRestMs = 1500;
+  if (!gPendingBake909.empty() && !DragActive909() && NowMs() - gEditMs909.load(std::memory_order_relaxed) >= kBakeRestMs)
+  {
+    for (const auto& e : gPendingBake909)
+      Enqueue909Sets(dgg::KeysForParams909(e.first, e.second, static_cast<int>(std::lround(hostRate))),
+        gPendingBakeTarget909, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
+    gPendingBake909.clear();
+  }
+  constexpr int64_t kRestMs = 50;   // a stale preview stops within 16-47 ms (PreviewLane909), so a false start during a drag costs little
+  Apply909DirtyReference(hostRate);
+  if (NowMs() - gEditMs909.load(std::memory_order_relaxed) < kRestMs) return;
+  for (int i = 0; i < static_cast<int>(dgg::Voice909::kCount); ++i)
+  {
+    if (!gPotDirty909[i].exchange(false, std::memory_order_acquire)) continue;
+    const dgg::Voice909 voice = static_cast<dgg::Voice909>(i);
+    if (!DragActive909() || dgg::IsPcmVoice909(voice)) continue;   // released meanwhile (the cache sets of the final state follow), or a voice that is computed live
+    dgg::SetKey909 k;
+    if (!Preview909Key(voice, gPotDirtyParams909[i].load(std::memory_order_relaxed), hostRate, k)) continue;
+    Enqueue909Preview(k);
+  }
+}
+void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete);
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
+void Set909RimParam(dgg::RimLiveVoice909& v, const std::string& p, double val)
+{
+  if (p == "levelKnob") v.levelKnob = val;
+  else if (p == "pitchRatio") v.pitchRatio = val;
+}
+nlohmann::json TomVoiceParamsToJson(const dgg::TomVoice808& v)
 {
   return { {"tuningKnob", v.tuningKnob}, {"levelKnob", v.levelKnob}, {"pitchRatio", v.pitchRatio} };
 }
 
 // The same operations by voice type, for code that walks the instrument table over pools of different voice kinds.
-void SetParamOn(dgg::TR808SnareVoice& v, const std::string& p, double val) { SetSnareVoiceParam(v, p, val); }
-void SetParamOn(dgg::TR808RmVoice& v, const std::string& p, double val) { SetRmVoiceParam(v, p, val); }
-void SetParamOn(dgg::TR808HcVoice& v, const std::string& p, double val) { SetHcVoiceParam(v, p, val); }
-void SetParamOn(dgg::TR808CbVoice& v, const std::string& p, double val) { SetCbVoiceParam(v, p, val); }
-void SetParamOn(dgg::TR808Pc2Voice& v, const std::string& p, double val) { SetPc2VoiceParam(v, p, val); }
-nlohmann::json ParamsJsonOf(const dgg::TR808SnareVoice& v) { return SnareVoiceParamsToJson(v); }
-nlohmann::json ParamsJsonOf(const dgg::TR808RmVoice& v) { return RmVoiceParamsToJson(v); }
+void SetParamOn(dgg::SnareVoice808& v, const std::string& p, double val) { SetSnareVoiceParam(v, p, val); }
+void SetParamOn(dgg::RmVoice808& v, const std::string& p, double val) { SetRmVoiceParam(v, p, val); }
+void SetParamOn(dgg::HcVoice808& v, const std::string& p, double val) { SetHcVoiceParam(v, p, val); }
+void SetParamOn(dgg::CbVoice808& v, const std::string& p, double val) { SetCbVoiceParam(v, p, val); }
+void SetParamOn(dgg::Pc2Voice808& v, const std::string& p, double val) { SetPc2VoiceParam(v, p, val); }
+nlohmann::json ParamsJsonOf(const dgg::SnareVoice808& v) { return SnareVoiceParamsToJson(v); }
+nlohmann::json ParamsJsonOf(const dgg::RmVoice808& v) { return RmVoiceParamsToJson(v); }
 // The four knobs of the factory-default set of a Ride/HiHat/Cymbal row (kind 0 = ride, 1 = hihat, 2 = cymbal, as dgg::FactoryDefaultEntry).
 dgg::FactoryDefaultEntry FactoryEntryOf(const dgg::InstrumentDef& d)
 {
@@ -758,21 +933,21 @@ dgg::FactoryDefaultEntry FactoryEntryOf(const dgg::InstrumentDef& d)
 }
 void SetParamOn(dgg::HiHat808Voice& v, const std::string& p, double val) { SetHiHatVoiceParam(v, p, val); }
 nlohmann::json ParamsJsonOf(const dgg::HiHat808Voice& v) { return HiHatVoiceParamsToJson(v); }
-void SetParamOn(dgg::TR808KickVoice& v, const std::string& p, double val) { SetKickVoiceParam(v, p, val); }
-nlohmann::json ParamsJsonOf(const dgg::TR808KickVoice& v) { return KickVoiceParamsToJson(v); }
-void SetParamOn(dgg::TR808TomVoice& v, const std::string& p, double val) { SetTomVoiceParam(v, p, val); }
-nlohmann::json ParamsJsonOf(const dgg::TR808TomVoice& v) { return TomVoiceParamsToJson(v); }
-dgg::TR808TomVoice::Articulation TomArticulationOf(const char* name)
+void SetParamOn(dgg::KickVoice808& v, const std::string& p, double val) { SetKickVoiceParam(v, p, val); }
+nlohmann::json ParamsJsonOf(const dgg::KickVoice808& v) { return KickVoiceParamsToJson(v); }
+void SetParamOn(dgg::TomVoice808& v, const std::string& p, double val) { SetTomVoiceParam(v, p, val); }
+nlohmann::json ParamsJsonOf(const dgg::TomVoice808& v) { return TomVoiceParamsToJson(v); }
+dgg::TomVoice808::Articulation TomArticulationOf(const char* name)
 {
-  if (dgg::StrEq(name, "RimShot")) return dgg::TR808TomVoice::Articulation::RimShot;
-  if (dgg::StrEq(name, "RimOnly")) return dgg::TR808TomVoice::Articulation::RimOnly;
-  return dgg::TR808TomVoice::Articulation::Center;
+  if (dgg::StrEq(name, "RimShot")) return dgg::TomVoice808::Articulation::RimShot;
+  if (dgg::StrEq(name, "RimOnly")) return dgg::TomVoice808::Articulation::RimOnly;
+  return dgg::TomVoice808::Articulation::Center;
 }
 
-// Cymbal plays through TR808RideVoice (see dsp/808RideVoice.h
+// Cymbal plays through RideVoice808 (see dsp/808RideVoice.h
 // Articulation::Crash) -- callers use SetRideVoiceParam/RideVoiceParamsToJson.
 
-void SetRideVoiceParam(dgg::TR808RideVoice& v, const std::string& p, double val)
+void SetRideVoiceParam(dgg::RideVoice808& v, const std::string& p, double val)
 {
   if (p == "toneKnob")            v.toneKnob = val;
   else if (p == "levelKnob")      v.levelKnob = val;
@@ -784,7 +959,7 @@ void SetRideVoiceParam(dgg::TR808RideVoice& v, const std::string& p, double val)
   else if (p == "level")          v.level = val;
 }
 
-nlohmann::json RideVoiceParamsToJson(const dgg::TR808RideVoice& v)
+nlohmann::json RideVoiceParamsToJson(const dgg::RideVoice808& v)
 {
   return {
     {"toneKnob", v.toneKnob}, {"levelKnob", v.levelKnob}, {"decayKnob01", v.decayKnob01},
@@ -956,7 +1131,12 @@ std::atomic<int> gLiveInstances{0};
 DrumGroover::~DrumGroover()
 {
   if (gLiveInstances.fetch_sub(1) == 1)
-    dgg::TR808VariantPoolBaker::Instance().Shutdown();
+  {
+    dgg::BakeAbortCounter().fetch_add(1);   // the hits being rendered stop within milliseconds, so the shutdowns below do not wait for them
+    dgg::PreviewLane909::Instance().Shutdown();
+    dgg::KnobReference909::Instance().Stop();
+    dgg::VariantPoolBaker808::Instance().Shutdown();
+  }
 }
 
 DrumGroover::DrumGroover(const InstanceInfo& info)
@@ -1007,6 +1187,7 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   });
   for (auto& p : mRidePools)        p.SetSampleRate(GetSampleRate());
   for (auto& pool : mTomPools)  pool.SetSampleRate(GetSampleRate());
+  Setup909Pools(GetSampleRate()); Clear909PreviewFiles();
   for (auto& pool : mCustomPools) pool.SetSampleRate(GetSampleRate());
   for (auto& pool : mCustomRmPools) pool.SetSampleRate(GetSampleRate());
   for (auto& pool : mCustomHcPools) pool.SetSampleRate(GetSampleRate());
@@ -1024,6 +1205,10 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
     for (auto& v : pool.Voices())
       for (int i = 0; i < d.numDefaults; ++i) SetParamOn(v, d.defaults[i].key, d.defaults[i].value);
   });
+  for (int i = 0; i < dgg::kNumInstruments; ++i)   // the live 909 Rim Shot of a row starts with the row's defaults (Level and Pitch are the knobs it shares with the 808 rim shot)
+    if (dgg::RimLiveForInstrument909(dgg::kInstruments[i]))
+      for (auto& v : m909RimPools[dgg::kInstruments[i].poolSlot].Voices())
+        for (int j = 0; j < dgg::kInstruments[i].numDefaults; ++j) Set909RimParam(v, dgg::kInstruments[i].defaults[j].key, dgg::kInstruments[i].defaults[j].value);
 
   // Which circuit each tom instance plays (sheet, Tom/Conga switch, articulation) and its start values: the instrument table.
   ForEachTomPool([](const dgg::InstrumentDef& d, auto& pool) {
@@ -1038,14 +1223,16 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
     {
       mCustomNote[k].store(-1, std::memory_order_relaxed);
       mCustomPreviewGain[k].store(dgg::DefaultOf(dgg::CustomInstrument(k), "volume", 1.0), std::memory_order_relaxed);   // the Volume default of the instrument
-      const dgg::InstrumentDef& row = dgg::CustomInstrument(k);
-      for (auto& v : mCustomPools[k].Voices()) { v.sheet = row.sheet; v.conga = row.conga; v.articulation = TomArticulationOf(row.articulation ? row.articulation : "Center"); }
-      for (auto& v : mCustomRmPools[k].Voices()) v.claves = row.kind == dgg::EngineKind::RmClaves;
-      for (auto& v : mCustomHcPools[k].Voices()) v.clap = row.kind == dgg::EngineKind::HcClap;
-      // the circuit's start values: the row's defaults, on the pool of its kind
-      for (int i = 0; i < row.numDefaults; ++i)
+      const dgg::CustomInstrumentDef& row = dgg::CustomInstrument(k);
+      for (auto& v : mCustomPools[k].Voices()) { v.sheet = row.arg; v.conga = true; v.articulation = TomArticulationOf("Center"); }
+      for (auto& v : mCustomRmPools[k].Voices()) v.claves = row.kind == dgg::CustomKind::Claves;
+      for (auto& v : mCustomHcPools[k].Voices()) v.clap = row.kind == dgg::CustomKind::HandClap;
+      // the circuit's start values: the instrument's defaults, on the pool of its kind (a 909 instrument has no circuit knobs)
+      if (row.kind == dgg::CustomKind::Kit909)
+        for (int i = 0; i < row.numDefaults; ++i) for (auto& v : m909CustomPools[k].Voices()) SetCustomParam909(v, row.defaults[i].key, row.defaults[i].value);
+      for (int i = 0; i < row.numDefaults && row.kind != dgg::CustomKind::Kit909; ++i)
       {
-        if (row.kind == dgg::EngineKind::Tom) { for (auto& v : mCustomPools[k].Voices()) SetParamOn(v, row.defaults[i].key, row.defaults[i].value); }
+        if (row.kind == dgg::CustomKind::Conga) { for (auto& v : mCustomPools[k].Voices()) SetParamOn(v, row.defaults[i].key, row.defaults[i].value); }
         else if (IsHcKind(row.kind)) { for (auto& v : mCustomHcPools[k].Voices()) SetParamOn(v, row.defaults[i].key, row.defaults[i].value); }
         else if (IsCbKind(row.kind)) { for (auto& v : mCustomCbPools[k].Voices()) SetParamOn(v, row.defaults[i].key, row.defaults[i].value); }
         else if (IsPc2Kind(row.kind)) { for (auto& v : mCustomPc2Pools[k].Voices()) SetParamOn(v, row.defaults[i].key, row.defaults[i].value); }
@@ -1066,7 +1253,6 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   });
 
   // Set default polyphony.
-  ForEachKickPool([](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(2); });
   ForEachSnarePool([](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(4); });
   ForEachHiHatPool([](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(4); });
   for (auto& pool : mTomPools) pool.SetPolyphony(3);
@@ -1074,7 +1260,6 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   for (auto& pool : mCustomRmPools) pool.SetPolyphony(3);
   for (auto& pool : mCustomHcPools) pool.SetPolyphony(3);
   for (auto& pool : mCustomCbPools) pool.SetPolyphony(3);
-  for (auto& pool : mCustomPc2Pools) pool.SetPolyphony(3);
   for (auto& p : mRidePools) p.SetPolyphony(3);
   for (auto& p : mCymbalPools)      p.SetPolyphony(2);
 
@@ -1093,8 +1278,8 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   // Variant-pool target size (HandleSetCacheVariantCount): the persisted project value or the default.
   {
     const int n = mCacheVariantCount.load(std::memory_order_relaxed);
-    dgg::TR808RideVariantPool::Instance().SetTargetVariantCount(n);
-    dgg::TR808HiHatVariantPool::Instance().SetTargetVariantCount(n);
+    dgg::RideVariantPool808::Instance().SetTargetVariantCount(n);
+    dgg::HiHatVariantPool808::Instance().SetTargetVariantCount(n);
   }
 
   // Initialize articulation gains to unity.
@@ -1180,7 +1365,8 @@ void DrumGroover::OnDragResizeTimerFired()
   mDragResizePosted = false;
   DGG_Log("OnDragResizeTimerFired: requesting real resize to " + std::to_string(mPendingDragW) + "x" + std::to_string(mPendingDragH));
   mAwaitingSelfInitiatedResize = true;
-  Resize(mPendingDragW, mPendingDragH);
+  // Only ask the host for the frame. Not Resize(): it also sets the WebView bounds and takes the pixel size for a logical one.
+  EditorResizeFromUI(mPendingDragW, mPendingDragH, true);
 }
 #endif // OS_WIN
 
@@ -1325,20 +1511,41 @@ void DrumGroover::OnIdle()
   // like the meters above rather than pushed from the worker thread, so
   // the UI thread only ever reads SendBridgeMessage from OnIdle.
   {
-    const auto snap = dgg::TR808VariantPoolBaker::Instance().GetSnapshot();
+    const auto snap = dgg::VariantPoolBaker808::Instance().GetSnapshot();
     PollApplyJob();
     DrainCacheMisses();
     // The first-run flag is latched in OnWebContentLoaded and must stay until the bake has actually finished; clearing it on a
     // merely idle baker would let the dialog show "Updating" instead of "Preparing" for the bakes running while the UI loads.
-    if (gFirstRunBake.load() && snap.pendingJobs == 0
-      && std::filesystem::exists(GetCacheDir() / "default.index"))
-      gFirstRunBake.store(false);
+    // (cleared below, after the count of the default sounds: an idle baker alone is not "finished" -- after a Close and a reopen the
+    // missing sounds are only queued a moment after the UI has loaded)
     // Only send when the progress changed (plus a slow refresh): a message on every idle tick queues up in the WebView
     // while the bake keeps the CPU busy and arrives as a burst.
+    // Sounds of the factory-default sets that exist on disk / that there are: the numbers of the first-start dialog. They only ever grow, so Pause and Resume
+    // (which reset and re-plan the baker's units) do not move them. Counted at most every 400 ms (about 500 file checks), also once after the last job ended.
+    static int sDefReady = 0, sDefTotal = 0, sLastPending = 0;
+    static auto sDefCounted = std::chrono::steady_clock::time_point{};
+    {
+      const auto t = std::chrono::steady_clock::now();
+      if ((snap.pendingJobs > 0 || sLastPending > 0 || gFirstRunBake.load() || gDefaultEnqueueRunning.load() > 0) && t - sDefCounted > std::chrono::milliseconds(400))
+      {
+        CountFactoryDefaultFiles(GetSampleRate(), mCacheVariantCount.load(std::memory_order_relaxed), sDefReady, sDefTotal);
+        sDefCounted = t;
+      }
+      sLastPending = snap.pendingJobs;
+    }
+    // The latch ends only when the bake is over AND every default sound is on disk (counted above): with sounds still missing the
+    // bake has not been queued yet (reopened after Close) or is still to come, and the dialog has to be there for it.
+    if (gFirstRunBake.load() && snap.pendingJobs == 0 && gDefaultEnqueueRunning.load() == 0
+      && sDefTotal > 0 && sDefReady >= sDefTotal
+      && std::filesystem::exists(GetCacheDir() / "default.index"))
+      gFirstRunBake.store(false);
+    // Only the temporary sample of a knob drag is running (the preview lane, nothing in the baker): a preview render, not a cache bake (no bar, no "Initializing cache").
+    const bool previewOnly = !snap.active && dgg::PreviewLane909::Instance().Busy();
     const nlohmann::json progress = {
       {"active", snap.active}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
       {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
-      {"firstRun", gFirstRunBake.load()}, {"preview", false}
+      {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
+      {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly}
     };
     static nlohmann::json sLastProgress;
     static auto sLastProgressSend = std::chrono::steady_clock::time_point{};
@@ -1416,10 +1623,28 @@ void DrumGroover::OnWebContentLoaded()
   // First-start latch: no default.index on disk means the factory-default sets are not baked yet. Set it here, before any bake
   // path runs (the pattern sync during UI load can already enqueue bakes), so the dialog shows "Preparing the sound cache"
   // from its first frame. Cleared in OnIdle once that bake has finished and the index exists.
-  if (!std::filesystem::exists(GetCacheDir() / "default.index")) gFirstRunBake.store(true);
+  const bool noIndex = !std::filesystem::exists(GetCacheDir() / "default.index");
+  if (noIndex) gFirstRunBake.store(true);
+  // A 909 default set that is not complete on disk (the factory sets of this sample rate) must show the dialog too: without it the sounds would be recalculated silently and stay missing for minutes.
+  std::string missingSet;
+  {
+    const int target909 = mCacheVariantCount.load(std::memory_order_relaxed);
+    for (const dgg::SetKey909& k : dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(GetSampleRate()))))
+    {
+      const std::string base = dgg::SetBaseName909(k);
+      for (int v = 1; v <= dgg::VariantTarget909(k.voice, target909) && missingSet.empty(); ++v)
+        if (!VariantFileValid(VariantFilePath(base, v))) missingSet = base + " v" + std::to_string(v);
+      if (!missingSet.empty()) break;
+    }
+    if (!missingSet.empty()) gFirstRunBake.store(true);
+  }
+  DggAppLog(std::string("UI loaded")
+    + ", sample rate " + std::to_string(static_cast<int>(std::lround(GetSampleRate()))) + ", cache " + GetCacheDir().string()
+    + "; default.index " + (noIndex ? "missing" : "present") + ", first-start dialog " + (gFirstRunBake.load() ? "ON" : "off")
+    + (missingSet.empty() ? "" : "; 909 default set incomplete: " + missingSet));
 
   // Before the instance id: the UI's dggOnReady callbacks run on the id and may already need the table.
-  SendBridgeMessage("instrumentTable", dgg::InstrumentTableToJson());
+  { nlohmann::json table = dgg::InstrumentTableWithCustomsToJson(); dgg::AddControls909(table); SendBridgeMessage("instrumentTable", table); }
   SendBridgeMessage("instanceId", { {"id", mInstanceId} });
 
   PushEngineAndProjectStateToUI();
@@ -1442,7 +1667,6 @@ void DrumGroover::PushEngineAndProjectStateToUI()
   }
 
   SendBridgeMessage("polyphonyState", {
-    {"kick",  mKickPools[0].GetPolyphony()},
     {"snare", mSnareSdPools[0].GetPolyphony()},
     {"tom",   mTomPools[0].GetPolyphony()},
     {"ride",  mRidePools[0].GetPolyphony()},
@@ -1452,7 +1676,7 @@ void DrumGroover::PushEngineAndProjectStateToUI()
   SendBridgeMessage("accentAmount", { {"value", mAccentAmount.load(std::memory_order_relaxed)} });
 
   SendBridgeMessage("engineModeState", {
-    {"engine", mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::LoFi) ? "lofi" : "internal"},
+    {"engine", EngineModeName(mEngineMode.load(std::memory_order_relaxed))},
   });
 
   SendBridgeMessage("mutedState", {
@@ -1501,7 +1725,9 @@ nlohmann::json DrumGroover::BuildVoiceParamsJson() const
   });
   for (int k = 0; k < dgg::kNumCustomInstruments; k++)
   {
-    if (dgg::CustomInstrument(k).kind == dgg::EngineKind::Tom)
+    if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909)
+      for (auto& v : m909CustomPools[k].Voices()) { voiceParams["custom:" + std::to_string(k)] = CustomParamsToJson909(v); break; }
+    else if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Conga)
       for (auto& v : mCustomPools[k].Voices()) { voiceParams["custom:" + std::to_string(k)] = TomVoiceParamsToJson(v); break; }
     else if (IsHcKind(dgg::CustomInstrument(k).kind))
       for (auto& v : mCustomHcPools[k].Voices()) { voiceParams["custom:" + std::to_string(k)] = HcVoiceParamsToJson(v); break; }
@@ -1654,6 +1880,8 @@ bool DrumGroover::OnMessage(int msgTag, int ctrlTag, int dataSize, const void* p
     else if (type == "queryCacheBakeEstimate") HandleQueryCacheBakeEstimate(payload);
     else if (type == "applyCacheVariantCount") HandleApplyCacheVariantCount(payload);
     else if (type == "cancelCacheBake") HandleCancelCacheBake(payload);
+    else if (type == "resumeCacheBake") HandleResumeCacheBake(payload);
+    else if (type == "abortCacheBake") HandleAbortCacheBake(payload);
     else if (type == "queryCacheInfo") SendCacheInfo();
     else if (type == "setCacheLimit") HandleSetCacheLimit(payload);
     else if (type == "setRebakeOnChange") HandleSetRebakeOnChange(payload);
@@ -2459,8 +2687,7 @@ void DrumGroover::HandleSetPolyphony(const nlohmann::json& payload)
   const std::string family = payload.value("family", "");
   const int value = payload.value("value", 1);
 
-  if (family == "kick")       { ForEachKickPool([value](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(value); }); }
-  else if (family == "snare")
+  if (family == "snare")
   {
     ForEachSnarePool([value](const dgg::InstrumentDef&, auto& pool) { pool.SetPolyphony(value); });
   }
@@ -2474,8 +2701,9 @@ void DrumGroover::HandleSetPolyphony(const nlohmann::json& payload)
 void DrumGroover::HandleSetEngineMode(const nlohmann::json& payload)
 {
   const std::string engine = payload.value("engine", "internal");
-  const int mode = (engine == "lofi") ? static_cast<int>(EngineMode::LoFi) : static_cast<int>(EngineMode::Internal);
+  const int mode = EngineModeFromName(engine);
   mEngineMode.store(mode, std::memory_order_relaxed);
+  Prepare909Rim();
 
   DGG_Log("HandleSetEngineMode: engine='" + engine + "' (global, whole kit)");
 
@@ -2664,7 +2892,7 @@ void DrumGroover::ApplyDefaultMixerForEngine(int engineMode)
 {
   dgg::MixerState st;
   st.ApplyDefaults();   // per-engine defaults go below
-  if (engineMode == static_cast<int>(EngineMode::Internal))   // 808: kit gain and the channel faders (dB)
+  if (engineMode != static_cast<int>(EngineMode::LoFi))   // 808 (and the 909 mode, whose other instruments are 808 voices): kit gain and the channel faders (dB)
   {
     st.kitGainDb = 0.0;
     auto fader = [&st](dgg::MixerChannel c, double db) { st.channels[static_cast<int>(c)].gainDb = db; };
@@ -2800,6 +3028,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
   DGG_Log("HandleSetVoiceParam: family='" + family + "' param='" + param + "' index=" + std::to_string(index) + " value=" + std::to_string(value));
 
   mVoiceParamsConfigured.store(true, std::memory_order_relaxed);
+  if (dgg::CachedVoice909::IsPotName(param) && (family == "kick" || family == "snare" || family == "tom" || family == "custom" || family == "cymbal" || family == "ride" || family == "hihat") && mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909)) Mark909Edit();
   if (family == "ride" || family == "hihat" || family == "cymbal")
   {
     mParamEditMs.store(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), std::memory_order_relaxed);
@@ -2812,6 +3041,8 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     ForEachKickPool([&](const dgg::InstrumentDef& d, auto& pool) {
       if (d.paramIndex != target) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
+      dgg::Voice909 v909;
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 kick of the row follows the card
     });
   }
   else if (family == "snare")
@@ -2820,6 +3051,9 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     ForEachSnarePool([&](const dgg::InstrumentDef& d, auto& pool) {
       if (d.paramIndex != target) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
+      dgg::Voice909 v909;
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 snare of the row follows the card
+      if (dgg::RimLiveForInstrument909(d)) for (auto& v : m909RimPools[d.poolSlot].Voices()) Set909RimParam(v, param, value);   // the 909 Rim Shot of the row follows the card
     });
   }
   else if (family == "hihat")
@@ -2828,6 +3062,8 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     ForEachHiHatPool([&](const dgg::InstrumentDef& d, auto& pool) {
       if (d.paramIndex != target) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
+      dgg::Voice909 v909;
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 hi-hat of the row follows the card (Level, Decay)
     });
   }
   else if (family == "tom")
@@ -2835,6 +3071,8 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     ForEachTomPool([&](const dgg::InstrumentDef& d, auto& pool) {
       if (index >= 0 && index != d.paramIndex) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
+      dgg::Voice909 v909;
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 tom of the row follows the card (Level, Tuning, Pitch)
     });
   }
   else if (family == "custom")
@@ -2842,7 +3080,8 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     for (int k = 0; k < dgg::kNumCustomInstruments; k++)
     {
       if (index >= 0 && index != k) continue;
-      if (dgg::CustomInstrument(k).kind == dgg::EngineKind::Tom) { for (auto& v : mCustomPools[k].Voices()) SetTomVoiceParam(v, param, value); }
+      if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909) { for (auto& v : m909CustomPools[k].Voices()) SetCustomParam909(v, param, value); continue; }
+      if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Conga) { for (auto& v : mCustomPools[k].Voices()) SetTomVoiceParam(v, param, value); }
       else if (IsHcKind(dgg::CustomInstrument(k).kind)) { for (auto& v : mCustomHcPools[k].Voices()) SetHcVoiceParam(v, param, value); }
       else if (IsCbKind(dgg::CustomInstrument(k).kind)) { for (auto& v : mCustomCbPools[k].Voices()) SetCbVoiceParam(v, param, value); }
       else if (IsPc2Kind(dgg::CustomInstrument(k).kind)) { for (auto& v : mCustomPc2Pools[k].Voices()) SetPc2VoiceParam(v, param, value); }
@@ -2853,16 +3092,25 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
   {
     const int idx = (index >= 0 && index < (int)mCymbalPools.size()) ? index : 0;
     for (auto& v : mCymbalPools[idx].Voices()) SetRideVoiceParam(v, param, value);
+    ForEachCymbalPool([&](const dgg::InstrumentDef& d, auto&) {   // the 909 Crash of the row follows the card (Level)
+      dgg::Voice909 v909;
+      if ((index < 0 || d.paramIndex == index) && dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);
+    });
   }
   else if (family == "ride")
   {
     const int idx = (index >= 0 && index < (int)mRidePools.size()) ? index : 0;
     for (auto& v : mRidePools[idx].Voices()) SetRideVoiceParam(v, param, value);
+    ForEachRidePool([&](const dgg::InstrumentDef& d, auto&) {   // the 909 Ride of the row follows the card (Level)
+      dgg::Voice909 v909;
+      if ((index < 0 || d.paramIndex == index) && dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);
+    });
   }
   else
   {
     DGG_Log("HandleSetVoiceParam: unknown family='" + family + "'");
   }
+  Apply909DirtyReference(GetSampleRate());
 }
 
 // ---------------------------------------------------------------------
@@ -2877,6 +3125,31 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
   const int index = payload.value("index", -1);
   const bool rebake = ReadRebakeOnChange();
   // The normal set of the final values is always baked; with Preview accent on (and an Accent amount above 0 %) the accented set of the final values is baked as well.
+  if (family == "kick" || family == "snare" || family == "tom" || family == "custom" || family == "cymbal" || family == "ride" || family == "hihat")
+  {
+    // The release of a 909 circuit pot: the preview file goes (the preview sample stays active until the next drag replaces it), the cache sets of the final pot state of the voice(s) of the card are baked.
+    gDragging909.store(false, std::memory_order_relaxed);
+    auto bakeVoice = [&](dgg::VoicePool<dgg::CachedVoice909, 4>& pool)
+    {
+      if (pool.Voices().empty()) return;
+      const dgg::CachedVoice909& v0 = pool.Voices()[0];
+      // Circuit voices: until the circuit render of the final state is in the cache, its hits play the sample composed from the reference hits (the release can come before OnIdle has composed it).
+      dgg::SetKey909 k;
+      if (v0.Params() != 0 && Preview909Key(v0.voice(), v0.Params(), GetSampleRate(), k)) Apply909KnobReference(k);
+      Release909Preview(v0.voice());
+      if (!BakePending909(v0.voice(), v0.Params())) gPendingBake909.emplace_back(v0.voice(), v0.Params());   // queued by ServiceKnobPreview909 once the knobs rest
+      gPendingBakeTarget909 = mCacheVariantCount.load(std::memory_order_relaxed);
+    };
+    if (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
+    {
+      if (family == "custom") { for (int k = 0; k < dgg::kNumCustomInstruments; ++k) if ((index < 0 || index == k) && dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909) bakeVoice(m909CustomPools[k]); }
+      else
+      {
+        auto row = [&](const dgg::InstrumentDef& d, auto&) { dgg::Voice909 v909; if ((index < 0 || index == d.paramIndex) && dgg::VoiceForInstrument909(d, v909)) bakeVoice(m909Pools[&d - dgg::kInstruments]); };
+        if (family == "kick") ForEachKickPool(row); else if (family == "snare") ForEachSnarePool(row); else if (family == "cymbal") ForEachCymbalPool(row); else if (family == "ride") ForEachRidePool(row); else if (family == "hihat") ForEachHiHatPool(row); else ForEachTomPool(row);
+      }
+    }
+  }
   const int accentStep = payload.value("accent", false) ? dgg::QuantizeAccentStep(mAccentAmount.load(std::memory_order_relaxed)) : 0;
 
   // The drag is over: the misses of its preview hits belonged to moving knob values and are dropped; the bakes below are the ones of the final values. An accented set that is not baked here follows with the first accented hit (on demand).
@@ -2903,12 +3176,14 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
   }
 }
 
+namespace { void Enqueue909FactoryDefaults(double sr, int target, uint64_t cancelGen); }   // defined with the other bake queues below
+
 void DrumGroover::HandleSetCacheVariantCount(const nlohmann::json& payload)
 {
   const int value = std::clamp(payload.value("value", 7), 1, 20);
   mCacheVariantCount.store(value, std::memory_order_relaxed);
-  dgg::TR808RideVariantPool::Instance().SetTargetVariantCount(value);
-  dgg::TR808HiHatVariantPool::Instance().SetTargetVariantCount(value);
+  dgg::RideVariantPool808::Instance().SetTargetVariantCount(value);
+  dgg::HiHatVariantPool808::Instance().SetTargetVariantCount(value);
   SendBridgeMessage("cacheVariantCount", { {"value", value} });
 }
 
@@ -2956,13 +3231,15 @@ void DrumGroover::HandleClearCache(const nlohmann::json& payload)
     // The in-memory pools don't record which resident variant belongs to a
     // default set, so they are dropped as a whole and refilled by the
     // re-enqueue below (default sets come straight back from disk).
-    dgg::TR808RideVariantPool::Instance().ClearForTest();
-    dgg::TR808HiHatVariantPool::Instance().ClearForTest();
+    dgg::RideVariantPool808::Instance().ClearForTest();
+    dgg::HiHatVariantPool808::Instance().ClearForTest();
+    dgg::VariantPool909::Instance().ClearForTest();
     const uintmax_t freed = deleteSets(false);
 
     for (int i = 0; i < dgg::CountInstruments("ride"); i++)  EnqueueRideVariantBake(i);
     for (int i = 0; i < dgg::CountInstruments("hihat"); i++)  EnqueueHiHatVariantBake(i);
     for (int i = 0; i < dgg::CountInstruments("cymbal"); i++) EnqueueCrashVariantBake(i);
+    Enqueue909FactoryDefaults(GetSampleRate(), mCacheVariantCount.load(std::memory_order_relaxed), dgg::VariantPoolBaker808::Instance().CancelGeneration());
 
     DGG_Log("HandleClearCache[cache]: freed " + std::to_string(freed) + " bytes");
     SendBridgeMessage("cacheCleared", { {"tier", "cache"}, {"bytesFreed", (double)freed} });
@@ -2974,6 +3251,9 @@ void DrumGroover::HandleClearCache(const nlohmann::json& payload)
     const uintmax_t freed = deleteSets(true);
     std::error_code ec;
     std::filesystem::remove(dir / "default.index", ec);
+    dgg::KnobReference909::Instance().Clear();
+    for (const dgg::Voice909 voice : dgg::KnobReference909::kVoices)
+      std::filesystem::remove(Knob909ReferencePath(voice, static_cast<int>(std::lround(GetSampleRate()))), ec);
     ApplyFactoryDefaults();
 
     DGG_Log("HandleClearCache[default]: freed " + std::to_string(freed) + " bytes, rebaking defaults");
@@ -3018,7 +3298,7 @@ void LoadExistingVariantsIntoPool(Pool& pool, const Key& key, const std::string&
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) continue;
     std::vector<float> buf;
-    if (LoadVariantFromDisk(path, buf)) pool.AddVariant(key, std::move(buf));
+    if (LoadVariantFromDisk(path, buf)) pool.AddVariantAt(key, k, std::move(buf));
   }
 }
 
@@ -3058,34 +3338,39 @@ CacheUsage MeasureCache()
 // has started rendering (queued slots can be released by a cancel, running
 // ones finish). Other slots of the same set are not affected.
 std::mutex gInFlightBakeMutex;
-std::unordered_map<std::string, bool> gInFlightSlots;
+struct InFlightSlot { bool started; unsigned gen; };   // gen: the abort generation of the bake that queued the slot
+std::unordered_map<std::string, InFlightSlot> gInFlightSlots;
 
 std::string SlotId(const std::string& baseName, int k) { return baseName + "#" + std::to_string(k); }
 
-bool TryMarkSlotInFlight(const std::string& baseName, int k)
+// False when another job holds the slot, or when `gen` is not the current abort generation any more (a caller that was already past a Pause: it must not queue).
+bool TryMarkSlotInFlight(const std::string& baseName, int k, unsigned gen)
 {
   std::lock_guard<std::mutex> lock(gInFlightBakeMutex);
-  return gInFlightSlots.emplace(SlotId(baseName, k), false).second;
+  if (gen != dgg::BakeAbortCounter().load()) return false;
+  return gInFlightSlots.emplace(SlotId(baseName, k), InFlightSlot{ false, gen }).second;
 }
 
 void MarkSlotStarted(const std::string& baseName, int k)
 {
   std::lock_guard<std::mutex> lock(gInFlightBakeMutex);
   auto it = gInFlightSlots.find(SlotId(baseName, k));
-  if (it != gInFlightSlots.end()) it->second = true;
+  if (it != gInFlightSlots.end()) it->second.started = true;
 }
 
-void UnmarkSlotInFlight(const std::string& baseName, int k)
+// Only the job of the generation that marked the slot may release it: a stopped job that ends late must not free the slot a Resume has queued again.
+void UnmarkSlotInFlight(const std::string& baseName, int k, unsigned gen)
 {
   std::lock_guard<std::mutex> lock(gInFlightBakeMutex);
-  gInFlightSlots.erase(SlotId(baseName, k));
+  auto it = gInFlightSlots.find(SlotId(baseName, k));
+  if (it != gInFlightSlots.end() && it->second.gen == gen) gInFlightSlots.erase(it);
 }
 
-void ReleaseQueuedSlots()
+// Pause / Close: every slot is free at once (queued ones will never run, running ones are stopped); Resume can queue them again without waiting for the stopped jobs.
+void ReleaseAllSlots()
 {
   std::lock_guard<std::mutex> lock(gInFlightBakeMutex);
-  for (auto it = gInFlightSlots.begin(); it != gInFlightSlots.end();)
-    it = it->second ? std::next(it) : gInFlightSlots.erase(it);
+  gInFlightSlots.clear();
 }
 
 // Bakes whichever variants (1..target) of set `baseName` have no file yet. Each missing variant is its own parallel
@@ -3095,11 +3380,12 @@ void ReleaseQueuedSlots()
 // loadIfComplete: also load the set's files into the pool when nothing is missing (a set that is only on disk
 // would miss and stay silent). rebakeAll: bake all variants again with a random extra warmup and replace the set.
 template <typename Pool>
-void EnqueueMissingVariants(const char* label, Pool& pool, const dgg::TR808VariantKey128& key, const std::string& baseName,
+void EnqueueMissingVariants(const char* label, Pool& pool, const dgg::VariantKey128808& key, const std::string& baseName,
                             int target, bool loadIfComplete, std::function<std::vector<float>(double)> render,
                             bool rebakeAll = false, int immediateVariants = 2)
 {
   pool.SetTargetVariantCount(target);
+  const unsigned abortGen = dgg::BakeAbortCounter().load();   // jobs queued here die with the next Pause / Close
   std::vector<int> missing;
   std::random_device rd;
   const double saltSec = std::uniform_real_distribution<double>(0.0, kBakeSaltMaxSec)(rd);
@@ -3116,65 +3402,70 @@ void EnqueueMissingVariants(const char* label, Pool& pool, const dgg::TR808Varia
   }
   // Slots another job is already baking are left to that job.
   missing.erase(std::remove_if(missing.begin(), missing.end(),
-    [&](int k) { return !TryMarkSlotInFlight(baseName, k); }), missing.end());
+    [&](int k) { return !TryMarkSlotInFlight(baseName, k, abortGen); }), missing.end());
   if (missing.empty()) return;
 
   DGG_Log("EnqueueVariantBake: " + baseName + " missing=" + std::to_string(missing.size()) + "/" + std::to_string(target));
 
 
   const int total = (int)missing.size();
-  dgg::TR808VariantPoolBaker::Instance().PlanUnits(total);
-  const int immediate = std::max(1, std::min(total, std::max(immediateVariants, dgg::TR808VariantPoolBaker::Instance().FreeThreads())));
+  dgg::VariantPoolBaker808::Instance().PlanUnits(total);
+  const int immediate = std::max(1, std::min(total, std::max(immediateVariants, dgg::VariantPoolBaker808::Instance().FreeThreads())));
   auto remainingImmediate = std::make_shared<std::atomic<int>>(immediate);
   Pool* poolPtr = &pool;
   const std::string labelStr = label;
-  const uint64_t cancelGen = dgg::TR808VariantPoolBaker::Instance().CancelGeneration();
+  const uint64_t cancelGen = dgg::VariantPoolBaker808::Instance().CancelGeneration();
 
   auto bakeSlot = [=](int slot) {
-    return [=](const dgg::TR808VariantPoolBaker::ProgressFn& report) {
+    return [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
       const int k = missing[slot];
       MarkSlotStarted(baseName, k);
+      const dgg::BakeScope bakeScope(abortGen);
       const double warmupSec = (k - 1) * kBakeWarmupStepSec + saltSec;
       const auto t0 = std::chrono::steady_clock::now();
-      std::vector<float> tap = render(warmupSec);
+      std::vector<float> tap;
+      if (!dgg::BakeAborted()) tap = render(warmupSec);
+      const bool aborted = dgg::BakeAborted();   // Pause / Close since this job was queued: nothing half-finished is stored
+      if (aborted) tap.clear();
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-      dgg::TR808VariantPoolBaker::Instance().RecordBake(ms);
+      dgg::VariantPoolBaker808::Instance().RecordBake(ms);
       const auto path = VariantFilePath(baseName, k);
       if ((rebakeAll || !VariantFileValid(path)) && !tap.empty())
       {
-        if (SaveVariantToDisk(path, tap)) poolPtr->AddVariant(key, std::vector<float>(tap));
+        if (SaveVariantToDisk(path, tap)) poolPtr->AddVariantAt(key, k, std::vector<float>(tap));
         EvictCacheIfOverBudget();
       }
       DGG_Log("BakeTiming: " + baseName + " v" + std::to_string(k) + " took " + std::to_string(ms) + "ms ("
-        + std::to_string(tap.size()) + " samples, warmup=" + std::to_string(warmupSec) + "s)");
+        + std::to_string(tap.size()) + " samples, warmup=" + std::to_string(warmupSec) + "s" + (aborted ? ", stopped, not stored" : "") + ")");
+      if (aborted) DggAppLog("808 bake " + baseName + " v" + std::to_string(k) + ": stopped (Pause or Close, not stored) after " + std::to_string(static_cast<int>(ms)) + " ms");
       report(1, 1);
-      dgg::TR808VariantPoolBaker::Instance().FinishUnits(1);
-      UnmarkSlotInFlight(baseName, k);
+      dgg::VariantPoolBaker808::Instance().FinishUnits(aborted ? 0 : 1);
+      UnmarkSlotInFlight(baseName, k, abortGen);
     };
   };
 
   for (int s = 0; s < immediate; s++)
   {
     auto job = bakeSlot(s);
-    dgg::TR808VariantPoolBaker::Instance().Enqueue(labelStr,
-      [=](const dgg::TR808VariantPoolBaker::ProgressFn& report) {
+    dgg::VariantPoolBaker808::Instance().Enqueue(labelStr,
+      [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
         job(report);
-        if (remainingImmediate->fetch_sub(1) == 1 && dgg::TR808VariantPoolBaker::Instance().CancelGeneration() == cancelGen)
+        if (remainingImmediate->fetch_sub(1) == 1 && dgg::VariantPoolBaker808::Instance().CancelGeneration() == cancelGen)
           for (int j = immediate; j < total; j++)
-            dgg::TR808VariantPoolBaker::Instance().Enqueue(labelStr, bakeSlot(j));
+            dgg::VariantPoolBaker808::Instance().Enqueue(labelStr, bakeSlot(j));
       });
   }
 }
 
-// Ride and Cymbal share TR808RideVoice (Crash/Mute are articulations of
+// Ride and Cymbal share RideVoice808 (Crash/Mute are articulations of
 // it) and therefore one key space and one pool.
-void EnqueueRideSet(const char* label, const dgg::TR808VariantKey128& key, int target, bool loadIfComplete, bool rebakeAll = false)
+void EnqueueRideSet(const char* label, const dgg::VariantKey128808& key, int target, bool loadIfComplete, bool rebakeAll = false)
 {
   if (gCacheOffRide.load(std::memory_order_relaxed)) return;
-  const std::string baseName = dgg::TR808RideVoice::VariantPoolBaseName(key);
+  const std::string baseName = dgg::RideVoice808::VariantPoolBaseName(key);
   auto render = [key](double warmupSec) {
-    const auto p = dgg::TR808RideVoice::DecodeVariantPoolKey(key);
-    dgg::TR808RideVoice bakeVoice;
+    const auto p = dgg::RideVoice808::DecodeVariantPoolKey(key);
+    dgg::RideVoice808 bakeVoice;
     bakeVoice.SetSampleRate(p.sampleRateHz);
     bakeVoice.WarmupFreeRunningOscillatorsForBake(warmupSec);
     bakeVoice.decayKnob01 = p.decay; bakeVoice.toneKnob = p.tone; bakeVoice.levelKnob = p.level;
@@ -3184,19 +3475,20 @@ void EnqueueRideSet(const char* label, const dgg::TR808VariantKey128& key, int t
     std::vector<float> tap;
     std::vector<double> scratch(4096);
     bakeVoice.tapVariantBake = &tap;
-    bakeVoice.Trigger(1.0, static_cast<dgg::TR808RideVoice::Articulation>(p.art));
+    bakeVoice.Trigger(1.0, static_cast<dgg::RideVoice808::Articulation>(p.art));
     while (bakeVoice.IsActive())
     {
+      if (dgg::BakeAborted()) { tap.clear(); break; }   // Pause / Close: stop between two blocks of 4096 samples
       std::fill(scratch.begin(), scratch.end(), 0.0);
       bakeVoice.Process(scratch.data(), (int)scratch.size());
     }
     bakeVoice.tapVariantBake = nullptr;
     return tap;
   };
-  EnqueueMissingVariants(label, dgg::TR808RideVariantPool::Instance(), key, baseName, target, loadIfComplete, render, rebakeAll);
+  EnqueueMissingVariants(label, dgg::RideVariantPool808::Instance(), key, baseName, target, loadIfComplete, render, rebakeAll);
 }
 
-void EnqueueHiHatSet(const dgg::TR808VariantKey128& key, int target, bool loadIfComplete, bool rebakeAll = false)
+void EnqueueHiHatSet(const dgg::VariantKey128808& key, int target, bool loadIfComplete, bool rebakeAll = false)
 {
   if (gCacheOffHiHat.load(std::memory_order_relaxed)) return;
   const std::string baseName = dgg::HiHat808Voice::VariantPoolBaseName(key);
@@ -3216,13 +3508,248 @@ void EnqueueHiHatSet(const dgg::TR808VariantKey128& key, int target, bool loadIf
     bakeVoice.Trigger(1.0);
     while (bakeVoice.IsActive())
     {
+      if (dgg::BakeAborted()) { tap.clear(); break; }   // Pause / Close: stop between two blocks of 4096 samples
       std::fill(scratch.begin(), scratch.end(), 0.0);
       bakeVoice.Process(scratch.data(), (int)scratch.size());
     }
     bakeVoice.tapVariantBake = nullptr;
     return tap;
   };
-  EnqueueMissingVariants("hihat", dgg::TR808HiHatVariantPool::Instance(), key, baseName, target, loadIfComplete, render, rebakeAll);
+  EnqueueMissingVariants("hihat", dgg::HiHatVariantPool808::Instance(), key, baseName, target, loadIfComplete, render, rebakeAll);
+}
+
+// TR-909 fast voices: the missing variants of all given sets are baked together (909BakeHost.h BakePlan909): one baker job per model run, a set variant is stored
+// as soon as its runs are rendered. Variant k is rendered with the noise seed k, so a bake can be repeated and the variants of a set differ only in the noise.
+// A set whose accent is not validated is never baked. Each baker thread keeps its own model runner, so the propagators of a model are built once per thread.
+// cancelGen: the cancel generation the caller works for; nothing more is queued once it has changed.
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen)
+{
+  auto& baker = dgg::VariantPoolBaker808::Instance();
+  dgg::VariantPool909& pool = dgg::VariantPool909::Instance();
+  pool.SetTargetVariantCount(target);
+  const unsigned abortGen = dgg::BakeAbortCounter().load();   // jobs queued here die with the next Pause / Close
+  std::vector<std::pair<dgg::SetKey909, int>> missing;
+  for (const dgg::SetKey909& key : keys)
+  {
+    if (baker.CancelGeneration() != cancelGen) return;
+    dgg::AccentRun909 runs[2];
+    const std::string baseName = dgg::SetBaseName909(key);
+    if (dgg::AccentRuns909(key.voice, key.accentCode, runs) == 0)
+    {
+      DGG_Log("Enqueue909Sets: " + baseName + " not validated, not baked");
+      continue;
+    }
+    const std::vector<int> slots = MissingVariantSlots(baseName, dgg::VariantTarget909(key.voice, target));
+    if (slots.empty() && !loadIfComplete) continue;
+    LoadExistingVariantsIntoPool(pool, key, baseName);
+    int queued = 0;
+    for (int k : slots) if (TryMarkSlotInFlight(baseName, k, abortGen)) { missing.emplace_back(key, k); ++queued; }
+    if (queued > 0) DGG_Log("EnqueueVariantBake: " + baseName + " missing=" + std::to_string(queued) + "/" + std::to_string(target));
+  }
+  if (missing.empty()) return;
+
+  // variant 1 of every set first, so every set becomes playable early
+  std::stable_sort(missing.begin(), missing.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+  // A set of a knob-set pot state stops at the next knob edit of its voice; the factory sets (params 0) only at Pause / Close.
+  const std::atomic<unsigned>* editGen = keys.front().params != 0 ? &gEditGen909[static_cast<int>(keys.front().voice)] : nullptr;
+  const unsigned ownEditGen = editGen ? editGen->load(std::memory_order_relaxed) : 0;
+  auto plan = std::make_shared<dgg::BakePlan909>();
+  int early = 0;   // runs of the first two variants
+  for (const auto& m : missing) { plan->Add(m.first, m.second); if (m.second <= 2) early = plan->RunCount(); }
+  baker.PlanUnits(plan->OutputCount());
+
+  const int jobs = plan->RunCount();
+  const int immediate = std::max(1, std::min(jobs, std::max({ 2, early, baker.FreeThreads() })));
+  auto remainingImmediate = std::make_shared<std::atomic<int>>(immediate);
+
+  auto bakeRun = [=](int r) {
+    return [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
+      const dgg::BakeScope bakeScope(abortGen, editGen, ownEditGen);   // Pause, Close or (knob-set pot state) a new knob edit: a hit being rendered then stops and is not stored
+      thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });   // the complete circuit (Net909) renders the hit; the PCM voices have their own models
+      std::vector<int> ready;
+      if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
+      const bool aborted = dgg::BakeAborted();
+      for (int o : ready)
+      {
+        const dgg::SetKey909& key = plan->Key(o); const int k = plan->Variant(o); const std::string baseName = dgg::SetBaseName909(key);
+        std::vector<float> tap; const dgg::BakeResult909 res = plan->Mix(o, tap); const double ms = plan->Milliseconds(o);
+        dgg::VariantPoolBaker808::Instance().RecordBake(ms);
+        const auto path = VariantFilePath(baseName, k);
+        if (!aborted && res == dgg::BakeResult909::Ok && !VariantFileValid(path) && !tap.empty())
+        {
+          if (SaveVariantToDisk(path, tap)) dgg::VariantPool909::Instance().AddVariantAt(key, k, std::vector<float>(tap));
+          EvictCacheIfOverBudget();
+        }
+        DGG_Log("BakeTiming: " + baseName + " v" + std::to_string(k) + " took " + std::to_string(ms) + "ms ("
+          + std::to_string(tap.size()) + " samples, result=" + std::to_string(static_cast<int>(res)) + ")");
+        DggAppLog("909 bake " + baseName + " v" + std::to_string(k) + ": " + (aborted ? "stopped (Pause, Close or knob moved, not stored)" : res == dgg::BakeResult909::Ok ? "Ok" : "RunFailed")
+          + ", " + std::to_string(tap.size()) + " samples, " + std::to_string(static_cast<int>(ms)) + " ms");
+        dgg::VariantPoolBaker808::Instance().FinishUnits(aborted ? 0 : 1);
+        UnmarkSlotInFlight(baseName, k, abortGen);
+      }
+      report(1, 1);
+    };
+  };
+
+  for (int r = 0; r < immediate; r++)
+  {
+    auto job = bakeRun(r);
+    baker.Enqueue("909",
+      [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
+        // the rest is queued when the last early job has started, not when it has finished: no worker waits for the longest early job
+        if (remainingImmediate->fetch_sub(1) == 1 && dgg::VariantPoolBaker808::Instance().CancelGeneration() == cancelGen)
+          for (int j = immediate; j < jobs; j++)
+            dgg::VariantPoolBaker808::Instance().Enqueue("909", bakeRun(j));
+        job(report);
+      });
+  }
+}
+void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete)
+{
+  Enqueue909Sets({ key }, target, loadIfComplete, dgg::VariantPoolBaker808::Instance().CancelGeneration());
+}
+// The preview sample of a knob drag (PreviewSample909, not part of the cache): one per voice, one hit of the pot state the knob is at, baked in the background and also kept in "909tmp_<Voice>_v1.f32"; the next position of the knob
+// replaces it. It is independent of the cache sets: the release removes the file, the sample stays active until the next drag replaces it.
+std::mutex gPreview909Mutex;
+uint64_t gPreview909Params[static_cast<int>(dgg::Voice909::kCount)] = {};
+bool gPreview909Has[static_cast<int>(dgg::Voice909::kCount)] = {};
+bool gPreview909Released[static_cast<int>(dgg::Voice909::kCount)] = {};
+std::atomic<unsigned> gPreview909Gen[static_cast<int>(dgg::Voice909::kCount)];
+std::atomic<unsigned> gPreview909Warm{0};   // counts the preview requests of all voices: the tune grid jobs (background of the preview lane) stop when it changes
+std::string Preview909BaseName(dgg::Voice909 v) { return std::string("909tmp_") + dgg::VoiceName909(v); }
+void Release909Preview(dgg::Voice909 voice)
+{
+  std::lock_guard<std::mutex> lock(gPreview909Mutex); const int v = static_cast<int>(voice);
+  if (!gPreview909Has[v]) return;
+  std::error_code ec; std::filesystem::remove(VariantFilePath(Preview909BaseName(voice), 1), ec);
+  gPreview909Released[v] = true;   // a bake of this pot state that is still queued or running goes on and keeps its result in memory
+}
+// Pause / Close dropped the queued preview jobs and stopped the running ones: a pot state that was requested but has no sample must be requestable again.
+void Forget909PreviewRequests()
+{
+  gPendingBake909.clear();   // a released pot state is not queued after Pause / Close; its next miss queues it
+  std::lock_guard<std::mutex> lock(gPreview909Mutex);
+  for (int v = 0; v < static_cast<int>(dgg::Voice909::kCount); ++v)
+    if (gPreview909Has[v] && !dgg::PreviewSample909::Instance().Get(static_cast<dgg::Voice909>(v), gPreview909Params[v]))
+    {
+      gPreview909Has[v] = false;
+      dgg::PreviewSample909::Instance().DropPartial(static_cast<dgg::Voice909>(v), gPreview909Params[v]);   // its render was stopped: the unfinished sample goes
+    }
+}
+void Clear909PreviewFiles()   // leftovers of an earlier session
+{
+  std::error_code ec;
+  for (int v = 0; v < static_cast<int>(dgg::Voice909::kCount); ++v) std::filesystem::remove(VariantFilePath(Preview909BaseName(static_cast<dgg::Voice909>(v)), 1), ec);
+}
+// The renderer of a preview lane thread (one per thread, shared by the preview jobs and the tune grid jobs).
+dgg::BakeRunner909& Preview909Runner() { thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); }); return runner; }
+// Passes the finished output of one model run of a preview to its partial sample (played while the rest renders).
+struct Preview909Sink : dgg::ProgressSink909
+{
+  std::shared_ptr<dgg::PreviewPartial909> partial; int run = 0;
+  void Push(size_t k0, const float* y, size_t n) override
+  {
+    partial->PushRun(run, k0, y, n);
+  }
+};
+// Circuit voices: the preview sample of a pot state that has none yet, put together from the reference hits of the circuit (909KnobReference.h). Nothing happens while the library is not ready.
+void Apply909KnobReference(const dgg::SetKey909& key)
+{
+  if (!dgg::KnobReference909::Covers(key.voice) || key.noise != dgg::NoisePath909::Reference5us) return;
+  if (dgg::PreviewSample909::Instance().Get(key.voice, key.params)) return;
+  const auto bank = dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz);
+  std::vector<float> y;
+  if (!bank || !bank->ComposeAt(key.params, key.accentCode, key.sampleRateHz, y)) return;
+  const int v = static_cast<int>(key.voice);
+  std::lock_guard<std::mutex> lock(gPreview909Mutex);
+  if (gPreview909Has[v] && gPreview909Params[v] != key.params)   // a circuit render of another pot state: obsolete, and this sample replaces its result
+  {
+    gPreview909Has[v] = false;
+    gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed);
+  }
+  dgg::PreviewSample909::Instance().SetApprox(key.voice, key.params, std::move(y));
+}
+// The pot state of a miss while a knob is moved: bakes the preview sample of that pot state (the velocity of this hit) unless it exists or is being baked.
+void Enqueue909Preview(const dgg::SetKey909& key)
+{
+  dgg::AccentRun909 runs[2];
+  const int nRuns = dgg::AccentRuns909(key.voice, key.accentCode, runs);
+  if (nRuns == 0) return;
+  // A voice with its reference hits ready needs no preview render: the sample composed from them is the sound of this pot state. The render below serves a voice
+  // whose library is not ready.
+  if (key.noise == dgg::NoisePath909::Reference5us && dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz)) { Apply909KnobReference(key); return; }
+  const int v = static_cast<int>(key.voice);
+  {
+    std::lock_guard<std::mutex> lock(gPreview909Mutex);
+    if (gPreview909Has[v] && gPreview909Params[v] == key.params && !gPreview909Released[v]) return;   // this pot state is baked or being baked
+    std::error_code ec; std::filesystem::remove(VariantFilePath(Preview909BaseName(key.voice), 1), ec);
+    gPreview909Params[v] = key.params; gPreview909Has[v] = true; gPreview909Released[v] = false;
+  }
+  const unsigned ownGen = gPreview909Gen[v].fetch_add(1, std::memory_order_relaxed) + 1;   // a preview job of this voice that still runs for an older pot state
+  // Only the Level pot moved against the rendered sample of this voice (same hit, same other pots): the level is a pure divider of the circuit output, the sample of the new level is the rendered one times q / q0; no render.
+  if (dgg::PreviewSample909::Instance().Derive(key))
+  {
+    gPreview909Warm.fetch_add(1, std::memory_order_relaxed);
+    gPreview909LastMs.store(0, std::memory_order_relaxed);
+    DggAppLog("909 preview " + dgg::SetBaseName909(key) + ": level move, derived from the rendered sample (no render)");
+    return;
+  }
+  const unsigned abortGen = dgg::BakeAbortCounter().load();
+  const unsigned warmGen = gPreview909Warm.fetch_add(1, std::memory_order_relaxed) + 1;   // the tune grid jobs that run for an earlier preview stop
+  const auto requestedAt = std::chrono::steady_clock::now();
+  // The model runs of the hit (one for an anchor accent code, two for a blend) are independent: one baker job per run (BakePlan909), the job that finishes last mixes the sample.
+  auto plan = std::make_shared<dgg::BakePlan909>();
+  plan->Add(key, 1);
+  // The hits of this pot state play the finished part of the sample while the runs go on (circuit voices; not when a complete sample of this pot state already stands).
+  auto sinks = std::make_shared<std::vector<Preview909Sink>>(static_cast<size_t>(plan->RunCount()));
+  if (plan->RunCount() == nRuns && dgg::CircuitRunner909::Supports(key.voice))
+    if (auto partial = dgg::PreviewSample909::Instance().Begin(key.voice, key.params, static_cast<size_t>(dgg::HitSeconds909(key.voice) * key.sampleRateHz + 0.5), runs, nRuns))
+      for (int r = 0; r < plan->RunCount(); ++r) { Preview909Sink& sk = (*sinks)[static_cast<size_t>(r)]; sk.partial = partial; sk.run = r; plan->SetProgress(r, &(*sinks)[static_cast<size_t>(r)]); }
+  for (int r = 0; r < plan->RunCount(); ++r)
+    dgg::PreviewLane909::Instance().Enqueue([=]() {
+      (void)sinks;   // keeps the sinks of the runs alive until the job is gone
+      {
+        std::lock_guard<std::mutex> lock(gPreview909Mutex);
+        if (!(gPreview909Has[v] && gPreview909Params[v] == key.params)) return;   // the knob moved on while this job waited: nothing to bake
+      }
+      const dgg::BakeScope bakeScope(abortGen, &gPreview909Gen[v], ownGen);
+      dgg::BakeRunner909& runner = Preview909Runner();
+      const dgg::NeighbourCalibrationScope909 neighbour;   // an SD calibration of a pot state near the last one starts from its orbit
+      std::vector<int> ready;
+      if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
+      for (int o : ready)
+      {
+        std::vector<float> tap; const dgg::BakeResult909 res = plan->Mix(o, tap);
+        if (res == dgg::BakeResult909::Ok && !tap.empty() && !dgg::BakeAborted())
+        {
+          std::lock_guard<std::mutex> lock(gPreview909Mutex);
+          if (gPreview909Has[v] && gPreview909Params[v] == key.params)   // not replaced by a newer pot state meanwhile
+          {
+            // the temporary sample of a knob turn lives in memory only: nothing of a knob drag is written to the cache folder
+            dgg::PreviewSample909::Instance().SetRendered(key, std::move(tap));
+            gPreview909LastMs.store(static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - requestedAt).count()), std::memory_order_relaxed);
+          }
+        }
+        DggAppLog("909 preview bake " + dgg::SetBaseName909(key) + ": " + (res == dgg::BakeResult909::Ok ? "Ok " + std::to_string(gPreview909LastMs.load()) + " ms" : "not stored"));
+      }
+    });
+  // Behind the preview, in the time the knob rests: the calibrations of the tune grid of the voice (BD, LT, MT, HT), so that every later tune needs none of its own. Stops with the next preview of the voice.
+  if (key.voice != dgg::Voice909::Sd && dgg::CircuitRunner909::Supports(key.voice) && key.voice != dgg::Voice909::Hc)
+    dgg::PreviewLane909::Instance().EnqueueBackground([=]() {
+      const dgg::BakeScope bakeScope(abortGen, &gPreview909Warm, warmGen);   // any preview request stops it
+      if (!dgg::BakeAborted()) Preview909Runner().WarmTuneGrid(key.voice);
+    });
+}
+
+// Stops enqueuing as soon as the bake was cancelled (CancelPending() changes the generation): this runs on its own thread and takes a while, so without the
+// check "Cancel" would drop the queue and the rest of the default sets would be queued again right behind it.
+void Enqueue909FactoryDefaults(double sr, int target, uint64_t cancelGen)
+{
+  const int rate = static_cast<int>(std::lround(sr));
+  Enqueue909Sets(dgg::FactoryDefaultKeys909(rate), target, /*loadIfComplete=*/true, cancelGen);
+  if (dgg::VariantPoolBaker808::Instance().CancelGeneration() != cancelGen) return;
+  // The reference hits of knob editing: the ones built into the plugin; without them rendered once per sample rate behind the cache bake and stored next to the cache sets.
+  dgg::KnobReference909::Instance().Start(rate, [rate](dgg::Voice909 v) { return Knob909ReferencePath(v, rate); }, []() { return dgg::VariantPoolBaker808::Instance().IsIdle(); }, [](const std::string& m) { DggAppLog(m); }, dgg::LoadKnobAsset909);
 }
 
 // The factory-default entries of the instrument table's Ride, HiHat and Cymbal rows, in bake order (ride, hi-hat, cymbal).
@@ -3235,9 +3762,21 @@ std::vector<dgg::FactoryDefaultEntry> FactoryDefaultEntries()
   return out;
 }
 
+// Counts the variant files of all factory-default sets (808 and 909) that are complete on disk and the number of files there should be.
+void CountFactoryDefaultFiles(double sr, int target, int& ready, int& total)
+{
+  std::set<std::string> names;
+  for (const auto& e : FactoryDefaultEntries()) names.insert(dgg::FactoryDefaultBaseName(e, sr));
+  ready = 0; total = 0;
+  for (const std::string& n : names)
+    for (int v = 1; v <= target; ++v) { ++total; if (VariantFileValid(VariantFilePath(n, v))) ++ready; }
+  for (const auto& k : dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(sr))))   // the 909 sets (the PCM voices have one variant)
+    for (int v = 1; v <= dgg::VariantTarget909(k.voice, target); ++v) { ++total; if (VariantFileValid(VariantFilePath(dgg::SetBaseName909(k), v))) ++ready; }
+}
+
 void EnqueueFactoryDefaultSet(const dgg::FactoryDefaultEntry& e, double sr, int target)
 {
-  const dgg::TR808VariantKey128 key = dgg::FactoryDefaultKey(e, sr);
+  const dgg::VariantKey128808 key = dgg::FactoryDefaultKey(e, sr);
   // resident from the start: a first hit on a key that is only on disk would miss and stay silent
   if (e.kind == 1) EnqueueHiHatSet(key, target, /*loadIfComplete=*/true);
   else EnqueueRideSet(e.kind == 0 ? "ride" : "cymbal", key, target, /*loadIfComplete=*/true);
@@ -3266,14 +3805,36 @@ void DrumGroover::ApplyFactoryDefaults()
 
   std::set<std::string> names;
   for (const auto& e : entries) names.insert(dgg::FactoryDefaultBaseName(e, sr));
+  for (const auto& k : dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(sr)))) names.insert(dgg::SetBaseName909(k));
 
   if (names.empty()) return;
   if (!std::filesystem::exists(GetCacheDir() / "default.index")) gFirstRunBake.store(true);
   WriteDefaultIndex(names);
   DGG_Log("ApplyFactoryDefaults: " + std::to_string(names.size()) + " default sets, sr=" + std::to_string(sr));
+  DggAppLog("ApplyFactoryDefaults: " + std::to_string(names.size()) + " default sets (808 and 909), sr=" + std::to_string(sr) + ", variants per set " + std::to_string(target));
 
-  std::thread([entries, sr, target]() {
-    for (const auto& e : entries) EnqueueFactoryDefaultSet(e, sr, target);
+  EnqueueFactoryDefaultBakes();
+}
+
+// Queues the factory-default sets (808 and 909) that are not complete yet on its own thread (the sets are checked file by file, which takes a while).
+// Stops as soon as the bake is cancelled (CancelPending() changes the generation).
+void DrumGroover::EnqueueFactoryDefaultBakes()
+{
+  const std::vector<dgg::FactoryDefaultEntry> entries = FactoryDefaultEntries();
+  const double sr = GetSampleRate();
+  const int target = mCacheVariantCount.load(std::memory_order_relaxed);
+  const uint64_t cancelGen = dgg::VariantPoolBaker808::Instance().CancelGeneration();
+  gDefaultEnqueueRunning.fetch_add(1);
+  std::thread([entries, sr, target, cancelGen]() {
+    struct Done { ~Done() { gDefaultEnqueueRunning.fetch_sub(1); } } done;   // also on the early return after a Pause
+    for (const auto& e : entries)
+    {
+      if (dgg::VariantPoolBaker808::Instance().CancelGeneration() != cancelGen) return;
+      EnqueueFactoryDefaultSet(e, sr, target);
+    }
+    Enqueue909FactoryDefaults(sr, target, cancelGen);
+    const auto snap = dgg::VariantPoolBaker808::Instance().GetSnapshot();
+    DggAppLog("Default sets queued: planned " + std::to_string(snap.unitsPlanned) + " sounds, done " + std::to_string(snap.unitsDone) + ", jobs pending " + std::to_string(snap.pendingJobs));
   }).detach();
 }
 
@@ -3282,8 +3843,8 @@ std::vector<dgg::VariantBakeTarget> DrumGroover::CurrentBakeTargets()
   const double sr = GetSampleRate();
   std::vector<dgg::VariantBakeTarget> targets;
   std::set<std::string> seen;
-  auto add = [&](int kind, const dgg::TR808VariantKey128& key) {
-    const std::string name = kind == 1 ? dgg::HiHat808Voice::VariantPoolBaseName(key) : dgg::TR808RideVoice::VariantPoolBaseName(key);
+  auto add = [&](int kind, const dgg::VariantKey128808& key) {
+    const std::string name = kind == 1 ? dgg::HiHat808Voice::VariantPoolBaseName(key) : dgg::RideVoice808::VariantPoolBaseName(key);
     if (seen.insert(name).second) targets.push_back({ kind, key, name });
   };
 
@@ -3303,6 +3864,11 @@ std::vector<dgg::VariantBakeTarget> DrumGroover::CurrentBakeTargets()
   {
     auto& voices = mCymbalPools[i].Voices();
     if (!voices.empty()) add(2, dgg::RideVoiceKey(dgg::CymbalArticulationForPool(i), voices[0], sr));
+  }
+  for (const dgg::SetKey909& k : dgg::FactoryDefaultKeys909(static_cast<int>(std::lround(sr))))
+  {
+    const std::string name = dgg::SetBaseName909(k);
+    if (seen.insert(name).second) targets.push_back({ 12, {}, name, k });
   }
 
   return targets;
@@ -3330,20 +3896,23 @@ constexpr int kApplyMaxRetriesWithoutProgress = 3;
 int CountMissingFiles(const std::vector<dgg::VariantBakeTarget>& targets, int value)
 {
   int missing = 0;
-  for (const auto& t : targets) missing += (int)MissingVariantSlots(t.baseName, value).size();
+  for (const auto& t : targets) missing += (int)MissingVariantSlots(t.baseName, t.kind == 12 ? dgg::VariantTarget909(t.key909.voice, value) : value).size();
   return missing;
 }
 
 void EnqueueTargets(const std::vector<dgg::VariantBakeTarget>& targets, int value)
 {
+  std::vector<dgg::SetKey909> keys909;
   for (const auto& t : targets)
   {
     switch (t.kind)
     {
       case 1: EnqueueHiHatSet(t.key, value, /*loadIfComplete=*/true); break;
+      case 12: keys909.push_back(t.key909); break;
       default: EnqueueRideSet(t.kind == 0 ? "ride" : "cymbal", t.key, value, /*loadIfComplete=*/true); break;
     }
   }
+  Enqueue909Sets(keys909, value, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
 }
 }  // namespace
 
@@ -3353,7 +3922,7 @@ void DrumGroover::HandleQueryCacheBakeEstimate(const nlohmann::json& payload)
   int missing = 0, missingRide = 0, missingHiHat = 0, missingOther = 0;
   for (const auto& t : CurrentBakeTargets())
   {
-    const int n = (int)MissingVariantSlots(t.baseName, value).size();
+    const int n = (int)MissingVariantSlots(t.baseName, t.kind == 12 ? dgg::VariantTarget909(t.key909.voice, value) : value).size();
     missing += n;
     (t.kind == 1 ? missingHiHat : t.kind >= 3 ? missingOther : missingRide) += n;
   }
@@ -3364,7 +3933,7 @@ void DrumGroover::HandleQueryCacheBakeEstimate(const nlohmann::json& payload)
   const double bytesPerFile = usage.files > 0 ? (double)usage.bytes / usage.files : 5.0 * GetSampleRate() * sizeof(float);
   const double newBytes = missing * bytesPerFile;
 
-  auto& baker = dgg::TR808VariantPoolBaker::Instance();
+  auto& baker = dgg::VariantPoolBaker808::Instance();
   SendBridgeMessage("cacheBakeEstimate", {
     {"value", value}, {"missing", missing}, {"avgBakeMs", baker.AverageBakeMs()},
     {"threads", baker.ThreadCount()},
@@ -3444,6 +4013,27 @@ void DrumGroover::HandleSetCacheLimit(const nlohmann::json& payload)
   SendCacheInfo();
 }
 
+// "Close" of the paused bake dialog: ends the whole bake. Finished files stay, what is missing is calculated at the next start (Pause has already stopped the hits being rendered).
+void DrumGroover::HandleAbortCacheBake(const nlohmann::json&)
+{
+  dgg::VariantPoolBaker808::Instance().CancelPending();
+  dgg::PreviewLane909::Instance().CancelPending();
+  dgg::pcmfast::BakeAbortGeneration().fetch_add(1);
+  Forget909PreviewRequests();
+  dgg::VariantPoolBaker808::Instance().ResetPlan();
+  ReleaseAllSlots();
+  gFirstRunBake.store(false);
+  DggAppLog("Cache bake closed by the user: queued jobs dropped, 909 hits being rendered are stopped");
+}
+
+// Pause / Resume of the first-start bake: Cancel (below) drops the queue; Resume queues what is still missing, the finished files stay.
+void DrumGroover::HandleResumeCacheBake(const nlohmann::json&)
+{
+  gFirstRunBake.store(true);
+  DggAppLog("Cache bake resumed by the user");
+  EnqueueFactoryDefaultBakes();
+}
+
 // Stops the running bake: queued jobs are dropped, jobs already rendering
 // finish their file. Files baked so far stay, so applying again resumes
 // where this stopped. The variant count in effect was never changed by the
@@ -3454,8 +4044,18 @@ void DrumGroover::HandleCancelCacheBake(const nlohmann::json&)
     std::lock_guard<std::mutex> lock(gApplyJobMutex);
     gApplyJob.active = false;
   }
-  dgg::TR808VariantPoolBaker::Instance().CancelPending();
-  ReleaseQueuedSlots();
+  dgg::VariantPoolBaker808::Instance().CancelPending();
+  dgg::PreviewLane909::Instance().CancelPending();
+  dgg::pcmfast::BakeAbortGeneration().fetch_add(1);   // Pause is pause: the 909 hits being rendered stop within a few milliseconds and are discarded (nothing half-finished is stored)
+  Forget909PreviewRequests();
+  {
+    const auto snap = dgg::VariantPoolBaker808::Instance().GetSnapshot();
+    DggAppLog("Pause: planned " + std::to_string(snap.unitsPlanned) + " sounds, done " + std::to_string(snap.unitsDone) + ", jobs pending " + std::to_string(snap.pendingJobs));
+  }
+  dgg::VariantPoolBaker808::Instance().ResetPlan();   // the dropped jobs' planned units go; Resume plans only what is still missing (the dialog adds the sounds already ready)
+  ReleaseAllSlots();
+  gFirstRunBake.store(false);
+  DggAppLog("Cache bake paused by the user: queued jobs dropped, 909 hits being rendered are stopped and discarded");
   HandleSetCacheVariantCount({ {"value", mCacheVariantCount.load(std::memory_order_relaxed)} });
   SendBridgeMessage("cacheBakeCancelled", nlohmann::json::object());
 }
@@ -3495,7 +4095,7 @@ void DrumGroover::PollApplyJob()
 
   const int remaining = CountMissingFiles(gApplyJob.targets, gApplyJob.value);
   bool failed = false;
-  if (remaining > 0 && dgg::TR808VariantPoolBaker::Instance().IsIdle())
+  if (remaining > 0 && dgg::VariantPoolBaker808::Instance().IsIdle())
   {
     if (remaining < gApplyJob.remainingAtLastRetry) gApplyJob.retriesWithoutProgress = 0;
     else gApplyJob.retriesWithoutProgress++;
@@ -3537,7 +4137,7 @@ void DrumGroover::EnqueueHiHatVariantBake(int poolIndex, bool rebakeAll, int acc
     mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true, rebakeAll);
 }
 
-// Cymbal plays through TR808RideVoice (Crash/Mute articulations, see
+// Cymbal plays through RideVoice808 (Crash/Mute articulations, see
 // 808RideVoice.h); poolIndex = cymbalPos * 2 + (isMute ? 1 : 0).
 void DrumGroover::EnqueueCrashVariantBake(int poolIndex, bool rebakeAll, int accentStep)
 {
@@ -3550,6 +4150,16 @@ void DrumGroover::EnqueueCrashVariantBake(int poolIndex, bool rebakeAll, int acc
 
 void DrumGroover::DrainCacheMisses()
 {
+  ServiceKnobPreview909(GetSampleRate());
+  dgg::SetKey909 miss909;   // sets that a TR-909 hit found missing (the 909 drag state is separate from the guard below)
+  while (dgg::MissQueue909::Instance().Pop(miss909))
+  {
+    DGG_Log("CacheMiss909: " + dgg::SetBaseName909(miss909));
+    if (DragActive909()) { Enqueue909Preview(miss909); continue; }   // a knob is being moved: the one temporary sample of the voice (memory only), replaced by the next pot state
+    if (miss909.params != 0) Apply909KnobReference(miss909);   // what the hits play while the set below is rendered
+    if (BakePending909(miss909.voice, miss909.params)) continue;   // just released: queued when the knobs rest
+    Enqueue909Set(miss909, mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true);
+  }
   if (mParamDragging.load(std::memory_order_relaxed))
   {
     constexpr int64_t kDragWatchdogMs = 3000;   // no setVoiceParam for this long: the release was lost, the drag is over
@@ -3680,6 +4290,14 @@ double DrumGroover::AccentFor(bool accent) const
 
 void DrumGroover::TriggerCustom(int k, double velocity01, double gain, bool accent)
 {
+  if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909)   // a 909 instrument: its accent comes from the velocity alone
+  {
+    auto& pool = m909CustomPools[k];
+    pool.SetNextGain(gain);
+    const int hit = pool.Trigger(velocity01);
+    dgg::HandOver909(pool, hit, [&](auto&& f) { f(pool); });   // Hand Clap: one circuit per instrument
+    return;
+  }
   const double accent01 = AccentFor(accent);
   if (IsPc2Kind(dgg::CustomInstrument(k).kind))
   {
@@ -3692,26 +4310,30 @@ void DrumGroover::TriggerCustom(int k, double velocity01, double gain, bool acce
   {
     mCustomCbPools[k].SetNextGain(gain);
     mCustomCbPools[k].SetNextAccent(accent01);
-    mCustomCbPools[k].Trigger(velocity01);
+    mCustomCbPools[k].TriggerResident(velocity01);
     return;
   }
   if (IsHcKind(dgg::CustomInstrument(k).kind))
   {
     mCustomHcPools[k].SetNextGain(gain);
     mCustomHcPools[k].SetNextAccent(accent01);
-    mCustomHcPools[k].Trigger(velocity01);
+    if (mCustomHcPools[k].TriggerWeaker(velocity01) < 0)   // one hand clap circuit: a weaker hit continues it, any other takes over (maracas voices ignore both)
+    {
+      mCustomHcPools[k].RetireAll();
+      mCustomHcPools[k].Trigger(velocity01);
+    }
     return;
   }
-  if (dgg::CustomInstrument(k).kind != dgg::EngineKind::Tom)
+  if (dgg::CustomInstrument(k).kind != dgg::CustomKind::Conga)
   {
     mCustomRmPools[k].SetNextGain(gain);
     mCustomRmPools[k].SetNextAccent(accent01);
-    mCustomRmPools[k].Trigger(velocity01);
+    mCustomRmPools[k].TriggerResident(velocity01);   // rim shot: one circuit; claves voices never hold one
     return;
   }
   mCustomPools[k].SetNextGain(gain);
   mCustomPools[k].SetNextAccent(accent01);
-  mCustomPools[k].Trigger(velocity01);
+  mCustomPools[k].TriggerResident(velocity01);
 }
 
 void DrumGroover::HandleSetPadPos(const nlohmann::json& payload)
@@ -3759,17 +4381,15 @@ void DrumGroover::TriggerInstrument(const dgg::InstrumentDef& inst, double veloc
   switch (inst.kind)
   {
     case dgg::EngineKind::SnareSd: mSnareSdPools[inst.poolSlot].SetNextGain(gain); mSnareSdPools[inst.poolSlot].SetNextAccent(accent01); mSnareSdPools[inst.poolSlot].Trigger(velocity01); break;
-    case dgg::EngineKind::RmRim: mSnareRmPools[inst.poolSlot].SetNextGain(gain); mSnareRmPools[inst.poolSlot].SetNextAccent(accent01); mSnareRmPools[inst.poolSlot].Trigger(velocity01); break;
-    case dgg::EngineKind::Tom: mTomPools[inst.poolSlot].SetNextGain(gain); mTomPools[inst.poolSlot].SetNextAccent(accent01); mTomPools[inst.poolSlot].Trigger(velocity01); break;
+    case dgg::EngineKind::RmRim: mSnareRmPools[inst.poolSlot].SetNextGain(gain); mSnareRmPools[inst.poolSlot].SetNextAccent(accent01); mSnareRmPools[inst.poolSlot].TriggerResident(velocity01); break;
+    case dgg::EngineKind::Tom: mTomPools[inst.poolSlot].SetNextGain(gain); mTomPools[inst.poolSlot].SetNextAccent(accent01); mTomPools[inst.poolSlot].TriggerResident(velocity01); break;
     case dgg::EngineKind::Ride:
     {
-      // A new Ride hit (any articulation) chokes every other still-ringing Ride voice first, real cymbal or not -- a physical strike
-      // dampens whatever was resonating, it doesn't let it ring on freely underneath the new hit. The Mute hit does it after its own
-      // trigger, to every other ride pool.
+      // A further hit lets the ringing ones go on: in the one circuit the old envelopes of two of the three cells are still there after a retrigger (NGSpice double hit: the sum of both hits is closer to it
+      // than cutting the old one). Only the Mute hit (a performance articulation) chokes, after its own trigger, every other ride pool.
       const bool isMute = dgg::StrEq(inst.articulation, "Mute");
-      if (!isMute) for (auto& p : mRidePools) p.ChokeAll();
       mRidePools[inst.poolSlot].SetNextGain(gain); mRidePools[inst.poolSlot].SetNextAccent(accent01);
-      mRidePools[inst.poolSlot].Trigger(velocity01, dgg::RideArticulationForPool(inst.poolSlot));
+      mRidePools[inst.poolSlot].TriggerContinuing(velocity01, dgg::RideArticulationForPool(inst.poolSlot));
       if (isMute)
       {
         ForEachRidePool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (d.paramIndex != inst.paramIndex) pool.ChokeAll(); });
@@ -3777,16 +4397,12 @@ void DrumGroover::TriggerInstrument(const dgg::InstrumentDef& inst, double veloc
       }
       break;
     }
-    case dgg::EngineKind::Cymbal:   // Crash and Mute play TR808RideVoice's articulations of the same names
-      mCymbalPools[inst.poolSlot].SetNextGain(gain); mCymbalPools[inst.poolSlot].SetNextAccent(accent01); mCymbalPools[inst.poolSlot].Trigger(velocity01, inst.isMute ? dgg::TR808RideVoice::Articulation::Mute : dgg::TR808RideVoice::Articulation::Crash);
+    case dgg::EngineKind::Cymbal:   // Crash and Mute play RideVoice808's articulations of the same names
+      mCymbalPools[inst.poolSlot].SetNextGain(gain); mCymbalPools[inst.poolSlot].SetNextAccent(accent01); mCymbalPools[inst.poolSlot].TriggerContinuing(velocity01, inst.isMute ? dgg::RideVoice808::Articulation::Mute : dgg::RideVoice808::Articulation::Crash);
       if (inst.isMute)   // a mute hit chokes the crash of its cymbal
         ForEachCymbalPool([&inst](const dgg::InstrumentDef& d, auto& pool) { if (d.cymbalPos == inst.cymbalPos && !d.isMute) pool.ChokeAll(); });
       break;
-    case dgg::EngineKind::HiHat:
-      mHiHatPools[inst.poolSlot].SetNextGain(gain); mHiHatPools[inst.poolSlot].SetNextAccent(accent01); mHiHatPools[inst.poolSlot].Trigger(velocity01);
-      if (dgg::StrEq(inst.circuitFamily, "Closed"))   // a closed hit chokes every open hi-hat
-        ForEachHiHatPool([](const dgg::InstrumentDef& d, auto& pool) { if (dgg::StrEq(d.circuitFamily, "Open")) pool.ChokeAll(); });
-      break;
+    case dgg::EngineKind::HiHat: mHiHatCircuit.Trigger(mHiHatPools, inst, velocity01, gain, accent01); break;
     case dgg::EngineKind::Kick:
       mKickPools[inst.poolSlot].SetNextGain(gain); mKickPools[inst.poolSlot].SetNextAccent(accent01); mKickPools[inst.poolSlot].Trigger(velocity01);
       break;
@@ -3831,11 +4447,67 @@ void DrumGroover::TriggerGmNoteVoices(int note, double velocity01, bool accent)
   for (int k = 0; k < dgg::kNumCustomInstruments && customK < 0; k++)
     if (note >= 0 && note == mCustomNote[k].load(std::memory_order_relaxed)) customK = k;
   if (customK >= 0) TriggerCustom(customK, std::min(1.0, velocity01), gain, accent);
-  else if (const dgg::InstrumentDef* inst = dgg::FindInstrumentByNote(note)) TriggerInstrument(*inst, std::min(1.0, velocity01), gain, accent);
+  else if (const dgg::InstrumentDef* inst = dgg::FindInstrumentByNote(note))
+  {
+    dgg::Voice909 voice909;
+    if (engineMode == static_cast<int>(EngineMode::Kit909) && dgg::VoiceForInstrument909(*inst, voice909)) Trigger909(*inst, std::min(1.0, velocity01), gain);
+    else if (engineMode == static_cast<int>(EngineMode::Kit909) && dgg::RimLiveForInstrument909(*inst)) { m909RimPools[inst->poolSlot].SetNextGain(gain); m909RimPools[inst->poolSlot].Trigger(std::min(1.0, velocity01)); }
+    else TriggerInstrument(*inst, std::min(1.0, velocity01), gain, accent);
+  }
+}
+
+void DrumGroover::Setup909Pools(double sampleRate)
+{
+  dgg::LiveSynth909::Instance().Enable([]() -> std::unique_ptr<dgg::LiveSource909> { return std::unique_ptr<dgg::LiveSource909>(new dgg::PcmModelRunner909()); });   // the live first hit of a cache miss (idempotent)
+  dgg::LiveSynth909::Instance().Prebuild(static_cast<int>(std::lround(sampleRate)));   // tables of the PCM voices of the live source: the first live hit builds nothing on the audio thread
+  // Experimental: live sources of the PCM voices (hi-hats, cymbals) instead of the cache; only with the environment variable DGG_PCM_LIVE=1 (default: off, the cache path plays). Built in the background (idempotent).
+  {
+    const char* live = std::getenv("DGG_PCM_LIVE"); const bool pcmLive = live && live[0] == '1';
+    dgg::LiveBank909::Instance().BuildAsync(pcmLive ? +[]() -> std::unique_ptr<dgg::LiveSource909> { return std::unique_ptr<dgg::LiveSource909>(new dgg::PcmModelRunner909()); } : static_cast<dgg::LiveSynth909::Factory>(nullptr), static_cast<int>(std::lround(sampleRate)));
+  }
+  for (int i = 0; i < dgg::kNumInstruments; ++i)
+  {
+    dgg::Voice909 v;
+    if (dgg::VoiceForInstrument909(dgg::kInstruments[i], v)) for (auto& voice : m909Pools[i].Voices()) { voice.SetVoice(v); voice.basePitch = dgg::BasePitchForInstrument909(dgg::kInstruments[i]); if (dgg::kInstruments[i].kind == dgg::EngineKind::Tom) { voice.pitchRatio = dgg::DefaultOf(dgg::kInstruments[i], "pitchRatio", 1.0); } }
+    m909Pools[i].SetSampleRate(sampleRate);
+  }
+  for (auto& p : m909RimPools) p.SetSampleRate(sampleRate);
+  for (int k = 0; k < dgg::kNumCustomInstruments; ++k)
+  {
+    if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909)
+      for (auto& voice : m909CustomPools[k].Voices()) { voice.SetVoice(static_cast<dgg::Voice909>(dgg::CustomInstrument(k).arg)); voice.basePitch = dgg::CustomBasePitch909(dgg::CustomInstrument(k)); }
+    m909CustomPools[k].SetSampleRate(sampleRate);
+  }
+}
+
+// Builds the live Rim Shot hosts (worker thread, about 1.4 s and 14 MB each) when the 909 engine is selected; a hit before they are ready is silent. Called on every change of the engine or the sample rate.
+void DrumGroover::Prepare909Rim()
+{
+  if (mEngineMode.load(std::memory_order_relaxed) != static_cast<int>(EngineMode::Kit909)) return;
+  for (auto& p : m909RimPools) for (auto& v : p.Voices()) v.Prepare();
+}
+
+// The accent of a 909 hit comes from the velocity alone (the MIDI path of the Nava firmware: velocity = DAC code), spread over the validated codes of the voice.
+void DrumGroover::Trigger909(const dgg::InstrumentDef& inst, double velocity01, double gain)
+{
+  const int i = static_cast<int>(&inst - dgg::kInstruments);
+  if (i < 0 || i >= dgg::kNumInstruments) return;
+  m909Pools[i].SetNextGain(gain);
+  const int hit = m909Pools[i].Trigger(velocity01);
+  dgg::Voice909 v;
+  if (dgg::VoiceForInstrument909(inst, v))   // the rows of one voice are one circuit
+    dgg::HandOver909(m909Pools[i], hit, [&](auto&& f) { for (int j = 0; j < dgg::kNumInstruments; ++j) { dgg::Voice909 w; if (dgg::VoiceForInstrument909(dgg::kInstruments[j], w) && w == v) f(m909Pools[j]); } });
+  if (dgg::VoiceForInstrument909(inst, v) && v == dgg::Voice909::Hh)   // a closed hit chokes every open hi-hat (as in the 808 path)
+    for (int j = 0; j < dgg::kNumInstruments; ++j)
+    {
+      dgg::Voice909 w;
+      if (dgg::VoiceForInstrument909(dgg::kInstruments[j], w) && w == dgg::Voice909::Ho) m909Pools[j].ChokeAll();
+    }
 }
 
 void DrumGroover::ProcessMidiMsg(const IMidiMsg& msg)
 {
+  dgg::NoiseStream909::SetTriggerSample(mStreamBlockStart + static_cast<uint64_t>(std::max(0, msg.mOffset)));   // trigger position in the shared 909 noise stream
   if (msg.StatusMsg() == IMidiMsg::kNoteOn && msg.Velocity() > 0)
   {
     if (msg.Channel() == kCustomPreviewMidiChannel)   // UI preview of a custom instrument, note = registry index
@@ -3863,9 +4535,12 @@ void DrumGroover::OnReset()
   for (auto& p : mSnareSdPools) p.SetSampleRate(sr);
   for (auto& p : mSnareRmPools) p.SetSampleRate(sr);
   for (auto& p : mHiHatPools) p.SetSampleRate(sr);
+  mHiHatCircuit.Reset();
   for (auto& p : mCymbalPools) p.SetSampleRate(sr);
   for (auto& p : mRidePools) p.SetSampleRate(sr);
   for (auto& pool : mTomPools) pool.SetSampleRate(sr);
+  Setup909Pools(sr);
+  Prepare909Rim();
   for (auto& pool : mCustomPools) pool.SetSampleRate(sr);
   for (auto& pool : mCustomRmPools) pool.SetSampleRate(sr);
   for (auto& pool : mCustomHcPools) pool.SetSampleRate(sr);
@@ -3899,10 +4574,9 @@ bool DrumGroover::SerializeState(IByteChunk& chunk) const
   }
 
   nlohmann::json engine;
-  engine["engineMode"] = (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::LoFi)) ? "lofi" : "internal";
+  engine["engineMode"] = EngineModeName(mEngineMode.load(std::memory_order_relaxed));
   engine["muted"] = mUserMuted.load(std::memory_order_relaxed);
   engine["polyphony"] = {
-    {"kick",  mKickPools[0].GetPolyphony()},
     {"snare", mSnareSdPools[0].GetPolyphony()},
     {"tom",   mTomPools[0].GetPolyphony()},
     {"ride",  mRidePools[0].GetPolyphony()},
@@ -3985,15 +4659,15 @@ int DrumGroover::UnserializeState(const IByteChunk& chunk, int startPos)
     if (engine.contains("engineMode"))
     {
       const std::string engineStr = engine.value("engineMode", "internal");
-      const int mode = (engineStr == "lofi") ? static_cast<int>(EngineMode::LoFi) : static_cast<int>(EngineMode::Internal);
+      const int mode = EngineModeFromName(engineStr);
       mEngineMode.store(mode, std::memory_order_relaxed);
+      Prepare909Rim();
     }
     if (engine.contains("muted")) HandleSetMuted({ {"muted", engine.value("muted", false)} });
 
     if (engine.contains("polyphony") && engine["polyphony"].is_object())
     {
       const nlohmann::json& poly = engine["polyphony"];
-      if (poly.contains("kick"))  HandleSetPolyphony({ {"family", "kick"},  {"value", poly.value("kick", mKickPools[0].GetPolyphony())} });
       if (poly.contains("snare")) HandleSetPolyphony({ {"family", "snare"}, {"value", poly.value("snare", mSnareSdPools[0].GetPolyphony())} });
       if (poly.contains("tom"))   HandleSetPolyphony({ {"family", "tom"},   {"value", poly.value("tom", mTomPools[0].GetPolyphony())} });
       if (poly.contains("ride"))  HandleSetPolyphony({ {"family", "ride"},  {"value", poly.value("ride", mRidePools[0].GetPolyphony())} });
@@ -4052,7 +4726,7 @@ void DrumGroover::WaitForCacheBeforeOfflineRender()
   }
 #endif
 
-  auto& baker = dgg::TR808VariantPoolBaker::Instance();
+  auto& baker = dgg::VariantPoolBaker808::Instance();
   if (baker.IsIdle()) return;
 
   // Upper bound so a stuck bake job can't hang the host forever.
@@ -4082,6 +4756,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 
   WaitForCacheBeforeOfflineRender();
 
+  const uint64_t streamBlockStart = mStreamBlockStart; mStreamBlockStart += static_cast<uint64_t>(nFrames);   // clock of the shared noise stream; ProcessMidiMsg of this block ran before with the block start
   const std::vector<dgg::DueEvent> dueEvents = mScheduler.Advance(
     GetPPQPos(), GetTempo(), GetTransportIsRunning(),
     nFrames, GetSampleRate(),
@@ -4124,6 +4799,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
       while (evIdx < mergedDueEvents.size() && mergedDueEvents[evIdx].sampleOffset == pos)
       {
         const dgg::DueEvent& ev = mergedDueEvents[evIdx];
+        dgg::NoiseStream909::SetTriggerSample(streamBlockStart + static_cast<uint64_t>(pos));
         auto trackIt = std::find_if(mTracks.begin(), mTracks.end(),
           [&](const dgg::Track& t) { return t.id == ev.trackId; });
         if (trackIt != mTracks.end())
@@ -4171,6 +4847,13 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
           for (auto& pool : mCustomPc2Pools) pool.Process(chanBuf[static_cast<int>(dgg::MixerChannel::Custom)].data() + pos, segLen);
         }
 
+        for (int i = 0; i < dgg::kNumInstruments; ++i)   // TR-909 voices play into the mixer channel of their row
+          m909Pools[i].Process(chanBuf[static_cast<int>(dgg::kInstruments[i].channel)].data() + pos, segLen);
+        for (int i = 0; i < dgg::kNumInstruments; ++i)   // the live 909 Rim Shot of a row renders on every block once its host is built (its clock is the output clock)
+          if (dgg::RimLiveForInstrument909(dgg::kInstruments[i])) m909RimPools[dgg::kInstruments[i].poolSlot].Process(chanBuf[static_cast<int>(dgg::kInstruments[i].channel)].data() + pos, segLen);
+        for (int k = 0; k < dgg::kNumCustomInstruments; ++k)   // the 909 custom instruments play into their channel in every engine mode
+          m909CustomPools[k].Process(chanBuf[static_cast<int>(dgg::CustomInstrument(k).channel)].data() + pos, segLen);
+
         ForEachCymbalPool([&](const dgg::InstrumentDef& d, auto& pool) {
           pool.Process(chanBuf[static_cast<int>(d.channel)].data() + pos, segLen);
         });
@@ -4190,11 +4873,14 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
             v.Process(chanBuf[v.TargetChannel()].data() + pos, segLen);
           }
         }
+        mHiHatCircuit.Advance(segLen / GetSampleRate());
       }
 
       pos = nextOffset;
     }
   }
+  dgg::LiveSynth909::Instance().Advance(mStreamBlockStart);   // live 909 hits that nobody plays any more run on with the block (the end of this block)
+  dgg::LiveBank909::Instance().Advance(mStreamBlockStart);
 
   // Focus meter (Drum Engine tab): family peaks from the channel buffers.
   // The 'custom' family is the Custom mixer channel (custom instruments).

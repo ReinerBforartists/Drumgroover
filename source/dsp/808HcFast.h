@@ -214,14 +214,14 @@ inline double LevelFraction(double pos)   // taper A of VR17
 }
 }  // namespace detail
 
-class TR808HcFast
+class HcFast808
 {
 public:
   static constexpr double kFs = detail::kFs;                                   // internal rate of the model
   static constexpr double kClapThresholdVolt = 1.85, kMaracasThresholdVolt = 1.72;   // accent threshold of the sheet (engine: silent below)
   static constexpr double kTm3 = 0.60;                                         // trimmer TM3 (C.P. OFFSET), the position of the deck
 
-  TR808HcFast()
+  HcFast808()
   {
     using namespace detail;
     // Pre: n204/wn = (-1.2563e-5 s^3 - 0.2585 s^2) / (1.312146e-3 s^3 + 8.143875 s^2 + 88960 s + 9.25e7), from the netlist (U21B network, C136 / R372 / R382)
@@ -294,6 +294,21 @@ public:
     }
     const double det = sn * sn - sc * sc; mMaL0 = (sr * sn - sc * sq) / det; mMaL1 = (sn * sq - sc * sr) / det;
     for (double& r : mRing) r = 0.0; mPos = 0; mMaPrev = 0.0; mK = 0; mClap = false; mActive = true; return true;
+  }
+
+  // accent voltage the capacitor of the running clap still holds (as an accent voltage; 0: no clap running)
+  double RemainingVolt() const { return mActive && mClap ? 1.02 + (mCtl.acc - 1.02) * std::exp(-(std::fmax(mCtl.tt, 2e-3) - 2e-3) / 0.2745) : 0.0; }
+
+  // A further hand clap on the running circuit: filters, noise source, envelope capacitor C144 and the slow Q70 ladder keep their state, the burst sequence starts again. The accent capacitor is charged
+  // through a diode: a weaker hit does not discharge what an earlier one left there, so the hit acts with the larger of its own accent and the remaining one. False: no clap is running.
+  bool RetriggerClap(double accentVolt)
+  {
+    using namespace detail;
+    if (!mActive || !mClap || accentVolt < kClapThresholdVolt) return false;
+    const double eff = std::fmax(accentVolt, RemainingVolt());
+    mCtl.tt = 0.0; mCtl.acc = eff;
+    mQ70.Start(accentVolt, kTm3); mQ70N = 0;   // the Q70 ladder follows the new accent (NGSpice: no difference left after 200 ms)
+    return true;
   }
 
   bool Active() const { return mActive; }
