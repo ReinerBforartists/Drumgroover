@@ -13,35 +13,36 @@
    A second theme overrides this block, nothing else. */
 :root {
   /* surfaces */
-  --bg:#0f172a;
-  --panel:#1e293b;
-  --raised:#334155;
-  --surface-sunken:#04060a;
-  --surface-deep:#05080f;
-  --surface-tooltip:#0b1220;
-  --row-line:#1e293b;
+  --bg:#1B1B1F;
+  --panel:#23252B;
+  --raised:#2E3036;
+  --well:#141417;           /* input fields, sliders, graph areas */
+  --surface-sunken:#141417;
+  --surface-deep:#101114;
+  --surface-tooltip:#23252B;
+  --row-line:#2A2C32;
   /* borders */
-  --border:#475569;
-  --border2:#64748b;
+  --border:#4A4E56;
+  --border2:#5C606A;
   /* text */
-  --text:#e2e8f0;
-  --muted:#cbd5e1;
-  --text-dim:#94a3b8;
-  --text-bright:#f8fafc;
-  --text-glow:rgba(248,250,252,.5);
-  --on-accent:#0f172a;      /* text on amber / cyan fills */
-  --on-amber:#1e293b;       /* text on active amber buttons */
+  --text:#E6E6E6;
+  --muted:#D0D5DB;
+  --text-dim:#9BA1AB;
+  --text-bright:#FFFFFF;
+  --text-glow:rgba(255,255,255,.5);
+  --on-accent:#141417;      /* text on amber / cyan fills */
+  --on-amber:#1B1B1F;       /* text on active amber buttons */
   --white:#fff;
   --black:#000;
   /* accents */
-  --amber:#fdd04d;
-  --amber-glow:#92400e;
+  --amber:#FFC107;
+  --amber-glow:#7a5a00;
   --warn:#f59e0b;
   --cyan:#0ea5e9;
   --cyan-dim:#0b4060;
   --cyan-strong:#0c4a6e;
-  --green:#10b981;
-  --red:#ef4444;
+  --green:#72B01D;
+  --red:#E74C3C;
   --red-soft:#f87171;
   --red-strong:#dc2626;
   --red-deep:#b91c1c;
@@ -53,9 +54,10 @@
   --accent:var(--cyan);            /* interactive / active: buttons, tabs, focus, hover, selected items */
   --accent-dim:var(--cyan-dim);
   --accent-strong:var(--cyan-strong);
-  --value:var(--amber);            /* numeric readouts and value markers (knob pointer, fader line, slider thumb) */
+  --value:#FFD756;                 /* numeric readouts and value markers (fader line, slider thumb) */
+  --info:#3498DB;
   --select:var(--amber);           /* editor highlights: selected notes, loop / range markers, focused row, solo */
-  --title:var(--cyan);             /* panel titles (sidebar sections, FX panels, hotkeys): colored so they set the blocks apart */
+  --title:#5cc8ff;                 /* panel titles (sidebar sections, FX panels, hotkeys): colored so they set the blocks apart */
   --label:var(--amber);            /* category labels and channel names (CIRCUIT, OUTPUT, mixer strip names, hotkey names) */
   --group-main:var(--amber);       /* generator toolbar: main instrument group titles */
   --group-fill:var(--cyan);        /* generator toolbar: fill group titles — kept apart from the main groups */
@@ -76,7 +78,7 @@
   --violet-a08:rgba(167,139,250,.08); --violet-a35:rgba(167,139,250,.35);
   --slate-a06:rgba(148,163,184,.06); --slate-a12:rgba(148,163,184,.12);
   --slate-a14:rgba(148,163,184,.14); --slate-a40:rgba(148,163,184,.4);
-  --bg-a35:rgba(15,23,42,.35);
+  --bg-a35:rgba(27,27,31,.35);
   /* mixer / keyboard hardware parts */
   --fader-edge:#0a0d12;
   --fader-tint:45%;   /* share of the instrument color in the fader cap (instrument strips only) */
@@ -109,20 +111,26 @@
   --inst-l-note-min:60;  --inst-l-note-max:88;
   --inst-note-hue-spread:10;   /* articulations of one group drift by up to ±this many degrees */
   /* song blocks, assigned by block position */
-  --block-1:#0ea5e9; --block-2:#fbbf24; --block-3:#ec4899; --block-4:#10b981; --block-5:#f97316;
-  --block-6:#a78bfa; --block-7:#f43f5e; --block-8:#22d3ee; --block-9:#84cc16; --block-10:#e879f9;
+  /* dark enough for white text */
+  --block-1:#1F6EA7; --block-2:#7C5F00; --block-3:#A8336E; --block-4:#437A0F; --block-5:#A44908;
+  --block-6:#813E9E; --block-7:#BA372A; --block-8:#0E7480; --block-9:#56691A; --block-10:#5B55B8;
   /* value readouts: larger and bolder than their labels */
-  --fs-value:11px;
+  --fs-value:11.5px;
   --fw-value:600;
   /* font sizes — nothing below 10px; the 3xs/2xs/xs steps stay as names so a later size change is one edit */
-  --fs-3xs:10px; --fs-2xs:10px; --fs-xs:10px;  --fs-sm:10px;  --fs-md:11px;  --fs-md2:11.5px;
+  --fs-3xs:11px; --fs-2xs:10.5px; --fs-xs:11px; --fs-sm:11px;  --fs-md:12px;  --fs-md2:12px;
   --fs-lg:12px;  --fs-xl:13px;  --fs-2xl:14px; --fs-3xl:15px; --fs-4xl:18px;
   /* shape */
   --r:3px;
+  --r-card:5px;
+  --acc:var(--amber);       /* accent of a card: top line, title, knob arc */
+  --font-ui:'Inter','Segoe UI',system-ui,sans-serif;
+  --font-mono:'SF Mono','Fira Code',Consolas,Menlo,'DejaVu Sans Mono',monospace;
 }
 *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
 html, body { min-height:100%; background:var(--bg); color:var(--text); }
-body { font-family:'Inter','SF Pro Text',-apple-system,system-ui,sans-serif; font-size:var(--fs-2xl); line-height:1.45; }
+body { font-family:var(--font-ui); font-size:var(--fs-2xl); line-height:1.45; -webkit-font-smoothing:antialiased; }
+button, input, select { font-family:var(--font-ui); }
 /* Global checkbox look */
 input[type="checkbox"] {
   appearance:none;
@@ -143,17 +151,7 @@ input[type="checkbox"]:hover:not(:disabled) { border-color:var(--text-bright); }
 input[type="checkbox"]:checked { background:var(--green); border-color:var(--green); }
 input[type="checkbox"]:checked::after { content:''; position:absolute; left:3px; top:-0.5px; width:3px; height:7px; border:solid var(--bg); border-width:0 2px 2px 0; transform:rotate(45deg); }
 input[type="checkbox"]:disabled { opacity:.4; cursor:not-allowed; }
-.mono,
-.ctrl-label,
-.val,
-.btn,
-.ctrl select,
-summary,
-.pill,
-.tl-clip,
-.ne-select {
-  font-family:'SF Mono','Fira Code',Consolas,Menlo,'DejaVu Sans Mono',monospace;
-}
+.mono { font-family:var(--font-mono); }
 
 /* Fixed 1440x810 canvas. --ui-scale (set by JS from the actual WebView viewport, see fitToViewport in ui-controller.js)
    scales it to fill the client area, anchored top-left. overflow:hidden keeps the unscaled layout box from producing scrollbars. */
@@ -163,32 +161,38 @@ body { overflow:hidden; }
 .header { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:10px; }
 
 .transport { display:flex; align-items:center; gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--border); padding-bottom:10px; }
+/* One flat key look for every push button: text only, a light flat fill on hover. */
 .btn {
-  font-size:var(--fs-sm);
-  letter-spacing:.08em;
-  padding:9px 18px;
-  border-radius:var(--r);
-  border:1px solid var(--border2);
-  background:var(--panel);
-  color:var(--text);
+  font-size:12px;
+  font-weight:600;
+  padding:5px 11px;
+  border-radius:4px;
+  border:1px solid transparent;
+  background:transparent;
+  color:#E3E6EB;
   cursor:pointer;
   display:flex;
   align-items:center;
   gap:7px;
-  transition:all .12s;
-  text-transform:uppercase;
+  white-space:nowrap;
+  transition:background-color .12s, color .12s;
 }
-.btn:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
-.btn:disabled { opacity:.3; cursor:not-allowed; }
-.btn.primary { padding:8px 14px; font-weight:600; min-width:0; justify-content:center; border-color:var(--accent); color:var(--accent); background:var(--accent-dim); }
-.btn.primary:hover:not(:disabled) { background:var(--accent-strong); }
-.btn.stop-btn { border-color:var(--red); color:var(--red); }
+.btn:hover:not(:disabled) { background:rgba(255,255,255,.10); color:var(--white); }
+.btn:active:not(:disabled) { background:rgba(255,255,255,.18); }
+.btn:disabled { opacity:.35; cursor:default; }
+.btn.primary { padding:5px 14px; min-width:0; justify-content:center; }
+.btn.stop-btn { padding:5px 14px; }
 .btn .tr-icon { width:14px; height:14px; flex-shrink:0; } /* Play triangle / Stop square: drawn shapes, larger than the text glyphs they replace */
+#playBtn .tr-icon { color:#9BE15D; }
+#stopBtn .tr-icon { color:#FF7A6E; }
 /* Auto All (Mixer tab only) is not a transport control: set it apart with a gap and a divider. */
 #mxAutoAllBtn { position:relative; margin-left:14px; }
 #mxAutoAllBtn::before { content:''; position:absolute; left:-10px; top:4px; bottom:4px; width:1px; background:var(--border); }
-.btn-refresh { border:1px solid var(--accent-dim) !important; color:var(--accent) !important; background:transparent !important; }
-.btn-refresh:hover:not(:disabled) { border-color:var(--accent) !important; background:var(--cyan-a10) !important; }
+.btn-refresh { color:#D1D4DA; border-color:var(--border); }
+.btn-refresh:hover:not(:disabled) { border-color:var(--text-bright); background:rgba(255,255,255,.05); }
+/* Toolbar menus as plain text: no frame at rest, a frame on hover */
+.toolbar-left-menus .btn.btn-refresh { border-color:transparent; color:var(--white); font-family:var(--font-mono); font-weight:400; text-transform:uppercase; letter-spacing:.08em; }
+.toolbar-left-menus .btn.btn-refresh:hover:not(:disabled) { border-color:var(--white); background:rgba(255,255,255,.07); }
 .btn-sm { padding:4px 8px; font-size:var(--fs-xs); }
 
 .status-area { margin-left:auto; display:flex; align-items:center; gap:8px; font-size:var(--fs-sm); letter-spacing:.08em; color:var(--muted); }
@@ -221,9 +225,6 @@ body.ne-hand-mode .ne-gen-only { display:none !important; }
   display:flex;
   flex-direction:column;
   gap:9px;
-  background:var(--panel);
-  border:1px solid var(--border);
-  border-radius:var(--r);
   margin-bottom:8px;
   padding:10px 10px 10px 18px;
   transition:width .15s ease, padding .15s ease, border-color .15s ease;
@@ -321,7 +322,38 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 /* Placeholder reserving a popped-out cluster's spot so its siblings don't jump. */
 .de-param-cluster-placeholder { flex-shrink:0; visibility:hidden; pointer-events:none; }
 
-.cluster-title { font-size:var(--fs-xs); font-weight:600; color:var(--group-main); text-transform:uppercase; letter-spacing:.03em; }
+.cluster-title { font-size:12px; font-weight:600; color:color-mix(in srgb, var(--acc) 35%, #fff); text-transform:uppercase; letter-spacing:.09em; }
+/* Cards: framed panel with a coloured line along the top edge (--acc) */
+.ne-editing-toolbar .knob-cluster, .ne-section, .ne-sidebar-top, #dePolyRow, .de-md, .de-side, .tl-blocks {
+  position:relative; background:var(--panel); border:1px solid var(--border); border-radius:var(--r-card);
+}
+.ne-editing-toolbar .knob-cluster::before, .ne-section::before, .ne-sidebar-top::before, #dePolyRow::before, .de-md::before, .de-side::before, .tl-blocks::before {
+  content:''; position:absolute; top:0; left:0; right:0; height:3px; border-radius:var(--r-card) var(--r-card) 0 0;
+  background:linear-gradient(90deg,var(--acc),transparent 85%); pointer-events:none; z-index:2;
+}
+.ne-editing-toolbar .controls { gap:5px; align-items:stretch; }
+.ne-editing-toolbar .cluster-knobs { gap:1px; }
+.ne-editing-toolbar .ctrl { padding:3px 0; }
+.ne-editing-toolbar .ctrl-label { font-size:10.5px; letter-spacing:0; }
+.ne-editing-toolbar .knob-cluster { padding:5px 2px 5px; --ks:30px; }
+.ne-editing-toolbar .cluster-title { padding:0 3px; letter-spacing:.04em; white-space:nowrap; }
+/* one accent per group: the instrument colours of the rest of the app */
+#mainKnobCluster { --acc:#8E99A8; }
+.knob-cluster:has(#kickDensity) { --acc:hsl(var(--inst-kick-h), calc(var(--inst-kick-s) * 1%), 55%); }
+.knob-cluster:has(#snareDensity) { --acc:hsl(var(--inst-snare-h), calc(var(--inst-snare-s) * 1%), 55%); }
+.knob-cluster:has(#hihatDensity) { --acc:hsl(var(--inst-hihat-closed-h), calc(var(--inst-hihat-closed-s) * 1%), 55%); }
+.knob-cluster:has(#rideDensity) { --acc:hsl(var(--inst-ride-h), calc(var(--inst-ride-s) * 1%), 58%); }
+.knob-cluster:has(#tomsDensity) { --acc:hsl(var(--inst-tom-h), calc(var(--inst-tom-s) * 1%), 52%); }
+.knob-cluster:has(#cymbalsDensity) { --acc:hsl(var(--inst-cymbal-h), calc(var(--inst-cymbal-s) * 1%), 55%); }
+#customKnobCluster { --acc:hsl(var(--inst-custom-h), calc(var(--inst-custom-s) * 1%), 60%); }
+.ne-fill-cluster { --acc:var(--cyan); }
+.ne-sidebar-top { --acc:var(--info); }
+#neSelectedNotes { --acc:#E573A8; }
+.ne-section { --acc:#D9534F; }
+.ne-section ~ .ne-section { --acc:#4CAF50; }
+.ne-section ~ .ne-section ~ .ne-section { --acc:#9B7CF0; }
+.ne-section ~ .ne-section ~ .ne-section ~ .ne-section { --acc:#26A69A; }
+.tl-blocks { --acc:var(--info); }
 .group-lock-icon { display:inline-block; cursor:pointer; font-size:var(--fs-sm); margin-left:3px; transition:transform .08s; }
 .group-lock-icon:hover { filter:brightness(1.4); transform:scale(1.1); }
 .group-lock-icon:active { transform:translateY(1px) scale(.85); }
@@ -338,8 +370,8 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 }
 .group-lock-icon.dice-roll { animation:dice-roll .25s ease-out; }
 /* The Reroll panel's dice (Block, All) sit where a knob would, so they are as big as one. */
-.group-lock-icon.reroll-big { font-size:var(--fs-4xl); line-height:20px; margin:0; }
-#mainKnobCluster { align-self:flex-start; }   /* shorter than the knob clusters: top-align its title with theirs, not bottom-align */
+.group-lock-icon.reroll-big { font-size:22px; line-height:32px; margin:0; }
+#mainKnobCluster { align-self:stretch; }
 .pattern-mode-icon.mode-flash { animation:mode-flash .3s ease-out; }
 .pattern-mode-icon { display:inline-block; font-weight:700; font-size:var(--fs-xs); line-height:12px; color:var(--text); background:var(--bg); border:1px solid var(--border2); border-radius:3px; padding:0 3px; vertical-align:middle; }
 .pattern-mode-icon::after { content:'▾'; font-size:var(--fs-3xs); margin-left:2px; opacity:.7; }
@@ -361,8 +393,7 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .knob-cluster input:disabled { opacity:.35; cursor:not-allowed; }
 /* Fill and Fill Kick: a different kind of group than the instrument groups, so their titles carry another colour. */
 .ne-fill-cluster .cluster-title { color:var(--group-fill); }
-.ne-sidebar-heading { color:var(--title); }
-.ne-sidebar-heading { font-size:var(--fs-sm); font-weight:600; letter-spacing:.03em; text-transform:uppercase; }
+.ne-sidebar-heading { color:color-mix(in srgb, var(--acc) 35%, #fff); font-size:13px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
 .ne-fill-cluster.ne-ctl-locked .cluster-knobs { opacity:.45; cursor:not-allowed; }
 .ctrl.knob-disabled .knob-visual { opacity:.35; cursor:not-allowed; }
 /* Locked groups dim only the interactive elements — never the label or the lock
@@ -379,7 +410,7 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .cluster-knobs { display:flex; gap:3px; align-items:flex-start; }
 
 .ctrl {
-  background:var(--panel);
+  background:transparent;
   border:none !important;
   box-shadow:none !important;
   border-radius:var(--r);
@@ -392,21 +423,18 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
   text-align:center;
   position:relative;
 }
-.ctrl.active .knob-visual { border-color:var(--accent); }
-
-.ctrl-label { font-size:var(--fs-3xs); letter-spacing:.03em; color:var(--muted); width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.ctrl-label { font-size:var(--fs-3xs); letter-spacing:.02em; color:var(--muted); width:100%; white-space:nowrap; overflow:visible; }
 .ctrl-label .val { color:var(--value); font-size:var(--fs-value); font-weight:var(--fw-value); }
 .ctrl select {
   width:100%;
   font-size:var(--fs-md);
-  background:var(--bg);
-  border:1px solid var(--border2);
+  background-color:var(--well);
+  border:1px solid var(--border);
   color:var(--text);
-  padding:5px 4px;
-  border-radius:2px;
+  height:22px;
+  padding:0 4px;
+  border-radius:3px;
   cursor:pointer;
-  appearance:none;
-  -webkit-appearance:none;
   text-overflow:ellipsis;
   overflow:hidden;
   white-space:nowrap;
@@ -415,32 +443,32 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
    Genre "Straight", Snap "16th Triplet". */
 .ctrl.w-timesig { min-width:78px; }
 .timesig-row { display:flex; align-items:center; gap:2px; width:100%; }
-.ctrl .timesig-row select { width:auto; flex:1 1 0; min-width:0; padding:5px 2px; }
+.ctrl .timesig-row select { width:auto; flex:1 1 0; min-width:0; padding:0 2px; }
 .timesig-slash { color:var(--muted); font-size:var(--fs-md); flex:0 0 auto; }
 .ctrl.w-genre { min-width:84px; }
 .ctrl.w-snap { min-width:88px; }
 .ctrl.select-only { padding-top:14px; }
 
 .ctrl input[type="range"] { width:20px; height:20px; opacity:0; cursor:ns-resize; position:absolute; z-index:0; pointer-events:none; -webkit-appearance:none; appearance:none; touch-action:none; }
+/* Rotary knob: dark cap (::after), 270 degree value arc in the card accent (::before, --p = travel 0..1), white pointer. */
 .knob-visual {
-  width:24px;
-  height:24px;
+  width:var(--ks, 32px);
+  height:var(--ks, 32px);
+  flex:none;
   border-radius:50%;
-  background:radial-gradient(circle at 30% 30%, var(--raised), var(--bg));
-  border:2px solid var(--border2);
   position:relative;
   z-index:1;
-  display:flex;
-  justify-content:center;
-  align-items:center;
   cursor:ns-resize;
   touch-action:none;
-  transition:border-color .2s;
 }
-/* Knob driven by the instrument's XY pad (DE_FAMILY_PAD_AXIS in drum-engine-tab.js); cyan = engaged, as in .btn.primary. */
-.knob-visual.pad-linked { background:radial-gradient(circle at 30% 30%, var(--pad-link-dim), var(--bg)); border-color:var(--pad-link); }
+.knob-visual::before { content:''; position:absolute; inset:0; border-radius:50%; background:conic-gradient(from 225deg, var(--knob-arc, var(--acc)) 0 calc(var(--p,0) * 270deg), rgba(235,240,248,.16) calc(var(--p,0) * 270deg) 270deg, transparent 270deg); -webkit-mask:radial-gradient(closest-side,transparent 82%,#000 86% 97%,transparent 100%); mask:radial-gradient(closest-side,transparent 82%,#000 86% 97%,transparent 100%); }
+.knob-visual::after { content:''; position:absolute; inset:15%; border-radius:50%; background:radial-gradient(circle at 35% 28%,#3B404A,#1A1C21 74%); border:1px solid #0B0C0F; box-shadow:inset 0 1px 1px rgba(255,255,255,.07), 0 2px 4px rgba(0,0,0,.5); }
+.knob-visual:hover::before, .knob-visual.active::before, .ctrl.active .knob-visual::before { filter:brightness(1.4); }
+/* Knob driven by the instrument's XY pad (DE_FAMILY_PAD_AXIS in drum-engine-tab.js): blue arc and a blue cap. */
+.knob-visual.pad-linked { --knob-arc:var(--pad-link); }
+.knob-visual.pad-linked::after { background:radial-gradient(circle at 35% 28%, var(--pad-link-dim), #10151c 74%); border-color:var(--pad-link); }
 .knob-marker { position:absolute; top:0; left:0; width:100%; height:100%; transform-origin:center center; pointer-events:none; z-index:3; }
-.marker-dot { position:absolute; top:1px; left:50%; width:2px; height:8px; border-radius:1px; background:var(--value); transform:translateX(-50%); }
+.marker-dot { position:absolute; top:16%; left:calc(50% - 1px); width:2px; height:26%; border-radius:1px; background:#E8EAED; box-shadow:0 0 3px rgba(0,0,0,.6); }
 .knob-tick { display:none; }
 .knob-input {
   display:none;
@@ -459,7 +487,7 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
   outline:none;
   border-radius:2px;
 }
-.ctrl .val { color:var(--value); font-size:var(--fs-value); font-weight:var(--fw-value); display:block; margin-top:2px; cursor:pointer; text-align:center; min-width:30px; margin-left:auto; margin-right:auto; }
+.ctrl .val { color:color-mix(in srgb, var(--acc) 35%, #fff); font-size:var(--fs-value); font-weight:var(--fw-value); font-variant-numeric:tabular-nums; display:block; margin-top:2px; cursor:pointer; text-align:center; min-width:30px; margin-left:auto; margin-right:auto; }
 .ctrl select:focus, .ctrl input:focus { outline:1px solid var(--accent); border-color:var(--accent); }
 .custom-select-open { outline:1px solid var(--accent); border-color:var(--accent); } /* mirrors :focus above while the popup is open */
 
@@ -502,7 +530,8 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
   font-size:var(--fs-2xs);
   line-height:12px;
   padding:1px 3px;
-  color:var(--black-a70);
+  color:var(--white);
+  text-shadow:0 1px 2px rgba(0,0,0,.55);
   font-weight:700;
   text-transform:uppercase;
   white-space:nowrap;
@@ -567,7 +596,9 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
   height:36px;
   flex-shrink:0;
   transition:all .15s;
-  color:var(--on-accent);
+  color:var(--white);
+  text-shadow:0 1px 2px rgba(0,0,0,.55);
+  border:1px solid rgba(255,255,255,.28);
   touch-action:none;
 }
 .palette-item.active { box-shadow:0 0 0 2px var(--bg), 0 0 0 4px var(--select); }
@@ -685,7 +716,8 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
   text-align:center;
   font-size:var(--fs-sm);
   letter-spacing:.03em;
-  color:var(--on-accent);
+  color:var(--white);
+  text-shadow:0 1px 2px rgba(0,0,0,.55);
   font-weight:600;
   text-transform:uppercase;
   border:2px solid transparent;
@@ -712,14 +744,13 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
   font-weight:500;
   padding:8px 12px;
   border-radius:4px;
-  color:var(--on-accent);
+  color:var(--white);
   opacity:.9;
-  font-family:'SF Mono','Fira Code',Consolas,Menlo,'DejaVu Sans Mono',monospace;
 }
 .tl-clip.silence { background:transparent !important; border:2px dashed var(--border2); color:var(--muted); }
 
 /* Block overview under the clips: takes the panel's remaining height so the tab has no dead space. */
-.tl-blocks { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--border); border-radius:var(--r); overflow:hidden; }
+.tl-blocks { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
 .tl-blocks-head { display:flex; flex-direction:column; gap:4px; padding:6px 10px; border-bottom:1px solid var(--border); background:var(--panel); }
 .tl-blocks-title { font-size:var(--fs-xs); letter-spacing:.1em; text-transform:uppercase; color:var(--title); font-weight:600; }
 .tl-blocks-cols { display:flex; align-items:center; gap:10px; font-size:var(--fs-xs); letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
@@ -824,7 +855,7 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
    or a Fill dial row above its instrument picker): same gap, no dividing line. */
 .ne-sidebar .ne-ctl-group.ne-ctl-nosep:not(:last-child) { padding-bottom:0; border-bottom:none; }
 /* Framed sections of the sidebar, like the cards of the Drum Engine */
-.ne-section { display:flex; flex-direction:column; gap:9px; background:var(--panel); border:1px solid var(--border); border-radius:var(--r); padding:9px 10px 10px 18px; }
+.ne-section { display:flex; flex-direction:column; gap:9px; padding:9px 10px 10px 18px; }
 .ne-section > .ne-sidebar-heading { margin-bottom:1px; }
 /* The content of a card sits a little further in than its heading */
 .ne-section > :not(.ne-sidebar-heading), .ne-sidebar-top > :not(.ne-sidebar-heading) { margin-left:10px; }
@@ -844,19 +875,18 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 }
 .ne-ctl-label { font-size:var(--fs-2xs); letter-spacing:.1em; color:var(--muted); white-space:nowrap; }
 .ne-len-input { font-size:var(--fs-lg); background:var(--bg); border:1px solid var(--border2); color:var(--value); padding:4px 6px; border-radius:2px; width:52px; text-align:center; }
-select.ne-len-input { appearance:none; -webkit-appearance:none; } /* "Turnaround Every" reuses this class as a <select> — strip its native arrow to match Genre/Feel */
+select.ne-len-input { height:22px; padding:0 4px; } /* "Turnaround Every" reuses this class as a <select>: same height as Genre / Feel */
 .ne-len-input:focus { outline:1px solid var(--accent); border-color:var(--accent); }
 .ne-len-readonly { display:inline-block; background:transparent; border:1px solid transparent; color:var(--muted); cursor:default; }
 .ne-select {
   font-size:var(--fs-md);
-  background:var(--bg);
-  border:1px solid var(--border2);
+  background-color:var(--well);
+  border:1px solid var(--border);
   color:var(--text);
-  padding:5px 4px;
-  border-radius:2px;
+  height:22px;
+  padding:0 4px;
+  border-radius:3px;
   cursor:pointer;
-  appearance:none;
-  -webkit-appearance:none;
   text-overflow:ellipsis;
   overflow:hidden;
   white-space:nowrap;
@@ -1126,10 +1156,22 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .howto-section .howto-body { padding:0 2px 12px 18px; margin-top:0; }
 
 /* Top-level view tabs: swap which main panel is visible. */
+/* Tabs: no frame, only an amber underline on the active one. */
 .tab-bar { display:flex; justify-content:center; gap:6px; margin:2px 0 0; }
-.tab-btn { background:var(--panel); border:1px solid var(--border); color:var(--muted); font-size:var(--fs-sm); font-weight:600; letter-spacing:.08em; text-transform:uppercase; padding:5px 11px; border-radius:var(--r); cursor:pointer; }
-.tab-btn:hover { color:var(--text); border-color:var(--border2); }
-.tab-btn.active { color:var(--accent); border-color:var(--accent); background:var(--raised); }
+.tab-btn { background:transparent; border:0; border-bottom:2px solid transparent; color:var(--muted); font-family:var(--font-mono); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase; padding:5px 11px; cursor:pointer; }
+.tab-btn:hover { color:var(--white); }
+.tab-btn.active { color:color-mix(in srgb, var(--amber) 35%, #fff); border-bottom-color:var(--amber); }
+/* the instrument tabs of the transport row take the colour of their family */
+.de-param-tab-btn[data-family="kick"] { --amber:hsl(var(--inst-kick-h), calc(var(--inst-kick-s) * 1%), 58%); }
+.de-param-tab-btn[data-family="snare"] { --amber:hsl(var(--inst-snare-h), calc(var(--inst-snare-s) * 1%), 58%); }
+.de-param-tab-btn[data-family="hihat"] { --amber:hsl(var(--inst-hihat-closed-h), calc(var(--inst-hihat-closed-s) * 1%), 58%); }
+.de-param-tab-btn[data-family="tom"] { --amber:hsl(var(--inst-tom-h), calc(var(--inst-tom-s) * 1%), 52%); }
+.de-param-tab-btn[data-family="cymbal"] { --amber:hsl(var(--inst-cymbal-h), calc(var(--inst-cymbal-s) * 1%), 58%); }
+.de-param-tab-btn[data-family="ride"] { --amber:hsl(var(--inst-ride-h), calc(var(--inst-ride-s) * 1%), 62%); }
+.de-param-tab-btn[data-family="custom"] { --amber:hsl(var(--inst-custom-h), calc(var(--inst-custom-s) * 1%), 62%); }
+/* status-bar keys (Mute, ?) are flat buttons, not tabs */
+.status-area .tab-btn { font-family:var(--font-ui); letter-spacing:0; text-transform:none; border:0; border-radius:4px; color:#E3E6EB; }
+.status-area .tab-btn:hover { background:rgba(255,255,255,.10); }
 /* Hides the inactive panel; :not(.active) outranks the panels' own single-class rules regardless of order. */
 .tab-panel:not(.active) { display:none; }
 /* The active tab fills the remaining .app height. */
@@ -1156,7 +1198,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 /* display:flex makes .knob-cluster a content-sized flex item instead of a full-width block. */
 /* Left column (kit-wide settings), centered instrument column, right column (meter): three columns of .de-lower. */
 .drum-engine-panel { --de-col:760px; }
-#dePolyRow { display:flex; flex-direction:column; gap:14px; flex:0 0 auto; width:200px; margin-top:4px; padding:10px 12px 12px; background:var(--panel); border:1px solid var(--border); border-radius:var(--r); }
+#dePolyRow { display:flex; flex-direction:column; gap:14px; flex:0 0 auto; width:200px; margin-top:4px; padding:10px 12px 12px; --acc:var(--amber); }
 
 /* flex-shrink:0 only in this row: in the narrow #deParamPanels card a wide cluster would otherwise be squeezed below its content width and wrap. */
 .de-knob-groups-row > .knob-cluster { flex-shrink:0; }
@@ -1165,7 +1207,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .de-engine-select-wrap { display:flex; align-items:center; gap:8px; flex-shrink:0; }
 .de-engine-select-label { font-size:var(--fs-md); font-weight:600; color:var(--text-bright); white-space:nowrap; }
-.de-engine-select { min-width:64px; padding:5px 8px; } /* look comes from .ne-select, same as Genre / Feel */
+.de-engine-select { min-width:64px; padding:0 6px; } /* look comes from .ne-select, same as Genre / Feel */
 .de-engine-select option:disabled { color:var(--muted); }
 
 /* The scroll area fills the space left in .de-main, leaving the 10px panel gap between articulations and keyboard at any window size or UI scale. */
@@ -1199,12 +1241,23 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .de-instance-card-knobs { min-width:0; }
 /* Master-detail (deInstallMasterDetail): list of cards on the left, the selected card as one large editor. */
+/* Each family tab colours its editor card (line, headings); the knob arcs stay amber so that the blue pad-linked ones stand out. */
+.de-param-panel[data-family="kick"] { --acc:hsl(var(--inst-kick-h), calc(var(--inst-kick-s) * 1%), 55%); }
+.de-param-panel[data-family="snare"] { --acc:hsl(var(--inst-snare-h), calc(var(--inst-snare-s) * 1%), 55%); }
+.de-param-panel[data-family="hihat"] { --acc:hsl(var(--inst-hihat-closed-h), calc(var(--inst-hihat-closed-s) * 1%), 55%); }
+.de-param-panel[data-family="tom"] { --acc:hsl(var(--inst-tom-h), calc(var(--inst-tom-s) * 1%), 52%); }
+.de-param-panel[data-family="cymbal"] { --acc:hsl(var(--inst-cymbal-h), calc(var(--inst-cymbal-s) * 1%), 55%); }
+.de-param-panel[data-family="ride"] { --acc:hsl(var(--inst-ride-h), calc(var(--inst-ride-s) * 1%), 58%); }
+.de-param-panel[data-family="custom"] { --acc:hsl(var(--inst-custom-h), calc(var(--inst-custom-s) * 1%), 60%); }
+.de-md .knob-visual, .de-md .ctrl { --knob-arc:var(--amber); }
+.de-md .knob-visual.pad-linked { --knob-arc:var(--pad-link); }
+.de-md .ctrl .val { color:var(--value); }
 .de-md { --de-pad-size:240px; display:flex; flex-direction:column; gap:20px; align-items:stretch; flex:0 0 auto; width:var(--de-col); max-width:100%; margin:0 auto; }
 /* Selector bar above the editor: one column per numbered drum (heading + its articulations), or one row for single-instrument families. */
 .de-card-list { display:flex; flex-direction:row; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:6px 26px; padding:6px 12px; }
 .de-card-col { display:flex; flex-direction:column; align-items:stretch; gap:3px; }
 .de-card-col.flat { flex-direction:row; gap:6px; }
-.de-card-group { padding:0 4px 2px; font-size:var(--fs-sm); font-weight:600; letter-spacing:.03em; text-transform:uppercase; color:var(--label); white-space:nowrap; }
+.de-card-group { padding:0 4px 2px; font-size:var(--fs-sm); font-weight:600; letter-spacing:.03em; text-transform:uppercase; color:color-mix(in srgb, var(--acc) 35%, #fff); white-space:nowrap; }
 .de-card-item { flex:0 0 auto; display:flex; align-items:center; gap:10px; height:30px; padding:0 12px; background:transparent; border:1px solid transparent; border-radius:var(--r); color:var(--text); font:inherit; font-size:var(--fs-lg); text-align:left; white-space:nowrap; cursor:pointer; }
 .de-card-item:hover:not(.selected) { border-color:var(--border2); color:var(--text-bright); }
 .de-card-item.selected { border-color:var(--accent); background:var(--accent-dim); color:var(--text-bright); }
@@ -1217,7 +1270,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-md .de-instance-card-title-row { grid-area:title; justify-self:center; justify-content:center; gap:14px; }
 .de-md .de-instance-card-ctrls { grid-area:ctrls; display:flex; align-items:flex-end; gap:24px; position:relative; }
 .de-md .de-instance-card-vol { flex-direction:column; }
-.de-md .de-instance-card-vol::before { content:'Volume'; font-size:var(--fs-xs); font-weight:600; color:var(--label); text-transform:uppercase; letter-spacing:.03em; margin-bottom:2px; } /* heading like Circuit / Output / Pitch */
+.de-md .de-instance-card-vol::before { content:'Volume'; font-size:var(--fs-xs); font-weight:600; color:color-mix(in srgb, var(--acc) 35%, #fff); text-transform:uppercase; letter-spacing:.03em; margin-bottom:2px; } /* heading like Circuit / Output / Pitch */
 .de-md .de-instance-card-pad-zoom { grid-area:pad; justify-self:center; margin:0; display:grid; grid-template-columns:22px auto 22px; grid-template-areas:"y pad ." ". x ."; align-items:stretch; } /* equal side columns: the pad itself is centered, the Y legend sits in the left one */
 .de-md .de-instance-card-pad-zoom > .de-kick-pad { grid-area:pad; }
 .de-md .de-instance-card-pad-zoom .de-kick-pad { width:var(--de-pad-size); height:var(--de-pad-size); }
@@ -1248,7 +1301,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
    below could overflow under the keyboard. */
 .de-main { flex:1; min-width:0; min-height:0; height:100%; display:flex; flex-direction:column; gap:10px; }
 /* .de-side carries the output meter and its read-only peak value; it sits next to .de-main so its top aligns with the articulations. */
-.de-side { margin-top:4px; width:70px; flex-shrink:0; display:flex; flex-direction:column; align-items:center; gap:8px; background:var(--panel); border:1px solid var(--border); border-radius:var(--r); padding:10px 6px 12px; }
+.de-side { margin-top:4px; width:70px; flex-shrink:0; display:flex; flex-direction:column; align-items:center; gap:8px; padding:10px 6px 12px; --acc:var(--green); }
 /* Read-only peak value above the meter; text, color and visibility are driven by the meter itself (readoutEl in db-meter.js). */
 .de-peak-row { height:14px; display:flex; align-items:flex-end; justify-content:center; }
 .de-peak-readout { font-size:var(--fs-sm); line-height:1; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap; display:none; }
@@ -1282,7 +1335,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
   align-items:flex-end;
   justify-content:center;
   padding-bottom:4px;
-  font-size:var(--fs-3xs);
+  font-size:9.5px;
   letter-spacing:.02em;
   color:var(--bg);
   text-align:center;
@@ -1367,7 +1420,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .subgroup-vertical-stack { display:flex !important; flex-direction:column !important; align-items:flex-start !important; justify-content:flex-end !important; }
 
 /* Both labels use the same base class for Font/Color */
-.knob-cluster.de-cluster .cluster-title { color:var(--label) !important; font-size:var(--fs-2xs) !important; margin-bottom:2px !important; flex-shrink:0 !important; }
+.knob-cluster.de-cluster .cluster-title { color:color-mix(in srgb, var(--acc) 35%, #fff) !important; font-size:var(--fs-2xs) !important; margin-bottom:2px !important; flex-shrink:0 !important; }
 
 /* Mixer tab. .mixer-panel gives the tab the same panel chrome as the other tabs. */
 .mixer-panel { background:var(--panel); border:1px solid var(--border); border-radius:var(--r); padding:10px 12px; display:flex; flex-direction:column; flex:1 1 0; min-height:0; }
@@ -1440,14 +1493,15 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .knob-wrap { display:flex; flex-direction:column; align-items:center; gap:2px; }
 
-.knob { width:20px; height:20px; border-radius:50%; background:radial-gradient(circle at 30% 30%, var(--raised), var(--bg)); border:2px solid var(--border2); position:relative; cursor:ns-resize; touch-action:none; }
+.strip .knob-visual { --ks:24px; }
+.strip.is-master { --acc:var(--red); }
+.strip.is-bus { --acc:var(--bus); }
+.strip.is-kit { --acc:#8E99A8; }
+.strip { --acc:var(--strip-color, var(--amber)); }
+.mixer-rack > .strip { border-left:1px solid var(--border); border-right:1px solid var(--border); border-bottom:1px solid var(--border); border-radius:var(--r-card); }
 
-.knob:hover, .knob:active { border-color:var(--accent); }
-
-.knob-label { font-size:var(--fs-3xs); color:var(--muted); letter-spacing:.03em; font-family:'Inter','SF Pro Text',-apple-system,system-ui,sans-serif; }
-.knob-value { font-size:var(--fs-value); font-weight:var(--fw-value); color:var(--value); min-width:26px; text-align:center; white-space:nowrap; line-height:1.1; }
-
-.knob-visual.active { border-color:var(--accent); }
+.knob-label { font-size:var(--fs-3xs); color:var(--muted); letter-spacing:.02em; }
+.knob-value { font-size:var(--fs-value); font-weight:var(--fw-value); color:color-mix(in srgb, var(--acc) 35%, #fff); min-width:26px; text-align:center; white-space:nowrap; line-height:1.1; }
 
 .knob-tooltip {
   position:fixed;
@@ -1597,7 +1651,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
   font-size:var(--fs-xs);
   text-align:center;
   font-weight:700;
-  color:var(--label);
+  color:color-mix(in srgb, var(--acc) 35%, #fff);
   font-family:'Inter','SF Pro Text',-apple-system,system-ui,sans-serif;
   letter-spacing:.03em;
   text-transform:uppercase;
@@ -1697,5 +1751,5 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .hotkeys-panel-close { width:18px; height:18px; line-height:15px; padding:0; border-radius:4px; border:1px solid var(--border2); background:var(--raised); color:var(--muted); font-size:var(--fs-lg); cursor:pointer; }
 .hotkeys-panel-close:hover { color:var(--white); border-color:var(--red); background:var(--red-a15); }
 
-#dePreviewAccent { align-self:center; }
-#dePreviewAccent.active { color:var(--green); border-color:var(--green); }
+#dePreviewAccent { align-self:center; white-space:nowrap; font-family:var(--font-ui); font-size:12px; letter-spacing:0; text-transform:none; border:1px solid var(--border); border-radius:4px; padding:4px 8px; }
+#dePreviewAccent.active { color:#E4FFC8; border-color:var(--green); }

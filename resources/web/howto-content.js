@@ -264,16 +264,16 @@ async function howtoBuildHtml() {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DrumGroover — How To</title>
 <style>
-  body { background:#0f172a; color:#e2e8f0; font:14px/1.6 Inter,'SF Pro Text',-apple-system,system-ui,sans-serif; margin:0; padding:32px 20px; }
+  body { background:#1B1B1F; color:#E6E6E6; font:14px/1.6 Inter,'SF Pro Text',-apple-system,system-ui,sans-serif; margin:0; padding:32px 20px; }
   main { max-width:860px; margin:0 auto; }
   img.logo { display:block; height:56px; width:auto; margin:0 auto 28px; }
-  .credits { text-align:center; font-size:12px; line-height:1.5; color:#94a3b8; margin:-14px 0 24px; }
-  .credits a { color:#fdd04d; }
+  .credits { text-align:center; font-size:12px; line-height:1.5; color:#9BA1AB; margin:-14px 0 24px; }
+  .credits a { color:#FFD756; }
   .credits .howto-warn { color:#f59e0b; font-weight:600; margin-top:4px; }
   h1 { display:none; font-size:22px; margin:0 0 16px; }
-  h2 { font-size:15px; letter-spacing:.06em; text-transform:uppercase; color:#fdd04d; border-bottom:1px solid #475569; padding:24px 0 8px; margin:0 0 10px; }
-  .body { color:#cbd5e1; }
-  .body b { color:#f8fafc; }
+  h2 { font-size:15px; letter-spacing:.06em; text-transform:uppercase; color:#FFD756; border-bottom:1px solid #4A4E56; padding:24px 0 8px; margin:0 0 10px; }
+  .body { color:#D0D5DB; }
+  .body b { color:#FFFFFF; }
   @media print {
     body { background:#fff; color:#111; padding:0; }
     img.logo { display:none; }
