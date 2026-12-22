@@ -201,9 +201,13 @@ public:
   // The last SD calibration, if it has an orbit (any thread): the neighbour of the next one.
   struct LastOrbit { std::mutex m; std::shared_ptr<const n909::SheetPhase> p; };
   static LastOrbit& LastSdOrbit() { static LastOrbit l; return l; }
+  // SD: from this tune position on (0.55) the two oscillators do not lock (orbits end at about 0.54): the calibration only fits the ramps, a short run is enough.
+  static constexpr int kSdNoOrbitQ = 140;
+  static constexpr double kSdNoOrbitSeconds = 0.07;
+  static bool SdNoOrbit(uint64_t ownParams) { return (static_cast<int>(ownParams & 0xFFull) ^ kPotNominalQ909) >= kSdNoOrbitQ; }
   bool CalibrateSheet(int which, uint64_t ownParams, n909::SheetPhase& sp)
   {
-    if (which == 1 && ownParams != 0 && NeighbourCalibration909())
+    if (which == 1 && ownParams != 0 && !SdNoOrbit(ownParams) && NeighbourCalibration909())
     {
       std::shared_ptr<const n909::SheetPhase> nb; { LastOrbit& l = LastSdOrbit(); std::lock_guard<std::mutex> lock(l.m); nb = l.p; }
       if (nb && nb->orbit && nb->NL > 0 && CalibrateSheetRun(which, ownParams, sp, nb.get()) && sp.orbit) return true;   // else: from the nominal idle state as the cache does
@@ -216,14 +220,14 @@ public:
     sp = n909::SheetPhase();
     n909::PartNet& net = *net_; const Voice909 sv = VoiceOfSheet(which); if (!SetPots(sv, ownParams)) return false;
     if (!net.restore(nominal_)) return false;   // the calibration run starts from the nominal idle state with the pots of its key set (no settle run of its own: the run is 0.3 s long and its first 10 ms are skipped)
-    if (!sp.setup(net, SheetPairs(which))) return false; sp.wantOrbit = (which == 1) && std::getenv("DGG_PART_NOORBIT") == nullptr;   // SD: the two oscillators are coupled and locked (22:15): orbit mode
+    if (!sp.setup(net, SheetPairs(which))) return false; const bool noOrbit = which == 1 && SdNoOrbit(ownParams); sp.wantOrbit = which == 1 && !noOrbit && std::getenv("DGG_PART_NOORBIT") == nullptr;   // SD: the two oscillators are coupled and locked (22:15): orbit mode
     for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VTRIG_") + t, 0.0);
     net.setSourceDc("Vnz", 7.5); for (const char* t : {"BD", "SD", "LT", "MT", "HT", "HC", "RM"}) net.setSourceDc(std::string("VACCENT_") + t, 2.4);
     for (size_t i = 0; i < net.blocks.size(); ++i) { net.blocks[i]->passive = static_cast<int>(i) != sp.block; net.blocks[i]->frozenIdle = net.blocks[i]->passive; for (bool* f : {&net.blocks[i]->fineEvents}) *f = false; }
     net.freezeIdle = true; net.fineEventDt = 0.0; net.fixedDt = dt_ * (std::getenv("DGG_PART_PHASEDT") ? std::atof(std::getenv("DGG_PART_PHASEDT")) : 0.1); net.eventHMax = 3e-6; net.statR = 1.0; net.qaRtol = 1e-3; net.qaAtol = 1e-4; net.qaHmax = 1e-4; net.maxIt = 2;   // DGG_PART_PHASEDT: factor on the base step of the calibration run (edges)
     net.quietUntil = 1e3; const double qh = net.quietH; net.quietH = kPhaseSample; net.clearProbes(); net.recordFrom = 1e9;
     sp.rt.clear(); sp.rx.clear(); const int blk = sp.block; const double tSkip = 0.01;
-    double runSeconds = CalSeconds(which);
+    double runSeconds = noOrbit ? kSdNoOrbitSeconds : CalSeconds(which);
     if (nb && nb->block == sp.block && nb->nU == sp.nU && net.setBlockX(sp.block, std::vector<double>(nb->ox.begin(), nb->ox.begin() + nb->nU))) { sp.hintTL = nb->TL; runSeconds = 0.012 + 1.5 * nb->TL; }
     net.afterWindow = [&](double t) { if (t < tSkip) return; sp.rt.push_back(t); const auto& xv = net.blocks[static_cast<size_t>(blk)]->net.x; sp.rx.insert(sp.rx.end(), xv.begin(), xv.end()); };
     net.calLadder = CalLadder(which); const bool ok = net.run(runSeconds); net.afterWindow = nullptr; net.calLadder = 0.0; net.quietUntil = -1.0; net.quietH = qh; net.freezeIdle = false; net.fixedDt = dt_;

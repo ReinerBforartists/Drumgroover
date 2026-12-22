@@ -147,17 +147,17 @@ class Net {
   struct State { std::vector<double> x, q1, q2, tdx, tdq1, tdq2, iq; int stepIndex = 0; double hPrev = 0; };
   State saveState() const { State st; st.x = x; st.q1 = q1; st.q2 = q2; st.iq = iq; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; return st; }
   void saveStateInto(State& st) const { st.x = x; st.q1 = q1; st.q2 = q2; st.iq = iq; if (tanOn) { st.tdx = tdx; st.tdq1 = tdq1; st.tdq2 = tdq2; } st.stepIndex = stepIndex; st.hPrev = hPrev; }   // same as saveState() without reallocating the vectors of st
-  bool restoreState(const State& st) { linBDirty = true; if (st.x.size() != x.size() || st.q1.size() != q1.size() || st.q2.size() != q2.size()) return false; x = st.x; xprev1 = x; q1 = st.q1; q2 = st.q2; iq = st.iq; trapStep = false;if (tanOn && !st.tdx.empty()) { tdx = st.tdx; tdq1 = st.tdq1; tdq2 = st.tdq2; } stepIndex = st.stepIndex; hPrev = st.hPrev; dcMode = false; srcScale = 1.0; rampT = 0.0; gminExtra = 0.0; opGain = 1.0; vdState.clear();
+  bool restoreState(const State& st) { linBDirty = true; paValid = false; if (st.x.size() != x.size() || st.q1.size() != q1.size() || st.q2.size() != q2.size()) return false; x = st.x; xprev1 = x; q1 = st.q1; q2 = st.q2; iq = st.iq; trapStep = false;if (tanOn && !st.tdx.empty()) { tdx = st.tdx; tdq1 = st.tdq1; tdq2 = st.tdq2; } stepIndex = st.stepIndex; hPrev = st.hPrev; dcMode = false; srcScale = 1.0; rampT = 0.0; gminExtra = 0.0; opGain = 1.0; vdState.clear();
     for (Rec& r : recDio) r.valid = false; for (Rec& r : recBjt) r.valid = false; for (Rec& r : recOp) r.valid = false; for (Rec& r : recInv) r.valid = false; for (Rec& r : recCmp) r.valid = false; for (Rec& r : recOta) r.valid = false;   // bypass records and diode limiting memory belong to the run before: the restored state starts a run of its own
     patDirty = true; luValid = false; linAValid = false; luAge = 0;   // the pivot order and the factorisation of the run before is not reused (Jacobian reuse / chord)
     for (Diode& d : dio) d.vdLast = 0.0; return true; }
   struct PotLeg { int res = 0; std::string pot; bool second = false; double rt = 0, ex = 1, g0 = 0; };   // g0: conductance of the deck (nominal position)
   std::vector<PotLeg> potLegs;
   // Position (0..1) of a circuit pot named like the deck parameter without 'vr_' (VR2_bd, VR10_lt ...): sets the resistance of its legs (the netlist keeps the structure; only the conductances change). False: no such pot.
-  void resetPots() { linAValid = false; luValid = false; for (const PotLeg& pl : potLegs) res[pl.res].g = pl.g0; }   // all pots at the nominal position of the deck, bit-exact
+  void resetPots() { paValid = false; linAValid = false; luValid = false; for (const PotLeg& pl : potLegs) res[pl.res].g = pl.g0; }   // all pots at the nominal position of the deck, bit-exact
   bool setPot(const std::string& name, double pos)
   {
-    bool found = false; linAValid = false; luValid = false; const double p = std::max(pos, 0.001);
+    bool found = false; paValid = false; linAValid = false; luValid = false; const double p = std::max(pos, 0.001);
     for (const PotLeg& pl : potLegs) if (pl.pot == name) { const double pe = std::pow(p, pl.ex); res[pl.res].g = 1.0 / (pl.second ? pl.rt * (1.0 - pe) + 1e-3 : pl.rt * pe); found = true; }
     return found;
   }
@@ -188,6 +188,7 @@ class Net {
   struct Rec { RecVec a, b; struct Chg { int a, b, slot; double q0, c0, v0; int iaa = -1, ibb = -1, iab = -1, iba = -1, ra = -1, rb = -1; };  /* iaa..iba: matrix indices of the four conductance entries, ra / rb: right-hand-side rows (-1: ground node); set by fillChg */ std::vector<Chg> c; double v[8] = {0}; int nv = 0; bool valid = false; };
   double bypassTol = 0.0; long long nBypassed = 0, nEvaluated = 0; bool compactRec = false, recOnly = false, replayOrder = std::getenv("N909_REPLAYORDER") != nullptr;   // recOnly: a device evaluation only records its stamp, the replay writes it (same summation order for evaluated and replayed devices; needed by the partial refactorisation)
   // partial refactorisation (needs bypassTol > 0): the columns of A that a re-evaluated device changed are marked; only the LU columns that depend on a marked column (their own or one in their U pattern) are recomputed
+  bool persistA = true, pMode = false, paValid = false; int paAge = 0, paMaxAge = 32; double paKey[7] = {0, 0, 0, 0, 0, 0, 0}; std::vector<double> paRs;
   std::vector<double> Alast; bool partialLU = false; std::vector<char> colDirty, dirtyK; long nPartialLU = 0, nColsRefactored = 0, nColsTotal = 0;
   // ---- pre-stamped linear part (off by default): Gmin, resistors and the capacitor companion models are stamped once per step coefficients (matrix) and once per Newton solve (right-hand side, charge history); every iteration copies them
   bool prestamp = false, linAValid = false, linBDirty = true; double linKey[6] = {0, 0, 0, 0, 0, 0}; std::vector<int> linAIdx, linBIdx, slotOf; std::vector<double> linAVal, linBVal; Rec* linRec = nullptr; Rec linTmp; long nPrestampBuilds = 0, nPrestampCopies = 0;
@@ -229,6 +230,12 @@ class Net {
     if (c.iaa >= 0) A[(size_t)c.iaa] += g; if (c.ibb >= 0) A[(size_t)c.ibb] += g; if (c.iab >= 0) A[(size_t)c.iab] += -g; if (c.iba >= 0) A[(size_t)c.iba] += -g;
     if (c.ra >= 0) B[(size_t)c.ra] += -ieq; if (c.rb >= 0) B[(size_t)c.rb] += ieq;
     qNow[c.slot] = q0; if (tanOn) recordSlot(c.slot, c.a, c.b, c0);
+  }
+  void chargeFastB(const Rec::Chg& c, double q0, double c0, double v0) {   // chargeFast without the conductance entries of the matrix (persistent matrix)
+    const double a0 = cA0, a1 = cA1, a2 = cA2;
+    double ieq = (a0 * (q0 - c0 * v0) + a1 * q1[c.slot] + a2 * q2[c.slot]) / dt; if (trapStep) ieq -= iq[(size_t)c.slot];
+    if (c.ra >= 0) B[(size_t)c.ra] += -ieq; if (c.rb >= 0) B[(size_t)c.rb] += ieq;
+    qNow[c.slot] = q0;
   }
   void recordSlot(int slot, int a, int b, double c0) { if ((int)cNow.size() <= slot) { cNow.resize((size_t)slot + 1, 0.0); slotA.resize((size_t)slot + 1, 0); slotB.resize((size_t)slot + 1, 0); } cNow[(size_t)slot] = c0; slotA[(size_t)slot] = a; slotB[(size_t)slot] = b; }
   void chargeStamp(int a, int b, int slot, double q0, double c0) {
@@ -367,15 +374,16 @@ class Net {
     if (bypassTol > 0.0 && !dcMode && gminExtra == 0.0 && opGain == 1.0 && r.valid && r.nv == n) {
       bool ok = true; for (int k = 0; k < n; ++k) if (std::fabs(V(nd[k]) - r.v[k]) >= bypassTol) { ok = false; break; }
       if (ok) {
-        for (const auto& e : r.a) A[(size_t)e.first] += e.second;
+        if (!pMode) for (const auto& e : r.a) A[(size_t)e.first] += e.second;
         for (const auto& e : r.b) B[(size_t)e.first] += e.second;
-        for (const auto& c : r.c) { const double vn = V(c.a) - V(c.b); chargeFast(c, c.q0 + c.c0 * (vn - c.v0), c.c0, vn); }
+        for (const auto& c : r.c) { const double vn = V(c.a) - V(c.b); if (pMode) chargeFastB(c, c.q0 + c.c0 * (vn - c.v0), c.c0, vn); else chargeFast(c, c.q0 + c.c0 * (vn - c.v0), c.c0, vn); }
 #ifdef N909_PROFILE
         pe.kind = 1;
 #endif
         ++nBypassed; return;
       }
     }
+    if (pMode && r.valid) { for (const auto& e : r.a) A[(size_t)e.first] -= e.second; for (const auto& c : r.c) { const double g = cA0 * c.c0 / dt; if (c.iaa >= 0) A[(size_t)c.iaa] -= g; if (c.ibb >= 0) A[(size_t)c.ibb] -= g; if (c.iab >= 0) A[(size_t)c.iab] -= -g; if (c.iba >= 0) A[(size_t)c.iba] -= -g; } }
     ++nEvaluated; r.a.clear(); r.b.clear(); r.c.clear(); recOnly = partialLU || replayOrder; curRec = &r; stamp(); curRec = nullptr; recOnly = false;
     if (partialLU) { if ((int)colDirty.size() != nUnk) colDirty.assign(nUnk, 0); for (const auto& e : r.a) colDirty[(size_t)(e.first % nUnk)] = 1; for (const auto& c : r.c) { if (c.a > 0) colDirty[(size_t)(c.a - 1)] = 1; if (c.b > 0) colDirty[(size_t)(c.b - 1)] = 1; } }   // the charge elements of the device (conductance a0 c / dt of its junction capacitances) are stamped outside the recorded list
     if (compactRec) {   // entries of the same matrix / right-hand-side position are summed once (a replay then writes every position once; the sum differs from the sequential adds only in rounding)
@@ -399,10 +407,14 @@ class Net {
 #ifdef N909_PROFILE
     const auto tpA0 = std::chrono::steady_clock::now();
 #endif
-    if (A.size() != (size_t)nUnk * nUnk || touched.size() != A.size()) A.assign((size_t)nUnk * nUnk, 0.0); else for (int idx : touchedList) A[idx] = 0.0;
+    const bool paOk = persistA && bypassTol > 0.0 && !dcMode && gminExtra == 0.0 && opGain == 1.0 && !prestamp && !partialLU && !replayOrder && !tanOn && !hasDynRes();
+    const double pk[7] = {dt, hPrev, (double)(stepIndex == 0), (double)varStepBdf2, (double)trapStep, (double)nUnk, bypassTol};
+    pMode = paOk && paValid && paAge < paMaxAge && A.size() == (size_t)nUnk * nUnk && touched.size() == A.size() && li.asz == A.size() && li.nres == res.size() && li.ncap == cap.size() && paRs.size() == vs.size() && std::memcmp(pk, paKey, sizeof(pk)) == 0;
+    if (!pMode) { if (A.size() != (size_t)nUnk * nUnk || touched.size() != A.size()) A.assign((size_t)nUnk * nUnk, 0.0); else for (int idx : touchedList) A[idx] = 0.0; }
     B.assign(nUnk, 0.0); qNow.assign(nq, 0.0);
     int nn = nNodes - 1;
     bool usedLin = false;
+    if (pMode) { for (size_t k = 0; k < cap.size(); ++k) { const Cap& cp = cap[k]; const double vNow = V(cp.a) - V(cp.b); chargeFastB(li.c[k], cp.c * vNow, cp.c, vNow); } usedLin = true; }
     if (prestamp && !trapStep && !dcMode && !hasDynRes()) {
       const double key[6] = {dt, hPrev, (double)(stepIndex == 0), (double)(varStepBdf2 && hPrev > 0), gminExtra, (double)A.size()};
       if (!linAValid || linBDirty || std::memcmp(key, linKey, sizeof(key)) != 0) {
@@ -502,9 +514,11 @@ class Net {
     for (auto& v : isrc) { const double val = v.f ? v.f(tNow) : v.dc * (dcMode ? srcScale : 1.0); rhs(v.p, -val); rhs(v.n, val); }
     for (auto& v : vs) {
       int br = nn + v.br; double val = v.f ? v.f(tNow) : v.dc * (rampT > 0 ? std::min(1.0, tNow / rampT) : srcScale);
+      if (pMode) { if (v.thv) { const size_t kk = (size_t)(&v - &vs[0]); if (v.rs != paRs[kk]) { A[(size_t)br * nUnk + br] -= (v.rs - paRs[kk]); paRs[kk] = v.rs; } } } else {
       if (v.p > 0) { touch((size_t)(v.p - 1) * nUnk + br); touch((size_t)br * nUnk + (v.p - 1)); A[(size_t)(v.p - 1) * nUnk + br] += 1; A[(size_t)br * nUnk + (v.p - 1)] += 1; }
       if (v.n > 0) { touch((size_t)(v.n - 1) * nUnk + br); touch((size_t)br * nUnk + (v.n - 1)); A[(size_t)(v.n - 1) * nUnk + br] -= 1; A[(size_t)br * nUnk + (v.n - 1)] -= 1; }
       if (v.thv) { touch((size_t)br * nUnk + br); A[(size_t)br * nUnk + br] -= v.rs; }
+      }
       B[br] += val;
     }
 #ifdef N909_PROFILE
@@ -538,6 +552,8 @@ class Net {
     asmEvaluated = nEvaluated - evalBefore; asmDyn = false; for (const auto& r : res) if (r.dyn || !r.pw.empty()) { asmDyn = true; break; }
     asmKey[0] = dt; asmKey[1] = hPrev; asmKey[2] = (double)(stepIndex == 0) + 2.0 * (double)dcMode; asmKey[3] = gminExtra + 1e3 * (rampT > 0 ? 1.0 : 0.0);
     coefHold = false;
+    if (paOk) { if (pMode) { ++paAge; } else { std::memcpy(paKey, pk, sizeof(pk)); paRs.assign(vs.size(), 0.0); for (size_t k = 0; k < vs.size(); ++k) paRs[k] = vs[k].rs; paValid = true; paAge = 0; } } else paValid = false;
+    pMode = false;
 #ifdef N909_PROFILE
     lap(profOther);
 #endif

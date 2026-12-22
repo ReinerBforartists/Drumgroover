@@ -3625,7 +3625,7 @@ void Enqueue909Preview(const dgg::SetKey909& key)
     gPreview909Req.fetch_add(1, std::memory_order_release); gPreview909Seq.fetch_add(1, std::memory_order_release);
     DggAppLog("909 preview " + dgg::SetBaseName909(key) + ": level move, derived from the rendered sample (no render)");
     return;
-  } stops (BakeScope below)
+  }
   const unsigned abortGen = dgg::BakeAbortCounter().load();
   const unsigned warmGen = gPreview909Warm.fetch_add(1, std::memory_order_relaxed) + 1;   // the tune grid jobs that run for an earlier preview stop
   const auto requestedAt = std::chrono::steady_clock::now();
