@@ -868,11 +868,11 @@ bool Preview909Key(dgg::Voice909 voice, uint64_t params, double hostRate, dgg::S
 void Apply909KnobReference(const dgg::SetKey909& key);   // defined with the other bake queues below
 void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
 int gPendingBakeTarget909 = 0;   // variants per set, as at the release
-// Snare and bass drum: the sample put together from the reference hits follows the knob at once (called with every knob edit, so a hit right after it finds the sample instead of being computed live on the
-// audio thread); the other voices render their preview sample once the knob rests (ServiceKnobPreview909).
+// Circuit voices: the sample put together from the reference hits follows the knob at once (called with every knob edit, so a hit right after it finds the sample instead of being computed live on the
+// audio thread); while a library is not ready the voice renders its preview sample once the knob rests (ServiceKnobPreview909).
 void Apply909DirtyReference(double hostRate)
 {
-  for (const dgg::Voice909 voice : { dgg::Voice909::Sd, dgg::Voice909::Bd })
+  for (const dgg::Voice909 voice : dgg::KnobReference909::kVoices)
   {
     const int v = static_cast<int>(voice);
     dgg::SetKey909 k;
@@ -3133,7 +3133,7 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
     {
       if (pool.Voices().empty()) return;
       const dgg::CachedVoice909& v0 = pool.Voices()[0];
-      // Snare and bass drum: until the circuit render of the final state is in the cache, its hits play the sample composed from the reference hits (the release can come before OnIdle has composed it).
+      // Circuit voices: until the circuit render of the final state is in the cache, its hits play the sample composed from the reference hits (the release can come before OnIdle has composed it).
       dgg::SetKey909 k;
       if (v0.Params() != 0 && Preview909Key(v0.voice(), v0.Params(), GetSampleRate(), k)) Apply909KnobReference(k);
       Release909Preview(v0.voice());
@@ -3252,7 +3252,7 @@ void DrumGroover::HandleClearCache(const nlohmann::json& payload)
     std::error_code ec;
     std::filesystem::remove(dir / "default.index", ec);
     dgg::KnobReference909::Instance().Clear();
-    for (const dgg::Voice909 voice : { dgg::Voice909::Sd, dgg::Voice909::Bd })
+    for (const dgg::Voice909 voice : dgg::KnobReference909::kVoices)
       std::filesystem::remove(Knob909ReferencePath(voice, static_cast<int>(std::lround(GetSampleRate()))), ec);
     ApplyFactoryDefaults();
 
@@ -3652,7 +3652,7 @@ struct Preview909Sink : dgg::ProgressSink909
     partial->PushRun(run, k0, y, n);
   }
 };
-// Snare and bass drum: the preview sample of a pot state that has none yet, put together from the reference hits of the circuit (909KnobReference.h). Nothing happens while the library is not ready.
+// Circuit voices: the preview sample of a pot state that has none yet, put together from the reference hits of the circuit (909KnobReference.h). Nothing happens while the library is not ready.
 void Apply909KnobReference(const dgg::SetKey909& key)
 {
   if (!dgg::KnobReference909::Covers(key.voice) || key.noise != dgg::NoisePath909::Reference5us) return;
@@ -3675,8 +3675,8 @@ void Enqueue909Preview(const dgg::SetKey909& key)
   dgg::AccentRun909 runs[2];
   const int nRuns = dgg::AccentRuns909(key.voice, key.accentCode, runs);
   if (nRuns == 0) return;
-  // A voice with its reference hits ready needs no preview render: the sample composed from them is the sound of this pot state. The render below serves the voices without reference hits (toms, hand clap)
-  // and snare / bass drum while their library is not ready.
+  // A voice with its reference hits ready needs no preview render: the sample composed from them is the sound of this pot state. The render below serves a voice
+  // whose library is not ready.
   if (key.noise == dgg::NoisePath909::Reference5us && dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz)) { Apply909KnobReference(key); return; }
   const int v = static_cast<int>(key.voice);
   {
@@ -3748,7 +3748,7 @@ void Enqueue909FactoryDefaults(double sr, int target, uint64_t cancelGen)
   const int rate = static_cast<int>(std::lround(sr));
   Enqueue909Sets(dgg::FactoryDefaultKeys909(rate), target, /*loadIfComplete=*/true, cancelGen);
   if (dgg::VariantPoolBaker808::Instance().CancelGeneration() != cancelGen) return;
-  // The reference hits of knob editing (snare, bass drum): rendered once per sample rate behind the cache bake, stored next to the cache sets.
+  // The reference hits of knob editing: rendered once per sample rate behind the cache bake, stored next to the cache sets.
   dgg::KnobReference909::Instance().Start(rate, [rate](dgg::Voice909 v) { return Knob909ReferencePath(v, rate); }, []() { return dgg::VariantPoolBaker808::Instance().IsIdle(); }, [](const std::string& m) { DggAppLog(m); });
 }
 
@@ -4156,7 +4156,7 @@ void DrumGroover::DrainCacheMisses()
   {
     DGG_Log("CacheMiss909: " + dgg::SetBaseName909(miss909));
     if (DragActive909()) { Enqueue909Preview(miss909); continue; }   // a knob is being moved: the one temporary sample of the voice (memory only), replaced by the next pot state
-    if (miss909.params != 0) Apply909KnobReference(miss909);   // snare and bass drum: what the hits play while the set below is rendered
+    if (miss909.params != 0) Apply909KnobReference(miss909);   // what the hits play while the set below is rendered
     if (BakePending909(miss909.voice, miss909.params)) continue;   // just released: queued when the knobs rest
     Enqueue909Set(miss909, mCacheVariantCount.load(std::memory_order_relaxed), /*loadIfComplete=*/true);
   }

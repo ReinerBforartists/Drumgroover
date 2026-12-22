@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Reiner Prokein
 //
-// TR-909 snare and bass drum: reference hits for knob editing. While a knob is moved, the sound of any pot state is put together from a fixed
+// TR-909 circuit voices (snare, bass drum, toms, hand clap): reference hits for knob editing. While a knob is moved, the sound of any pot state is put together from a fixed
 // set of hits of the circuit instead of being rendered (the circuit render of the same state follows and replaces it). Level is a pure divider
 // of the output. An accent code between two anchors is the blend of the two, as in the bake of the circuit (909AccentPlan.h).
 //
@@ -15,6 +15,13 @@
 //   carriers: the hit at the longest decay at 33 tune positions; two of them are mixed with their zero crossings mapped onto each other;
 //   gains: envelope of the hit relative to the carrier at 9 tune x 33 decay positions, mixed geometrically;
 //   attack: the difference of 9 attack positions to the nominal one.
+//
+// Toms: Tune changes the pitch of the three oscillators, Decay the envelopes of some of them (so it also moves the zero crossings). Per accent anchor:
+//   carriers: the hit at the nominal decay at 65 tune positions, two neighbours mixed as for the snare;
+//   decay: the difference (hit minus carrier) at 33 tune x 5 decay positions, played back at the pitch of the target and mixed bilinearly; stored as
+//   16 bit with one scale per difference.
+//
+// Hand clap: Level is its only pot; the hit of every accent anchor.
 #pragma once
 #include "909CircuitBake.h"
 #include <algorithm>
@@ -45,13 +52,15 @@ struct KnobBank909
   int sampleRateHz = 0;
   size_t samples = 0;               // per hit
   std::vector<float> data;
+  std::vector<int16_t> packed;
   std::vector<double> warp;
 
   virtual int Hits() const = 0;                          // circuit hits the library is made of
   virtual SetKey909 Key(int h) const = 0;                // hit h (0..Hits() - 1)
-  virtual size_t DataSize() const = 0;                   // data / warp of the finished library
+  virtual size_t DataSize() const = 0;                   // data / packed / warp of the finished library
+  virtual size_t PackedSize() const { return 0; }
   virtual size_t WarpSize() const = 0;
-  virtual void Finish(std::vector<std::vector<float>>& hits) = 0;   // fills data and warp; the hits are used up
+  virtual void Finish(std::vector<std::vector<float>>& hits) = 0;   // fills data, packed and warp; the hits are used up
   virtual void Prepare() {}                              // what is derived from data after Finish or Load
   // The hit of the pot state `params` at accent code `accentCode`; false when the code is not validated.
   virtual bool Compose(uint64_t params, int accentCode, std::vector<float>& out) const = 0;
@@ -72,6 +81,33 @@ protected:
     return i;
   }
   static int EvenQ(int i, int n) { return (i * kPotSteps909 + (n - 1) / 2) / (n - 1); }
+
+  // out += g * (x played k times as fast; silent beyond its end).
+  template <class T> static void AddWarped(const T* x, size_t n, double k, double g, float* out)
+  {
+    for (size_t i = 0; i < n; ++i)
+    {
+      const double p = static_cast<double>(i) * k; const size_t j = static_cast<size_t>(p);
+      if (j + 1 >= n) { if (p <= static_cast<double>(n - 1)) out[i] += static_cast<float>(g * x[n - 1]); continue; }
+      const double f = p - static_cast<double>(j);
+      out[i] += static_cast<float>(g * ((1.0 - f) * x[j] + f * x[j + 1]));
+    }
+  }
+  // The play-back factor that turns x into its tune neighbour t, dq pot steps higher (dir 0) or lower (dir 1): least squares over the whole hit.
+  double FitWarp(const float* x, const float* t, int dir, int dq) const
+  {
+    std::vector<float> w(samples);
+    const double sign = dir ? -1.0 : 1.0, span = 1.6 * (0.0016 * dq + 0.02);
+    double best = 1.0, bestErr = 1e300;
+    for (int s = 0; s * 0.0004 < span; ++s)
+    {
+      const double k = 1.0 + sign * 0.0004 * s;
+      std::fill(w.begin(), w.end(), 0.0f); AddWarped(x, samples, k, 1.0, w.data());
+      double e = 0.0; for (size_t n = 0; n < samples; ++n) { const double d = static_cast<double>(w[n]) - t[n]; e += d * d; }
+      if (e < bestErr) { bestErr = e; best = k; }
+    }
+    return best;
+  }
 };
 
 struct SdBank909 : KnobBank909
@@ -107,7 +143,6 @@ struct SdBank909 : KnobBank909
     data.clear(); data.reserve(DataSize());
     for (auto& y : hits) { data.insert(data.end(), y.begin(), y.end()); y = std::vector<float>(); }
     warp.assign(WarpSize(), 1.0);
-    std::vector<float> w(samples);
     for (int a = 0; a < kAnchorCount909; ++a)
     {
       const float* base = Hit(a, kNominalTune);
@@ -118,19 +153,7 @@ struct SdBank909 : KnobBank909
       }
       for (int i = 0; i + 1 < kTune; ++i)
         for (int dir = 0; dir < 2; ++dir)
-        {
-          const float* x = Hit(a, dir ? i + 1 : i); const float* t = Hit(a, dir ? i : i + 1);
-          const double sign = dir ? -1.0 : 1.0, span = 1.6 * (0.0016 * (TuneQ(i + 1) - TuneQ(i)) + 0.02);
-          double best = 1.0, bestErr = 1e300;
-          for (int s = 0; s * 0.0004 < span; ++s)
-          {
-            const double k = 1.0 + sign * 0.0004 * s;
-            std::fill(w.begin(), w.end(), 0.0f); AddWarped(x, samples, k, 1.0, w.data());
-            double e = 0.0; for (size_t n = 0; n < samples; ++n) { const double d = static_cast<double>(w[n]) - t[n]; e += d * d; }
-            if (e < bestErr) { bestErr = e; best = k; }
-          }
-          warp[static_cast<size_t>((a * (kTune - 1) + i) * 2 + dir)] = best;
-        }
+          warp[static_cast<size_t>((a * (kTune - 1) + i) * 2 + dir)] = FitWarp(Hit(a, dir ? i + 1 : i), Hit(a, dir ? i : i + 1), dir, TuneQ(i + 1) - TuneQ(i));
     }
   }
 
@@ -166,19 +189,6 @@ struct SdBank909 : KnobBank909
         }
     }
     return true;
-  }
-
-private:
-  // out += g * (x played k times as fast; silent beyond its end).
-  static void AddWarped(const float* x, size_t n, double k, double g, float* out)
-  {
-    for (size_t i = 0; i < n; ++i)
-    {
-      const double p = static_cast<double>(i) * k; const size_t j = static_cast<size_t>(p);
-      if (j + 1 >= n) { if (p <= static_cast<double>(n - 1)) out[i] += static_cast<float>(g * x[n - 1]); continue; }
-      const double f = p - static_cast<double>(j);
-      out[i] += static_cast<float>(g * ((1.0 - f) * x[j] + f * x[j + 1]));
-    }
   }
 };
 
@@ -319,20 +329,160 @@ private:
   }
 };
 
+struct TomBank909 : KnobBank909
+{
+  static constexpr int kTune = 65, kDiffTune = 33, kDecay = 6, kNominalDecay = 2;
+  static constexpr int kDiffs = kDiffTune * (kDecay - 1);          // per anchor
+  static constexpr int kPerAnchor = kTune + kDiffs;
+  static constexpr int kHits = kPerAnchor * kAnchorCount909;
+
+  static int DecayQ(int i) { static const int q[kDecay] = {0, 64, kPotNominalQ909, 191, 222, 254}; return q[i]; }
+
+  explicit TomBank909(Voice909 v) { voice = v; }
+  int Hits() const override { return kHits; }
+  SetKey909 Key(int h) const override
+  {
+    const int a = h / kPerAnchor; int i = h % kPerAnchor;
+    int tune, decay = kPotNominalQ909;
+    if (i < kTune) tune = EvenQ(i, kTune);
+    else
+    {
+      i -= kTune; tune = EvenQ(i / (kDecay - 1), kDiffTune);
+      const int d = i % (kDecay - 1); decay = DecayQ(d < kNominalDecay ? d : d + 1);
+    }
+    const double pots[3] = { static_cast<double>(tune) / kPotSteps909, static_cast<double>(decay) / kPotSteps909, 0.5 };
+    return KeyOf(a, pots);
+  }
+  size_t DataSize() const override { return static_cast<size_t>(kAnchorCount909) * kTune * samples; }
+  size_t PackedSize() const override { return static_cast<size_t>(kAnchorCount909) * kDiffs * samples; }
+  size_t WarpSize() const override { return static_cast<size_t>(kAnchorCount909) * ((kTune - 1) * 2 + kDiffs); }
+
+  const float* Carrier(int a, int t) const { return data.data() + static_cast<size_t>(a * kTune + t) * samples; }
+  const int16_t* Diff(int a, int i) const { return packed.data() + static_cast<size_t>(a * kDiffs + i) * samples; }
+  // Behind the pair factors of all anchors: one scale per difference.
+  size_t ScaleIndex(int a, int i) const { return static_cast<size_t>(kAnchorCount909) * (kTune - 1) * 2 + static_cast<size_t>(a * kDiffs + i); }
+
+  void Finish(std::vector<std::vector<float>>& hits) override
+  {
+    data.clear(); data.reserve(DataSize());
+    packed.assign(PackedSize(), 0);
+    warp.assign(WarpSize(), 1.0);
+    for (int a = 0; a < kAnchorCount909; ++a)
+    {
+      const int first = a * kPerAnchor;
+      for (int t = 0; t < kTune; ++t) data.insert(data.end(), hits[first + t].begin(), hits[first + t].end());
+      for (int i = 0; i < kDiffs; ++i)
+      {
+        std::vector<float>& y = hits[first + kTune + i];
+        const float* c = Carrier(a, i / (kDecay - 1) * ((kTune - 1) / (kDiffTune - 1)));
+        float peak = 0.0f; for (size_t n = 0; n < samples; ++n) { y[n] -= c[n]; peak = std::max(peak, std::fabs(y[n])); }
+        const double scale = static_cast<double>(peak) / 32767.0;
+        warp[ScaleIndex(a, i)] = scale;
+        int16_t* q = packed.data() + static_cast<size_t>(a * kDiffs + i) * samples;
+        if (scale > 0.0) for (size_t n = 0; n < samples; ++n) q[n] = static_cast<int16_t>(std::lround(y[n] / scale));
+        y = std::vector<float>();
+      }
+      for (int i = 0; i + 1 < kTune; ++i)
+        for (int dir = 0; dir < 2; ++dir)
+          warp[static_cast<size_t>((a * (kTune - 1) + i) * 2 + dir)] = FitWarp(Carrier(a, dir ? i + 1 : i), Carrier(a, dir ? i : i + 1), dir, EvenQ(i + 1, kTune) - EvenQ(i, kTune));
+    }
+    for (auto& y : hits) y = std::vector<float>();
+  }
+
+  bool Compose(uint64_t params, int accentCode, std::vector<float>& out) const override
+  {
+    AccentRun909 runs[2]; const int nr = AccentRuns909(voice, accentCode, runs);
+    if (nr == 0 || warp.empty()) return false;
+    double pots[3]; UnpackPots909(voice, params, pots);
+    const int tune = PotQuantise909(pots[0]), decay = PotQuantise909(pots[1]), level = PotQuantise909(pots[2]);
+    double ft, fw, fd;
+    const int it = Bracket([](int i) { return EvenQ(i, kTune); }, kTune, tune, ft);
+    const int iw = Bracket([](int i) { return EvenQ(i, kDiffTune); }, kDiffTune, tune, fw);
+    const int id = Bracket([](int i) { return DecayQ(i); }, kDecay, decay, fd);
+    out.assign(samples, 0.0f);
+    const double gain = static_cast<double>(level) / kPotNominalQ909;
+    for (int r = 0; r < nr; ++r)
+    {
+      const int a = AnchorIndex(runs[r].anchorCode);
+      const double g = gain * runs[r].weight;
+      if (ft < 1.0) AddWarped(Carrier(a, it), samples, Factor(a, it, it, ft), g * (1.0 - ft), out.data());
+      if (ft > 0.0) AddWarped(Carrier(a, it + 1), samples, Factor(a, it + 1, it, ft), g * ft, out.data());
+      for (int o = 0; o < 2; ++o)
+      {
+        const double u = o ? fw : 1.0 - fw;
+        if (u == 0.0) continue;
+        const double k = Factor(a, (iw + o) * ((kTune - 1) / (kDiffTune - 1)), it, ft);
+        for (int e = 0; e < 2; ++e)
+        {
+          const double v = e ? fd : 1.0 - fd;
+          const int d = id + e;
+          if (v == 0.0 || d == kNominalDecay) continue;
+          const int i = (iw + o) * (kDecay - 1) + (d < kNominalDecay ? d : d - 1);
+          AddWarped(Diff(a, i), samples, k, g * u * v * warp[ScaleIndex(a, i)], out.data());
+        }
+      }
+    }
+    return true;
+  }
+
+private:
+  // Play-back factor of a hit at carrier position c for the pitch of the target, which lies at the fraction ft between carriers it and it + 1: the pair factors in a row.
+  double Factor(int a, int c, int it, double ft) const
+  {
+    const double* w = warp.data() + static_cast<size_t>(a * (kTune - 1)) * 2;
+    double k = 1.0;
+    if (c <= it) { for (int i = c; i < it; ++i) k *= w[i * 2]; return k * (1.0 + (w[it * 2] - 1.0) * ft); }
+    for (int i = it + 1; i < c; ++i) k *= w[i * 2 + 1];
+    return k * (1.0 + (w[it * 2 + 1] - 1.0) * (1.0 - ft));
+  }
+};
+
+struct HcBank909 : KnobBank909
+{
+  HcBank909() { voice = Voice909::Hc; }
+  int Hits() const override { return kAnchorCount909; }
+  SetKey909 Key(int h) const override { const double pots[1] = { 0.5 }; return KeyOf(h, pots); }
+  size_t DataSize() const override { return static_cast<size_t>(kAnchorCount909) * samples; }
+  size_t WarpSize() const override { return 0; }
+  void Finish(std::vector<std::vector<float>>& hits) override
+  {
+    data.clear(); data.reserve(DataSize());
+    for (auto& y : hits) { data.insert(data.end(), y.begin(), y.end()); y = std::vector<float>(); }
+  }
+  bool Compose(uint64_t params, int accentCode, std::vector<float>& out) const override
+  {
+    AccentRun909 runs[2]; const int nr = AccentRuns909(Voice909::Hc, accentCode, runs);
+    if (nr == 0 || data.empty()) return false;
+    double pots[1]; UnpackPots909(Voice909::Hc, params, pots);
+    out.assign(samples, 0.0f);
+    const double gain = static_cast<double>(PotQuantise909(pots[0])) / kPotNominalQ909;
+    for (int r = 0; r < nr; ++r)
+    {
+      const float* x = data.data() + static_cast<size_t>(AnchorIndex(runs[r].anchorCode)) * samples;
+      const double g = gain * runs[r].weight;
+      for (size_t n = 0; n < samples; ++n) out[n] += static_cast<float>(g * x[n]);
+    }
+    return true;
+  }
+};
+
 // The libraries of the current host rate: each loaded from its file, or rendered once in the background (threads of its own below normal priority) and then stored.
 class KnobReference909
 {
 public:
   using Log = std::function<void(const std::string&)>;
   static KnobReference909& Instance() { static KnobReference909 inst; return inst; }
-  static bool Covers(Voice909 v) { return v == Voice909::Sd || v == Voice909::Bd; }
+  // The voices with a library, in the order they are built (the small one first).
+  static constexpr Voice909 kVoices[] = { Voice909::Hc, Voice909::Sd, Voice909::Bd, Voice909::Lt, Voice909::Mt, Voice909::Ht };
+  static bool Covers(Voice909 v) { return CircuitCovers909(v, NoisePath909::Reference5us); }
 
   // Starts or resumes; nothing happens while the libraries of this rate are ready or being rendered. file: the file of a voice. mayRun: false while other work has priority.
   void Start(int sampleRateHz, std::function<std::filesystem::path(Voice909)> file, std::function<bool()> mayRun, Log log)
   {
     if (sampleRateHz <= 0) return;
     std::lock_guard<std::mutex> control(mControl);
-    if (Bank(Voice909::Sd, sampleRateHz) && Bank(Voice909::Bd, sampleRateHz)) return;
+    bool ready = true; for (Voice909 v : kVoices) ready = ready && Bank(v, sampleRateHz);
+    if (ready) return;
     const unsigned abortGen = BakeAbortCounter().load();
     if (mRunning.load() && mRate == sampleRateHz && mAbortGen == abortGen) return;
     JoinLocked();
@@ -340,7 +490,7 @@ public:
     mAbortGen = abortGen; mRunning.store(true);
     mThread = std::thread([this, sampleRateHz, file, mayRun, log, abortGen, own = mStop.load()]()
     {
-      for (Voice909 v : { Voice909::Sd, Voice909::Bd })
+      for (Voice909 v : kVoices)
         if (!Bank(v, sampleRateHz)) Build(v, sampleRateHz, file(v), mayRun, log, abortGen, own);
       mRunning.store(false);
     });
@@ -351,13 +501,13 @@ public:
   void Clear()
   {
     std::lock_guard<std::mutex> control(mControl); JoinLocked(); mRate = 0; mHits.clear(); mHitsVoice = Voice909::kCount;
-    std::lock_guard<std::mutex> lock(mBankMutex); mBanks[0].reset(); mBanks[1].reset();
+    std::lock_guard<std::mutex> lock(mBankMutex); for (auto& b : mBanks) b.reset();
   }
   // The finished library of this voice and rate, else nullptr.
   std::shared_ptr<const KnobBank909> Bank(Voice909 v, int sampleRateHz)
   {
     if (!Covers(v)) return nullptr;
-    std::lock_guard<std::mutex> lock(mBankMutex); const auto& b = mBanks[v == Voice909::Bd ? 1 : 0];
+    std::lock_guard<std::mutex> lock(mBankMutex); const auto& b = mBanks[static_cast<int>(v)];
     return b && b->sampleRateHz == sampleRateHz ? b : nullptr;
   }
   bool Running() const { return mRunning.load(); }
@@ -374,7 +524,10 @@ private:
   static std::shared_ptr<KnobBank909> Make(Voice909 v, int sampleRateHz)
   {
     std::shared_ptr<KnobBank909> b;
-    if (v == Voice909::Bd) b = std::make_shared<BdBank909>(); else b = std::make_shared<SdBank909>();
+    if (v == Voice909::Bd) b = std::make_shared<BdBank909>();
+    else if (v == Voice909::Sd) b = std::make_shared<SdBank909>();
+    else if (v == Voice909::Hc) b = std::make_shared<HcBank909>();
+    else b = std::make_shared<TomBank909>(v);
     b->sampleRateHz = sampleRateHz; b->samples = static_cast<size_t>(HitSeconds909(v) * sampleRateHz + 0.5);
     return b;
   }
@@ -387,11 +540,12 @@ private:
     auto b = Make(v, sampleRateHz); Header h{};
     bool ok = fread(&h, sizeof h, 1, f) == 1 && std::memcmp(h.magic, kMagic, 8) == 0 && h.sampleRateHz == static_cast<uint32_t>(sampleRateHz)
       && h.hits == static_cast<uint32_t>(b->Hits()) && h.voice == static_cast<uint32_t>(v) && h.samples == b->samples
-      && size == sizeof h + b->DataSize() * sizeof(float) + b->WarpSize() * sizeof(double);
+      && size == sizeof h + b->DataSize() * sizeof(float) + b->PackedSize() * sizeof(int16_t) + b->WarpSize() * sizeof(double);
     if (ok)
     {
-      b->data.resize(b->DataSize()); b->warp.resize(b->WarpSize());
-      ok = fread(b->data.data(), sizeof(float), b->data.size(), f) == b->data.size() && (b->warp.empty() || fread(b->warp.data(), sizeof(double), b->warp.size(), f) == b->warp.size());
+      b->data.resize(b->DataSize()); b->packed.resize(b->PackedSize()); b->warp.resize(b->WarpSize());
+      ok = fread(b->data.data(), sizeof(float), b->data.size(), f) == b->data.size() && (b->packed.empty() || fread(b->packed.data(), sizeof(int16_t), b->packed.size(), f) == b->packed.size())
+        && (b->warp.empty() || fread(b->warp.data(), sizeof(double), b->warp.size(), f) == b->warp.size());
     }
     fclose(f);
     if (!ok) return nullptr;
@@ -403,7 +557,8 @@ private:
     std::filesystem::path tmp = file; tmp += ".tmp";
     FILE* f = Open(tmp, true); if (!f) return false;
     Header h{}; std::memcpy(h.magic, kMagic, 8); h.sampleRateHz = static_cast<uint32_t>(b.sampleRateHz); h.samples = static_cast<uint32_t>(b.samples); h.hits = static_cast<uint32_t>(b.Hits()); h.voice = static_cast<uint32_t>(b.voice);
-    bool ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(b.data.data(), sizeof(float), b.data.size(), f) == b.data.size() && (b.warp.empty() || fwrite(b.warp.data(), sizeof(double), b.warp.size(), f) == b.warp.size());
+    bool ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(b.data.data(), sizeof(float), b.data.size(), f) == b.data.size() && (b.packed.empty() || fwrite(b.packed.data(), sizeof(int16_t), b.packed.size(), f) == b.packed.size())
+      && (b.warp.empty() || fwrite(b.warp.data(), sizeof(double), b.warp.size(), f) == b.warp.size());
     ok = fclose(f) == 0 && ok;
     std::error_code ec;
     if (ok) std::filesystem::rename(tmp, file, ec);
@@ -464,7 +619,7 @@ private:
     }
     catch (...) { if (log) log("909 knob reference: stopped by an exception"); }   // an exception must not leave the thread (it would end the host)
   }
-  void Publish(std::shared_ptr<const KnobBank909> b) { std::lock_guard<std::mutex> lock(mBankMutex); mBanks[b->voice == Voice909::Bd ? 1 : 0] = std::move(b); }
+  void Publish(std::shared_ptr<const KnobBank909> b) { std::lock_guard<std::mutex> lock(mBankMutex); mBanks[static_cast<int>(b->voice)] = std::move(b); }
 
   std::mutex mControl, mBankMutex;
   std::thread mThread;                          // guarded by mControl
@@ -473,7 +628,7 @@ private:
   std::vector<std::vector<float>> mHits;        // written by the builder threads (one slot each), else only while no builder runs
   int mRate = 0; unsigned mAbortGen = 0;        // guarded by mControl
   Voice909 mHitsVoice = Voice909::kCount;      // the voice mHits belongs to (as mHits)
-  std::shared_ptr<const KnobBank909> mBanks[2]; // snare, bass drum; guarded by mBankMutex
+  std::shared_ptr<const KnobBank909> mBanks[static_cast<int>(Voice909::Hc) + 1]; // by voice; guarded by mBankMutex
 };
 
 }  // namespace dgg
