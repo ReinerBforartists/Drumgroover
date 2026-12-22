@@ -60,7 +60,6 @@
   --title:#5cc8ff;                 /* panel titles (sidebar sections, FX panels, hotkeys): colored so they set the blocks apart */
   --label:var(--amber);            /* category labels and channel names (CIRCUIT, OUTPUT, mixer strip names, hotkey names) */
   --group-main:var(--amber);       /* generator toolbar: main instrument group titles */
-  --group-fill:var(--cyan);        /* generator toolbar: fill group titles — kept apart from the main groups */
   --pad-link:var(--cyan);          /* knob ring: parameter is controlled by the XY pad */
   --pad-link-dim:var(--cyan-dim);
   --bus:var(--cyan);               /* bus strip identity */
@@ -97,9 +96,9 @@
   --progress-fill:#66aacc;
   /* instrument families: hue, saturation (%) and lightness per use — see DGInstrument in tokens.js */
   --inst-kick-h:4;          --inst-kick-s:70;
-  --inst-snare-h:32;        --inst-snare-s:68;
-  --inst-hihat-closed-h:48; --inst-hihat-closed-s:72;
-  --inst-hihat-open-h:48;   --inst-hihat-open-s:32;
+  --inst-snare-h:24;        --inst-snare-s:85;
+  --inst-hihat-closed-h:52; --inst-hihat-closed-s:85;
+  --inst-hihat-open-h:52;   --inst-hihat-open-s:32;
   --inst-tom-h:130;         --inst-tom-s:45;
   --inst-cymbal-h:205;      --inst-cymbal-s:62;
   --inst-ride-h:275;        --inst-ride-s:48;
@@ -325,14 +324,14 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .cluster-title { font-size:12px; font-weight:600; color:color-mix(in srgb, var(--acc) 35%, #fff); text-transform:uppercase; letter-spacing:.09em; }
 /* Cards: framed panel with a coloured line along the top edge (--acc) */
 .ne-editing-toolbar .knob-cluster, .ne-section, .ne-sidebar-top, #dePolyRow, .de-md, .de-side, .tl-blocks {
-  position:relative; background:var(--panel); border:1px solid var(--border); border-radius:var(--r-card);
+  position:relative; background:var(--panel); border:1px solid var(--panel); border-radius:var(--r-card);
 }
-.ne-editing-toolbar .knob-cluster::before, .ne-section::before, .ne-sidebar-top::before, #dePolyRow::before, .de-md::before, .de-side::before, .tl-blocks::before {
+.ne-section::before, .ne-sidebar-top::before, #dePolyRow::before, .de-md::before, .de-side::before, .tl-blocks::before {
   content:''; position:absolute; top:0; left:0; right:0; height:3px; border-radius:var(--r-card) var(--r-card) 0 0;
   background:linear-gradient(90deg,var(--acc),transparent 85%); pointer-events:none; z-index:2;
 }
-.ne-editing-toolbar .controls { gap:5px; align-items:stretch; }
-.ne-editing-toolbar .cluster-knobs { gap:1px; }
+.ne-editing-toolbar .controls { gap:10px; align-items:stretch; }
+.ne-editing-toolbar .cluster-knobs { gap:6px; }
 .ne-editing-toolbar .ctrl { padding:3px 0; }
 .ne-editing-toolbar .ctrl-label { font-size:10.5px; letter-spacing:0; }
 .ne-editing-toolbar .knob-cluster { padding:5px 2px 5px; --ks:30px; }
@@ -346,7 +345,9 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .knob-cluster:has(#tomsDensity) { --acc:hsl(var(--inst-tom-h), calc(var(--inst-tom-s) * 1%), 52%); }
 .knob-cluster:has(#cymbalsDensity) { --acc:hsl(var(--inst-cymbal-h), calc(var(--inst-cymbal-s) * 1%), 55%); }
 #customKnobCluster { --acc:hsl(var(--inst-custom-h), calc(var(--inst-custom-s) * 1%), 60%); }
-.ne-fill-cluster { --acc:var(--cyan); }
+/* Toolbar groups carry no frame, so their titles take the full group colour. */
+.ne-editing-toolbar .cluster-title { color:color-mix(in srgb, var(--acc) 85%, #fff); }
+.ne-fill-cluster { --acc:hsl(320, 70%, 65%); }
 .ne-sidebar-top { --acc:var(--info); }
 #neSelectedNotes { --acc:#E573A8; }
 .ne-section { --acc:#D9534F; }
@@ -391,8 +392,6 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .pattern-mode-status.error { color:var(--red-soft); }
 .pattern-mode-help { margin-top:4px; font-size:var(--fs-sm); opacity:.7; line-height:1.4; }
 .knob-cluster input:disabled { opacity:.35; cursor:not-allowed; }
-/* Fill and Fill Kick: a different kind of group than the instrument groups, so their titles carry another colour. */
-.ne-fill-cluster .cluster-title { color:var(--group-fill); }
 .ne-sidebar-heading { color:color-mix(in srgb, var(--acc) 35%, #fff); font-size:13px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
 .ne-fill-cluster.ne-ctl-locked .cluster-knobs { opacity:.45; cursor:not-allowed; }
 .ctrl.knob-disabled .knob-visual { opacity:.35; cursor:not-allowed; }
@@ -1651,7 +1650,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
   font-size:var(--fs-xs);
   text-align:center;
   font-weight:700;
-  color:color-mix(in srgb, var(--acc) 35%, #fff);
+  color:color-mix(in srgb, var(--acc) 85%, #fff); /* same strength as the toolbar group titles */
   font-family:'Inter','SF Pro Text',-apple-system,system-ui,sans-serif;
   letter-spacing:.03em;
   text-transform:uppercase;
