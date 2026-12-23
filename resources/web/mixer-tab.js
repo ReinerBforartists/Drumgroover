@@ -141,7 +141,7 @@
   // Kit Gain: one gain on the input of every instrument channel (before EQ / FX / fader), -24..+24 dB, saved with the mixer state.
   const KIT_GAIN_MIN = -24, KIT_GAIN_MAX = 24;
   const kitState = { gainDb: 0, autoTargetDb: 0, faderEl: null, dbVal: null };   // 808 default; the host pushes the state of the selected engine
-  const presetState = { name: '', names: [], snapshot: null, modified: false };   // mixer presets (see the Presets block at the end)
+  const presetState = { name: '', names: [], builtin: [], snapshot: null, modified: false };   // mixer presets (see the Presets block at the end)
   function kitGainDefault() { return 0; }
 
   function buildChannelList() {
@@ -1699,7 +1699,7 @@
     });
     hostBridge.on('songPosition', (msg) => { hostPlaying = !!(msg && msg.playing); });
     hostBridge.on('mixerState', (payload) => { applyHostState(payload); presetState.name = ''; presetBaseline(); mixerUndoRebase(); });
-    hostBridge.on('mixerPresetList', (payload) => { presetState.names = (payload && payload.presets) || []; });
+    hostBridge.on('mixerPresetList', (payload) => { presetState.names = (payload && payload.presets) || []; presetState.builtin = (payload && payload.builtin) || []; });
     hostBridge.on('mixerPresetLoaded', (payload) => { presetState.name = (payload && payload.name) || ''; presetBaseline(); mixerUndoRebase(); });
     hostBridge.on('mixerPresetRenamed', (payload) => { if (payload && presetState.name === payload.name) { presetState.name = payload.newName; updatePresetButton(); } });
   }
@@ -1774,15 +1774,18 @@
     };
     const sep = () => { const d = document.createElement('div'); d.className = 'add-block-menu-sep'; menu.appendChild(d); };
     item('Default', presetState.name === '' ? '✓' : '', true, async () => { if (await presetConfirmDiscard()) hostSend('mixerPresetDefault', {}); });
+    for (const nm of presetState.builtin)
+      item(nm, nm === presetState.name ? '✓' : '', true, async () => { if (await presetConfirmDiscard()) hostSend('mixerPresetLoad', { name: nm }); });
     if (presetState.names.length) sep();
     for (const nm of presetState.names)
       item(nm, nm === presetState.name ? '✓' : '', true, async () => { if (await presetConfirmDiscard()) hostSend('mixerPresetLoad', { name: nm }); });
     sep();
-    const hasName = presetState.name !== '';
+    const hasName = presetState.name !== '' && !presetState.builtin.includes(presetState.name);   // built-in presets cannot be saved over, renamed or deleted
     item('Save', '', hasName, () => hostSend('mixerPresetSave', { name: presetState.name }));
     item('Save as…', '', true, async () => {
       const nm = await presetAskName('Save mixer preset', presetState.name);
       if (!nm) return;
+      if (presetState.builtin.includes(nm)) { await showModal({ title: 'Name taken', message: '"' + nm + '" is a built-in preset. Choose another name.', confirmLabel: 'OK' }); return; }
       if (presetState.names.includes(nm) && nm !== presetState.name) {
         const ok = await showModal({ title: 'Replace preset?', message: 'A preset named "' + nm + '" already exists.', confirmLabel: 'Replace', danger: true });
         if (!ok) return;

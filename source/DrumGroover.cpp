@@ -1205,6 +1205,30 @@ dgg::MixerState DefaultMixerForEngine(int engineMode)
   return st;
 }
 
+// Built-in mixer preset of the 909 mode.
+constexpr const char* kPreset909Stereo = "TR-909 Stereo";
+
+// The default mixer with the pan positions of the TR-909 MIX OUT: each voice feeds the left and the right bus over one
+// resistor each (Multi Jack Board R501-R529, same values on the Nava), so tan(theta) of the equal-power pan is Rleft / Rright.
+// Voices with equal resistors (BD, SD, MT, RS, HC) stay in the centre; so does the Custom channel, which the Hand Clap shares.
+dgg::MixerState Mixer909Stereo()
+{
+  dgg::MixerState st = DefaultMixerForEngine(static_cast<int>(EngineMode::Kit909));
+  for (auto& c : st.channels) c.pan = 0.0;
+  auto pan = [&st](dgg::MixerChannel c, double rLeft, double rRight) {
+    st.channels[static_cast<int>(c)].pan = std::atan2(rLeft, rRight) * 4.0 / 3.14159265358979323846 - 1.0;
+  };
+  pan(dgg::MixerChannel::HiHat, 8.2, 15.0);
+  pan(dgg::MixerChannel::RackTom1, 8.2, 15.0);    // HT
+  pan(dgg::MixerChannel::RackTom3, 15.0, 8.2);    // LT
+  pan(dgg::MixerChannel::FloorTom1, 15.0, 8.2);   // LT, pitched down
+  pan(dgg::MixerChannel::FloorTom2, 15.0, 8.2);   // LT, pitched down
+  for (const auto c : { dgg::MixerChannel::Cymbal1, dgg::MixerChannel::Cymbal2, dgg::MixerChannel::Cymbal3, dgg::MixerChannel::Cymbal4, dgg::MixerChannel::Cymbal5 })
+    pan(c, 10.0, 12.0);                           // Crash
+  pan(dgg::MixerChannel::Ride, 15.0, 8.2);
+  return st;
+}
+
 // The host parameters (dsp/HostParams.h), built once from the instrument table and the default mixer of the 808 engine.
 const std::vector<dgg::HostParam>& HostParamList()
 {
@@ -3110,7 +3134,13 @@ void DrumGroover::SendMixerPresetList()
     names.push_back(entry.path().stem().string());
   }
   std::sort(names.begin(), names.end());
-  SendBridgeMessage("mixerPresetList", { {"engine", engine}, {"presets", names} });
+  nlohmann::json builtin = nlohmann::json::array();
+  if (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
+  {
+    builtin.push_back(kPreset909Stereo);
+    names.erase(std::remove(names.begin(), names.end(), std::string(kPreset909Stereo)), names.end());
+  }
+  SendBridgeMessage("mixerPresetList", { {"engine", engine}, {"presets", names}, {"builtin", builtin} });
 }
 
 void DrumGroover::HandleMixerPresetList(const nlohmann::json&) { SendMixerPresetList(); }
@@ -3137,6 +3167,18 @@ void DrumGroover::HandleMixerPresetLoad(const nlohmann::json& payload)
   const std::string name = SanitizeMixerPresetName(payload.value("name", ""));
   if (name.empty()) return;
   const std::string engine = MixerPresetEngineName(mEngineMode.load(std::memory_order_relaxed));
+  if (name == kPreset909Stereo && mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
+  {
+    const dgg::MixerState st = Mixer909Stereo();
+    {
+      std::lock_guard<std::mutex> lk(mMixerMutex);
+      mMixerState = st;
+    }
+    MarkProjectDirty();
+    SendBridgeMessage("mixerState", BuildMixerStateJson());
+    SendBridgeMessage("mixerPresetLoaded", { {"name", name} });
+    return;
+  }
   std::ifstream in(MixerPresetFile(engine, name));
   if (!in) { DGG_Log("HandleMixerPresetLoad: no preset '" + name + "'"); SendMixerPresetList(); return; }
   const nlohmann::json file = nlohmann::json::parse(in, nullptr, false);
