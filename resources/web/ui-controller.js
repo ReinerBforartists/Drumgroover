@@ -2931,15 +2931,14 @@ function wireNudgeButtons() {
     const vw = window.innerWidth, vh = window.innerHeight;
     let left = x + OFFSET_X;
     let top = y + OFFSET_Y;
+    // rect is the scaled (visual) size; left/top stay its top-left corner because transform-origin is top left (CSS).
     const rect = tip.getBoundingClientRect();
-    let originX = 'left', originY = 'top';
-    if (left + rect.width + EDGE_PAD > vw) { left = x - rect.width - OFFSET_X; originX = 'right'; }
-    if (top + rect.height + EDGE_PAD > vh) { top = y - rect.height - OFFSET_Y; originY = 'bottom'; }
+    if (left + rect.width + EDGE_PAD > vw) left = x - rect.width - OFFSET_X;
+    if (top + rect.height + EDGE_PAD > vh) top = y - rect.height - OFFSET_Y;
     left = Math.max(EDGE_PAD, left);
     top = Math.max(EDGE_PAD, top);
     tip.style.left = left + 'px';
     tip.style.top = top + 'px';
-    tip.style.transformOrigin = originY + ' ' + originX;
   }
 
   function show(target, x, y) {

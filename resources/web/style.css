@@ -1099,7 +1099,8 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 /* Custom tooltip (initTooltips in ui-controller.js): native title tooltips are positioned by the OS and drift out of sync with the scaled content. */
 .dgg-tooltip {
   position: fixed; z-index: 9999; display: none; pointer-events: none;
-  max-width: 320px; padding: 5px 8px; border-radius: 4px;
+  /* width: max-content - without it the box shrinks to the space right of its current left, so its size depended on where the previous tooltip stood. */
+  width: max-content; max-width: 320px; padding: 5px 8px; border-radius: 4px;
   background: var(--surface-tooltip); border: 1px solid var(--border2); color: var(--text);
   font-family: 'Inter','SF Pro Text',-apple-system,system-ui,sans-serif;
   font-size: var(--fs-md2); line-height: 1.4; box-shadow: 0 4px 14px var(--black-a50);
