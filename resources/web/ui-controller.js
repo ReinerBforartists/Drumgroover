@@ -2475,7 +2475,27 @@ function setNeSidebarCollapsed(collapsed) {
   if (btn) { btn.textContent = collapsed ? '‹' : '›'; btn.dataset.tooltip = 'Sidebar\nHotkey Tab\nToggles the note-editor sidebar.'; }
   setTimeout(renderNoteEditor, 160);
 }
-document.getElementById('neSidebarToggle')?.addEventListener('click', () => setNeSidebarCollapsed(!neSidebarCollapsed));
+// True while Expand has closed an open sidebar and still has to reopen it.
+let neExpandClosedSidebar = false;
+// Sidebar button and Tab: the user's own choice stays when Expand ends.
+function toggleNeSidebar() {
+  neExpandClosedSidebar = false;
+  setNeSidebarCollapsed(!neSidebarCollapsed);
+}
+document.getElementById('neSidebarToggle')?.addEventListener('click', toggleNeSidebar);
+// Expand: toolbar and sidebar give their room to the note grid. Not remembered, unlike Options > Show toolbar.
+document.getElementById('neExpandBtn')?.addEventListener('click', e => {
+  const on = document.getElementById('neLayout').classList.toggle('ne-expanded');
+  e.currentTarget.setAttribute('aria-pressed', on);
+  if (on) {
+    closePatternModePanel();
+    neExpandClosedSidebar = !neSidebarCollapsed;
+    setNeSidebarCollapsed(true);
+  } else {
+    setNeSidebarCollapsed(neSidebarCollapsed && !neExpandClosedSidebar);
+    neExpandClosedSidebar = false;
+  }
+});
 
 function initTabs() {
   const bar = document.getElementById('mainTabBar');
@@ -2643,7 +2663,7 @@ document.addEventListener('keydown', e => {
     const noteEditorActive = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
     if (noteEditorActive) {
       e.preventDefault();
-      setNeSidebarCollapsed(!neSidebarCollapsed);
+      toggleNeSidebar();
     }
   }
   if (e.key === 'f' && !inField) {

@@ -204,7 +204,8 @@ body { overflow:hidden; }
 /* Editing toolbar (Main/Kick/Snare/.../Time Signature/Snap/Genre) */
 .ne-editing-toolbar { padding-bottom:10px; margin-bottom:10px; border-bottom:1px solid var(--border); }
 /* Options > Show toolbar off ("hand mode"): the toolbar goes, and so do Genre, Feel and the generator sections of the sidebar. The selection tools (Rnd, Swing, Nudge) live in the sidebar and stay. */
-.ne-editing-toolbar.collapsed { display:none; }
+.ne-editing-toolbar.collapsed, .ne-layout.ne-expanded .ne-editing-toolbar { display:none; }
+#neExpandBtn[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
 /* Selection tools in the sidebar use the velocity lane's sliders (.ne-vel-mini-*); a wider label than the lane's three-letter ones. */
 .ne-sidebar-top .ne-vel-mini-ctrl { padding:0; gap:8px; }
 .ne-sidebar-top .ne-vel-mini-label { width:46px; text-align:left; }
