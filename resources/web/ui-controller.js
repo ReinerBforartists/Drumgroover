@@ -1612,7 +1612,7 @@ function getFixedContainingBlockScale(cb) {
 // The probe read-back makes this independent of which edge of the containing
 // block (padding vs content) the browser treats as origin -- .fx-pop has a
 // 1px border + 10px padding, so hardcoding that offset would be fragile.
-function placeFixedAt(el, rect) {
+function placeFixedAt(el, rect, keepWidth) {
   const cb = getFixedContainingBlock(el);
   const { sx, sy } = getFixedContainingBlockScale(cb);
   el.style.position = 'fixed';
@@ -1621,9 +1621,12 @@ function placeFixedAt(el, rect) {
   // full sidebar width as empty space to the right of the knobs. Measure the
   // max-content width while untransformed and cap at the original width, so
   // content-wider elements (EQ/Limiter rows) keep their previous layout.
-  el.style.width = 'max-content';
-  const contentW = el.getBoundingClientRect().width;
-  const w = (isFinite(contentW) && contentW > 0) ? Math.min(rect.width, contentW) : rect.width;
+  let w = rect.width;
+  if (!keepWidth) {
+    el.style.width = 'max-content';
+    const contentW = el.getBoundingClientRect().width;
+    if (isFinite(contentW) && contentW > 0) w = Math.min(w, contentW);
+  }
   el.style.width = (w / sx) + 'px';
   el.style.top = '0px';
   el.style.left = '0px';
@@ -1717,9 +1720,14 @@ document.querySelectorAll('.ne-sidebar-top').forEach(card => card.addEventListen
 let poppedSidebarSection = null;
 function popInSidebarSection(sec) {
   if (!sec) return;
+  // No shrink-back transition: the still-scaled card would count as scroll overflow of the sidebar (a scrollbar flashes
+  // and shifts the layout), and a re-hover would measure its scaled size.
+  sec.style.transition = 'none';
   sec.style.position = ''; sec.style.top = ''; sec.style.left = ''; sec.style.width = ''; sec.style.margin = ''; sec.style.transformOrigin = '';
   sec.classList.remove('a11y-zoomed');
   if (sec._a11yPlaceholder) { sec._a11yPlaceholder.remove(); sec._a11yPlaceholder = null; }
+  void sec.offsetHeight;
+  sec.style.transition = '';
   if (poppedSidebarSection === sec) poppedSidebarSection = null;
 }
 function popOutSidebarSection(sec) {
@@ -1733,7 +1741,7 @@ function popOutSidebarSection(sec) {
   placeholder.style.height = (rect.height / scale) + 'px';
   sec.parentNode.insertBefore(placeholder, sec);
   sec._a11yPlaceholder = placeholder;
-  placeFixedAt(sec, rect);
+  placeFixedAt(sec, rect, true);   // full card width, like the static cards above
   sec.classList.add('a11y-zoomed');
   poppedSidebarSection = sec;
   setClusterZoomOrigin(sec);
