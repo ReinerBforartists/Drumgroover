@@ -165,6 +165,7 @@ function playPattern(getEvents, totalBeats, cursorFn, onStop, opts) {
   opts = opts || {};
   playing = true; playToken++; const token = playToken;
   playSeekBeat = null; seekGuard = null;
+  setPlayButton(true);
   document.getElementById('statusArea').classList.add('playing');
   document.getElementById('statusText').textContent = 'playing…';
 
@@ -392,9 +393,12 @@ let playheadScrubbing = 0;
 function isScrubbingPlayhead() { return playheadScrubbing > 0 && performance.now() - playheadScrubbing < 30000; }
 // After a seek the scheduler is restarted; positions it still reports from before the restart are ignored until one is near the target.
 let seekGuard = null;
+// LED of the Play button: lit while the preview plays.
+function setPlayButton(on) { document.getElementById('playBtn').classList.toggle('on', on); }
 function stopPlayback(){ playing=false; playToken++; playbackMode = null;
   if (typeof hostBridge !== 'undefined' && hostBridge.isEmbedded) hostBridge.send('previewStop', {});
-  document.getElementById('playBtn').disabled=false; document.getElementById('stopBtn').disabled=true;
+  setPlayButton(false);
+  document.getElementById('playBtn').disabled=false;
   document.getElementById('statusArea').classList.remove('playing'); document.getElementById('statusText').textContent='ready';
   highlightBeat(-1); highlightTimelineBeat(-1);
 }
@@ -421,8 +425,6 @@ function playActiveBlock() {
     return evts;
   };
   playbackMode = 'block';
-  document.getElementById('playBtn').disabled = true;
-  document.getElementById('stopBtn').disabled = false;
   const totalBeats = (block.length || 1) * block.numerator;
   const getBounds = () => {
     const b = findBlock(activeBlockId);
@@ -430,25 +432,17 @@ function playActiveBlock() {
     const total = (b.length || 1) * b.numerator;
     return { key: b.id, totalBeats: total, loopStart: neLoopStart ?? 0, loopEnd: neLoopEnd ?? total };
   };
-  playPattern(getEvents, totalBeats, highlightBeat, () => {
-    document.getElementById('playBtn').disabled = false;
-    document.getElementById('stopBtn').disabled = true;
-  }, { startBeat: nePlayheadBeat, loopStart: neLoopStart ?? 0, loopEnd: neLoopEnd ?? totalBeats, getBounds }).catch(console.error);
+  playPattern(getEvents, totalBeats, highlightBeat, () => setPlayButton(false), { startBeat: nePlayheadBeat, loopStart: neLoopStart ?? 0, loopEnd: neLoopEnd ?? totalBeats, getBounds }).catch(console.error);
 }
 
 // Song Generator playback — plays the whole assembled song; the cursor
 // sweeps the song timeline instead of the note editor. Live re-fetch on
-// every loop pass, same as playActiveBlock(). The shared playBtn/stopBtn
+// every loop pass, same as playActiveBlock(). The shared playBtn
 // dispatch is in ui-controller.js.
 function playFullSong() {
   if (!fullPattern) generateSequence();
   playbackMode = 'song';
-  document.getElementById('playBtn').disabled = true;
-  document.getElementById('stopBtn').disabled = false;
-  playPattern(() => fullPattern.events, fullPattern.totalBeats, highlightTimelineBeat, () => {
-    document.getElementById('playBtn').disabled = false;
-    document.getElementById('stopBtn').disabled = true;
-  }, {
+  playPattern(() => fullPattern.events, fullPattern.totalBeats, highlightTimelineBeat, () => setPlayButton(false), {
     startBeat: tlPlayheadBeat, loopStart: tlLoopStart ?? 0, loopEnd: tlLoopEnd ?? fullPattern.totalBeats,
     // Live source of the loop range, so a loop set or cleared during playback takes effect (the pattern itself is re-sent on edits).
     getBounds: () => ({ key: 'song', totalBeats: fullPattern.totalBeats, loopStart: tlLoopStart ?? 0, loopEnd: tlLoopEnd ?? fullPattern.totalBeats }),
@@ -506,9 +500,8 @@ window.addEventListener('load', () => {
     // stopPlayback() is idempotent, so re-checking every tick is harmless.
     if (msg.playing && playing) stopPlayback();
 
-    // Play button stays disabled while the host is playing OR a preview
-    // session is running.
-    document.getElementById('playBtn').disabled = msg.playing || playing;
+    // Play button is disabled while the host is playing.
+    document.getElementById('playBtn').disabled = msg.playing;
 
     // Yield to an active preview session so the two cursor sources don't
     // fight over the same #tlPlayhead element.

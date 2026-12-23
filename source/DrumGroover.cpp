@@ -499,6 +499,8 @@ void DrumGroover::CloseWindow()
     mResizeTimerWnd = nullptr;
   }
 #endif
+  // The preview playback ends with the editor: without it there is no Stop button, and it would play on over the host's transport.
+  mPreviewScheduler.Stop();
   WebViewEditorDelegate::CloseWindow();
 }
 

@@ -2363,10 +2363,10 @@ document.getElementById('rerollAllBtn').addEventListener('click', rerollActiveBl
 document.getElementById('rerollAllBlocksBtn').addEventListener('click', rerollAllBlocksGlobal);
 
 document.getElementById('playBtn').addEventListener('click', () => {
+  if (playing) { stopPlayback(); return; }   // Play is an on/off button
   const activeTab = document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab;
   if (activeTab === 'timeline' || activeTab === 'mixer') playFullSong(); else playActiveBlock();
 });
-document.getElementById('stopBtn').addEventListener('click', stopPlayback);
 
 const tlZoomSlider = document.getElementById('tlZoomSlider');
 const tlZoomVal = document.getElementById('tlZoomVal');
@@ -2529,7 +2529,7 @@ function initTabs() {
       const tabPlayMode = target === 'noteEditor' ? 'block' : (target === 'timeline' || target === 'mixer') ? 'song' : null;
       if (playbackMode && playbackMode !== tabPlayMode) stopPlayback();
       // The Drum Engine has no playback of its own: no Play/Stop there, so it is never unclear what would play.
-      for (const id of ['playBtn', 'stopBtn']) { const el = document.getElementById(id); if (el) el.style.display = (target === 'drumEngine') ? 'none' : ''; }
+      { const el = document.getElementById('playBtn'); if (el) el.style.display = (target === 'drumEngine') ? 'none' : ''; }
       buttons.forEach(b => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.tab-panel').forEach(p => {
         p.classList.toggle('active', p.dataset.tabPanel === target);
@@ -2660,7 +2660,7 @@ function invertNoteSelection() {
 
 document.addEventListener('keydown', e => {
   if (e.code==='Space' && e.target.tagName!=='INPUT' && e.target.tagName!=='SELECT' && document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab !== 'drumEngine') {
-    e.preventDefault(); if (playing) stopPlayback(); else document.getElementById('playBtn').click();
+    e.preventDefault(); document.getElementById('playBtn').click();
   }
   const inField = e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA' || e.target.tagName==='SELECT';
   if (e.key === 'Tab' && !inField) {

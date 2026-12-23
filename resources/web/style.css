@@ -180,10 +180,12 @@ body { overflow:hidden; }
 .btn:active:not(:disabled) { background:rgba(255,255,255,.18); }
 .btn:disabled { opacity:.35; cursor:default; }
 .btn.primary { padding:5px 14px; min-width:0; justify-content:center; }
-.btn.stop-btn { padding:5px 14px; }
-.btn .tr-icon { width:14px; height:14px; flex-shrink:0; } /* Play triangle / Stop square: drawn shapes, larger than the text glyphs they replace */
-#playBtn .tr-icon { color:#9BE15D; }
-#stopBtn .tr-icon { color:#FF7A6E; }
+/* Play is an on/off button: green key with a status LED, lit while the preview plays. */
+#playBtn { border-color:#72B01D; color:#C1E4B2; background:#243818; min-width:92px; height:30px; align-self:center; padding:0 14px; gap:8px; font-size:12.5px; }
+#playBtn:hover:not(:disabled) { background:rgba(255,255,255,.10); color:#fff; }
+#playBtn:disabled { opacity:1; color:#D3D4D7; border-color:var(--border); background:var(--panel); }
+#playBtn .led { width:8px; height:8px; border-radius:50%; background:#6A707C; flex:none; }
+#playBtn.on .led { background:#9BE15D; box-shadow:0 0 8px #9BE15D; }
 /* Auto All (Mixer tab only) is not a transport control: set it apart with a gap and a divider. */
 #mxAutoAllBtn { position:relative; margin-left:14px; }
 #mxAutoAllBtn::before { content:''; position:absolute; left:-10px; top:4px; bottom:4px; width:1px; background:var(--border); }
