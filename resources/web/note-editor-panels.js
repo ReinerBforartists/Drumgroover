@@ -384,22 +384,41 @@ function neAddModeIcon(row, dials, block, key, title, onApply) {
   }));
 }
 
-// Applies lock state to a whole dial row (one icon per locked group, disables all dials if fully locked).
+// Lock overlay across a card's knobs: a click anywhere on it discards the hand edits. No onClick removes it.
+function neSetLockOverlay(cluster, tip, onClick) {
+  const knobs = cluster.querySelector('.cluster-knobs');
+  let overlay = knobs.querySelector(':scope > .lock-overlay');
+  if (!onClick) { if (overlay) overlay.remove(); return; }
+  if (!overlay) {
+    overlay = document.createElement('button');
+    overlay.type = 'button';
+    overlay.className = 'lock-overlay';
+    overlay.textContent = '🔒';
+    knobs.appendChild(overlay);
+  }
+  overlay.dataset.tooltip = tip;
+  overlay.onclick = (e) => { e.stopPropagation(); onClick(); };
+}
+
+// Applies lock state to a dial card: overlay if every group is locked, else one title icon per locked group.
 function neApplyDialRowLock(row, dials, groups, block, opts) {
   const iconHost = row.titleLabel || (dials[0] && dials[0].querySelector('.ctrl-label'));
   const turnaround = !!(opts && opts.turnaround);
   const lockedGroups = groups.filter(g => block.lockedGroups && block.lockedGroups[turnaround ? neTurnaroundLockKey(g) : g]);
-  if (iconHost) {
+  const fullyLocked = groups.length > 0 && lockedGroups.length === groups.length;
+  const tip = turnaround ? NE_TURNAROUND_LOCK_TIP : 'Locked\nThis group was manually edited in the note editor. Click to discard those edits and let the knobs control it again.';
+  const unlock = turnaround ? unlockTurnaround : unlockGroup;
+  neSetLockOverlay(row, tip, fullyLocked ? () => lockedGroups.forEach(g => unlock(g)) : null);
+  if (iconHost && !fullyLocked) {
     lockedGroups.forEach(g => {
       const icon = document.createElement('span');
       icon.className = 'group-lock-icon';
       icon.textContent = '🔒';
-      icon.dataset.tooltip = turnaround ? NE_TURNAROUND_LOCK_TIP : 'Locked\nThis group was manually edited in the note editor. Click to discard those edits and let the knobs control it again.';
-      icon.addEventListener('click', (e) => { e.stopPropagation(); (turnaround ? unlockTurnaround : unlockGroup)(g); });
+      icon.dataset.tooltip = tip;
+      icon.addEventListener('click', (e) => { e.stopPropagation(); unlock(g); });
       iconHost.appendChild(icon);
     });
   }
-  const fullyLocked = groups.length > 0 && lockedGroups.length === groups.length;
   dials.forEach(d => { if (d.slider) d.slider.disabled = fullyLocked; });
   row.classList.toggle('ne-ctl-locked', fullyLocked);
   return fullyLocked;
@@ -664,27 +683,15 @@ function neBuildBreakPanel(panel, ctx) {
 
   // Lock display for Break controls (uses specific regenerate functions)
   const lockBreakControlRow = (row, dials, groups, regenerateFn) => {
-    const iconHost = row.titleLabel || (dials[0] && dials[0].querySelector('.ctrl-label'));
     const lockedNow = groups.filter(gid => block.lockedGroups && block.lockedGroups[gid]);
-    if (iconHost) {
-      lockedNow.forEach(gid => {
-        const icon = document.createElement('span');
-        icon.className = 'group-lock-icon';
-        icon.textContent = '🔒';
-        icon.dataset.tooltip = 'Locked\nThis group was manually edited in the note editor. Click to discard those edits and let the knobs control it again.';
-        icon.addEventListener('click', (e) => {
-          e.stopPropagation();
-          neUndoable('Discard edits', async () => {
-            block.lockedGroups[gid] = false;
-            await regenerateFn();
-            updateGroupLockUI();
-            renderNoteEditor();
-          });
-        });
-        iconHost.appendChild(icon);
-      });
-    }
     const fullyLocked = lockedNow.length > 0;
+    neSetLockOverlay(row, 'Locked\nThis group was manually edited in the note editor. Click to discard those edits and let the knobs control it again.',
+      fullyLocked ? () => neUndoable('Discard edits', async () => {
+        lockedNow.forEach(gid => { block.lockedGroups[gid] = false; });
+        await regenerateFn();
+        updateGroupLockUI();
+        renderNoteEditor();
+      }) : null);
     dials.forEach(d => { if (d.slider) d.slider.disabled = fullyLocked; });
     row.classList.toggle('ne-ctl-locked', fullyLocked);
   };
@@ -742,11 +749,11 @@ function neBuildBreakPanel(panel, ctx) {
   lockBreakControlRow(breakFillDialRow, [bsDial, bdDial], mainGroups(), regenerateMain);
   breakFillDialRow.classList.add('ne-ctl-nosep');
   neAddRerollIcon(breakFillDialRow, [bsDial, bdDial], 'Reroll\nGenerates a new ' + neFillKind(block).toLowerCase() + ' with a fresh random seed — Length, Amount and instruments stay unchanged.', () => {
-    if (mainIsLocked()) { neMsg('Manually edited — click the 🔒 above to discard first.'); return; }
+    if (mainIsLocked()) { neMsg('Manually edited — click the 🔒 on the card to discard first.'); return; }
     neUndoable('Reroll ' + neFillKind(block).toLowerCase(), () => { block.breakSeed = Math.floor(Math.random()*1e9); return regenerateMain(); });
   });
   neAddModeIcon(breakFillDialRow, [bsDial, bdDial], block, 'break', neFillKind(block), (m, f) => {
-    if (mainIsLocked()) { neMsg('Manually edited — click the 🔒 above to discard first.'); return; }
+    if (mainIsLocked()) { neMsg('Manually edited — click the 🔒 on the card to discard first.'); return; }
     neUndoable(neFillKind(block) + ' pattern mode', () => { neEnsureSeed(block, 'breakSeed'); setPatternSpec(block, 'break', m, f); return regenerateMain(); });
   });
 
@@ -784,11 +791,11 @@ function neBuildBreakPanel(panel, ctx) {
   const breakKickDialRow = neToolbarCluster(neFillKind(block) + ' Kick', [bksDial, bkdDial]);
   lockBreakControlRow(breakKickDialRow, [bksDial, bkdDial], ['kick'], regenerateKickOnly);
   neAddRerollIcon(breakKickDialRow, [bksDial, bkdDial], 'Reroll\nGenerates a new ' + neFillKind(block) + ' Kick pulse with a fresh random seed. Only audible below 100% Amount.', () => {
-    if (kickIsLocked()) { neMsg('Manually edited — click the 🔒 above to discard first.'); return; }
+    if (kickIsLocked()) { neMsg('Manually edited — click the 🔒 on the card to discard first.'); return; }
     neUndoable('Reroll ' + neFillKind(block).toLowerCase() + ' kick', () => { block.breakKickSeed = Math.floor(Math.random()*1e9); return regenerateKickOnly(); });
   });
   neAddModeIcon(breakKickDialRow, [bksDial, bkdDial], block, 'breakKick', neFillKind(block) + ' Kick', (m, f) => {
-    if (kickIsLocked()) { neMsg('Manually edited — click the 🔒 above to discard first.'); return; }
+    if (kickIsLocked()) { neMsg('Manually edited — click the 🔒 on the card to discard first.'); return; }
     neUndoable(neFillKind(block) + ' kick pattern mode', () => { setPatternSpec(block, 'breakKick', m, f); return regenerateKickOnly(); });
   });
 }

@@ -1149,27 +1149,30 @@ async function neApplyTimeSignature(genreFeel, prev) {
   }
 }
 
+const NE_GROUP_LOCK_TIP = 'Discard Edits\nThis group was manually edited. Click to discard that and hand it back to the knobs.';
+
 function updateGroupLockUI() {
   const block = findBlock(activeBlockId);
   const clusters = [
-    { group: 'kick',  knobs: ['kickSubdivision','kickDensity','kickVariation','kickPhrase'],   icon: 'kickLockIcon' },
-    { group: 'snare', knobs: ['snareSubdivision','snareDensity','snareGhostDensity','snareRim','snarePhrase'], icon: 'snareLockIcon' },
-    { group: 'hihat', knobs: ['hihatSubdivision','hihatDensity','hihatOpen','hihatPhrase'], icon: 'hihatLockIcon' },
-    { group: 'ride',  knobs: ['rideSubdivision','rideDensity','rideVariation','ridePhrase'],   icon: 'rideLockIcon' },
-    { group: 'toms',  knobs: ['tomsSubdivision','tomsDensity','tomsVariation','tomsPhrase'],  icon: 'tomsLockIcon' },
-    { group: 'cymbals', knobs: ['cymbalsSubdivision','cymbalsDensity','cymbalsVariation','cymbalsPhrase'], icon: 'cymbalsLockIcon' },
+    { group: 'kick',  knobs: ['kickSubdivision','kickDensity','kickVariation','kickPhrase'] },
+    { group: 'snare', knobs: ['snareSubdivision','snareDensity','snareGhostDensity','snareRim','snarePhrase'] },
+    { group: 'hihat', knobs: ['hihatSubdivision','hihatDensity','hihatOpen','hihatPhrase'] },
+    { group: 'ride',  knobs: ['rideSubdivision','rideDensity','rideVariation','ridePhrase'] },
+    { group: 'toms',  knobs: ['tomsSubdivision','tomsDensity','tomsVariation','tomsPhrase'] },
+    { group: 'cymbals', knobs: ['cymbalsSubdivision','cymbalsDensity','cymbalsVariation','cymbalsPhrase'] },
   ];
   const fillBlockActive = isFillGeneratedBlock(block);
   // Intro, Outro and Break blocks have no use for the group clusters (CSS hides them).
   document.querySelector('.ne-editing-toolbar .controls')?.classList.toggle('ne-fill-block', fillBlockActive);
-  clusters.forEach(({ group, knobs, icon }) => {
+  clusters.forEach(({ group, knobs }) => {
     const locked = fillBlockActive || !!(block && block.lockedGroups && block.lockedGroups[group]);
     knobs.forEach(id => {
       const el = document.getElementById(id);
       el.disabled = locked;
       el.closest('.ctrl').classList.toggle('knob-disabled', locked);
     });
-    document.getElementById(icon).style.display = (!fillBlockActive && locked) ? 'inline' : 'none';
+    neSetLockOverlay(document.getElementById(knobs[0]).closest('.knob-cluster'), NE_GROUP_LOCK_TIP,
+      (!fillBlockActive && locked) ? () => unlockGroup(group) : null);
   });
   // Custom cluster: dynamic group id per track — only relevant while the cluster is visible
   // (a custom track is focused). Same lock semantics as the six engine groups.
@@ -1183,7 +1186,7 @@ function updateGroupLockUI() {
       el.disabled = locked;
       el.closest('.ctrl').classList.toggle('knob-disabled', locked);
     });
-    document.getElementById('customLockIcon').style.display = (!fillBlockActive && locked) ? 'inline' : 'none';
+    neSetLockOverlay(customClusterEl, NE_GROUP_LOCK_TIP, (!fillBlockActive && locked) ? () => unlockGroup(gid) : null);
   }
 
   const kickLocked = fillBlockActive || !!(block && block.lockedGroups && block.lockedGroups.kick);
@@ -1403,12 +1406,6 @@ document.getElementById('consolidateSongBtn').addEventListener('click', () => {
   generateSongMenu.style.display = 'none';
   consolidateSong();
 });
-document.getElementById('kickLockIcon').addEventListener('click', () => unlockGroup('kick'));
-document.getElementById('snareLockIcon').addEventListener('click', () => unlockGroup('snare'));
-document.getElementById('hihatLockIcon').addEventListener('click', () => unlockGroup('hihat'));
-document.getElementById('rideLockIcon').addEventListener('click', () => unlockGroup('ride'));
-document.getElementById('tomsLockIcon').addEventListener('click', () => unlockGroup('toms'));
-document.getElementById('cymbalsLockIcon').addEventListener('click', () => unlockGroup('cymbals'));
 document.getElementById('gmNotesToggle').addEventListener('change', (e) => {
   showGmNotes = e.target.checked;
   renderNoteEditor();

@@ -393,7 +393,12 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .pattern-mode-help { margin-top:4px; font-size:var(--fs-sm); opacity:.7; line-height:1.4; }
 .knob-cluster input:disabled { opacity:.35; cursor:not-allowed; }
 .ne-sidebar-heading { color:color-mix(in srgb, var(--acc) 35%, #fff); font-size:13px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
-.ne-fill-cluster.ne-ctl-locked .cluster-knobs { opacity:.45; cursor:not-allowed; }
+.ne-fill-cluster.ne-ctl-locked .cluster-knobs > .ctrl { opacity:.45; }
+/* Locked card: the overlay across the knobs is the discard button (the title, dice and selects stay free). */
+.ne-editing-toolbar .cluster-knobs { position:relative; }
+.lock-overlay { position:absolute; inset:0; z-index:3; display:flex; align-items:center; justify-content:center; padding:0; border:1px solid transparent; border-radius:var(--r-card); font-size:34px; line-height:1; cursor:pointer;
+  background:radial-gradient(ellipse closest-side, color-mix(in srgb, var(--bg) 85%, transparent) 35%, transparent 100%); }
+.lock-overlay:hover { border-color:var(--acc); background-color:color-mix(in srgb, var(--acc) 14%, transparent); }
 /* Intro/Outro/Break: only Reroll and the fill clusters remain (the custom cluster sets an inline display). */
 .ne-editing-toolbar .controls.ne-fill-block > .knob-cluster:not(#mainKnobCluster) { display:none !important; }
 .ctrl.knob-disabled .knob-visual { opacity:.35; cursor:not-allowed; }
