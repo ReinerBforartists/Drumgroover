@@ -798,6 +798,63 @@ document.addEventListener('scroll', closeCustomSelectPopup, true);
 
 document.querySelectorAll('select').forEach(wireCustomSelect);
 
+// =========================================
+// SIDEBAR FIELDS: MOUSE WHEEL
+// =========================================
+// One notch = one step, no wrap-around. The field follows at once; 'change' fires when the wheel rests.
+(function wireSidebarFieldWheel() {
+  const COMMIT_DELAY_MS = 250;
+  const SCROLL_GESTURE_MS = 300;
+  let pending = null, timer = null, lastScrollWheel = -Infinity;
+
+  const flush = () => {
+    if (!pending) return;
+    const el = pending;
+    pending = null;
+    clearTimeout(timer);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    if (el.tagName === 'SELECT') el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+
+  // dir is +1 for wheel up: numbers get larger, Snap gets finer, plain lists move towards their first entry.
+  const step = (el, dir) => {
+    if (el.tagName !== 'SELECT') {
+      const before = el.value;
+      if (dir > 0) el.stepUp(); else el.stepDown();
+      return el.value !== before;
+    }
+    let options = Array.from(el.options).filter(o => !o.disabled);
+    if (el.id === 'subdivision') options.sort((a, b) => a.value - b.value);
+    else if (el.id !== 'numerator' && el.id !== 'denominator') options.reverse();
+    const next = options[options.findIndex(o => o.value === el.value) + dir];
+    if (!next) return false;
+    el.value = next.value;
+    return true;
+  };
+
+  document.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey || !e.deltaY) return;
+    const el = e.target.closest && e.target.closest('.ne-sidebar-col select, .ne-sidebar-col input[type="number"]');
+    // A scroll that is already running keeps scrolling when a field slides under the pointer.
+    if (!el || e.timeStamp - lastScrollWheel < SCROLL_GESTURE_MS) { lastScrollWheel = e.timeStamp; return; }
+    e.preventDefault();
+    if (el.disabled) return;
+    if (pending && pending !== el) {
+      flush();
+      if (!el.isConnected) return; // the commit rebuilt the sidebar
+    }
+    closeCustomSelectPopup();
+    if (!step(el, e.deltaY < 0 ? 1 : -1)) return;
+    pending = el;
+    clearTimeout(timer);
+    timer = setTimeout(flush, COMMIT_DELAY_MS);
+  }, { passive: false });
+
+  // A click or key press must see the committed value.
+  document.addEventListener('pointerdown', flush, true);
+  document.addEventListener('keydown', flush, true);
+})();
+
 const addBlockMenu = document.getElementById('addBlockMenu');
 registerToolbarMenu('addBlockBtn', 'addBlockMenu', () => {
   document.getElementById('clearAllBlocksBtn').disabled = blocksList.length === 0;

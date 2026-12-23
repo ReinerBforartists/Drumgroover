@@ -167,6 +167,7 @@ const DGG_HOTKEYS = {
   <b>Arrow Up/Down</b> — switch each selected note to the previous / next articulation of its group.<br>
   <b>Ctrl+C</b> / <b>Ctrl+X</b> / <b>Ctrl+V</b> — copy / cut / paste.<br>
   <b>Ctrl + mouse wheel</b> — zoom at the cursor; <b>middle-drag</b> pans.<br>
+  <b>Mouse wheel</b> over a sidebar field — step its value; it applies when the wheel rests.<br>
   <b>Drag</b> — rectangle select.<br>
   <b>Shift+drag</b> — toggle the notes it touches.<br>
   <b>Ctrl+drag</b> — paint / erase notes along a row.<br>
