@@ -85,7 +85,11 @@
         <div class="add-block-menu ne-settings-panel" id="neSettingsPanel" style="display:none;">
           <label class="gm-toggle" id="gmToggleLabel" data-tooltip="Show GM Notes&#10;Adds an editable MIDI/GM note-number field to every instrument row — lets you remap a track to a different sample/note without touching your DAW mapping."><input type="checkbox" id="gmNotesToggle"> Show GM Notes</label>
           <label class="gm-toggle" id="infoStringToggleLabel" data-tooltip="Show Info String&#10;Shows or hides the info strip above the grid (genre and feel, time signature and snap, number of blocks and notes, seed). Purely cosmetic."><input type="checkbox" id="infoStringToggle" checked> Show Info String</label>
-          <label class="gm-toggle" id="showToolbarToggleLabel" data-tooltip="Show toolbar&#10;Shows or hides the generator controls: the group knobs, rerolls and pattern modes in the toolbar, Genre and Feel, and the Fill, Break and instrument settings in the sidebar. Snap, Time Signature, the block length and the selection tools (Quant, Swing, Rnd, Nudge) in the sidebar stay. Turn it off if you set your notes by hand."><input type="checkbox" id="showToolbarToggle" checked> Show toolbar</label>
+          <label class="gm-toggle" id="showToolbarToggleLabel" data-tooltip="Show toolbar&#10;Shows or hides the generator controls: the group knobs and rerolls in the toolbar, Pattern modes in this menu, Genre and Feel, and the Fill, Break and instrument settings in the sidebar. Snap, Time Signature, the block length and the selection tools (Quant, Swing, Rnd, Nudge) in the sidebar stay. Turn it off if you set your notes by hand."><input type="checkbox" id="showToolbarToggle" checked> Show toolbar</label>
+          <div class="add-block-menu-item has-submenu ne-gen-only" id="patternModesItem">
+            <span>Pattern modes</span><span class="menu-hotkey">▸</span>
+            <div class="add-block-menu submenu-flyout" id="patternModesSubmenu"></div>
+          </div>
           <div class="add-block-menu-sep"></div>
           <div class="add-block-menu-item has-submenu">
             <span>Confirm dialogs</span><span class="menu-hotkey">▸</span>
@@ -432,7 +436,7 @@
             <div class="ne-editing-toolbar" id="neEditingToolbar">
           <div class="controls">
             <div class="knob-cluster" id="mainKnobCluster">
-              <div class="cluster-title">Reroll <span id="mainPatternMode" class="group-lock-icon pattern-mode-icon" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Reroll</div>
               <div class="cluster-knobs">
                 <div class="ctrl"><div class="ctrl-label">Block</div><span id="rerollAllBtn" class="group-lock-icon reroll-big" style="cursor:pointer" data-tooltip="Reroll Block&#10;Rerolls this block. Locked groups are skipped.">🎲</span></div>
                 <div class="ctrl"><div class="ctrl-label">All</div><span id="rerollAllBlocksBtn" class="group-lock-icon reroll-big" style="cursor:pointer" data-tooltip="Reroll All Blocks&#10;Rerolls all blocks. Locked groups are skipped.">🎲</span></div>
@@ -440,7 +444,7 @@
             </div>
 
             <div class="knob-cluster">
-              <div class="cluster-title">Kick <span id="kickRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span><span id="kickPatternMode" class="group-lock-icon pattern-mode-icon" data-group="kick" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Kick <span id="kickRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span></div>
               <div class="cluster-knobs">
                 <div class="ctrl" data-tooltip="Subdivision&#10;Which grid this instrument's pattern is generated on — coarser (8th) keeps it simple, finer (up to 64th) allows busier, more detailed patterns."><div class="ctrl-label">Subdiv <span class="val" id="kickSubdivisionVal">16th</span></div><input type="range" id="kickSubdivision" min="0" max="3" step="1" value="1"></div>
                 <div class="ctrl" data-tooltip="Density&#10;How many of the grid's steps actually get a hit — higher = busier."><div class="ctrl-label">Dens <span class="val" id="kickDensityVal">50%</span></div><input type="range" id="kickDensity" min="0" max="100" value="50"></div>
@@ -450,7 +454,7 @@
             </div>
 
             <div class="knob-cluster">
-              <div class="cluster-title">Snare <span id="snareRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span><span id="snarePatternMode" class="group-lock-icon pattern-mode-icon" data-group="snare" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Snare <span id="snareRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span></div>
               <div class="cluster-knobs">
                 <div class="ctrl" data-tooltip="Subdivision&#10;Which grid this instrument's pattern is generated on — coarser (8th) keeps it simple, finer (up to 64th) allows busier, more detailed patterns."><div class="ctrl-label">Subdiv <span class="val" id="snareSubdivisionVal">16th</span></div><input type="range" id="snareSubdivision" min="0" max="3" step="1" value="1"></div>
                 <div class="ctrl" data-tooltip="Density&#10;How many of the grid's steps actually get a hit — higher = busier."><div class="ctrl-label">Dens <span class="val" id="snareDensityVal">50%</span></div><input type="range" id="snareDensity" min="0" max="100" value="50"></div>
@@ -461,7 +465,7 @@
             </div>
 
             <div class="knob-cluster">
-              <div class="cluster-title">Hi-Hat <span id="hihatRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span><span id="hihatPatternMode" class="group-lock-icon pattern-mode-icon" data-group="hihat" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Hi-Hat <span id="hihatRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span></div>
               <div class="cluster-knobs">
                 <div class="ctrl" data-tooltip="Subdivision&#10;Which grid this instrument's pattern is generated on — coarser (8th) keeps it simple, finer (up to 64th) allows busier, more detailed patterns."><div class="ctrl-label">Subdiv <span class="val" id="hihatSubdivisionVal">16th</span></div><input type="range" id="hihatSubdivision" min="0" max="3" step="1" value="1"></div>
                 <div class="ctrl" data-tooltip="Density&#10;How many of the grid's steps actually get a hit — higher = busier."><div class="ctrl-label">Dens <span class="val" id="hihatDensityVal">50%</span></div><input type="range" id="hihatDensity" min="0" max="100" value="50"></div>
@@ -471,7 +475,7 @@
             </div>
 
             <div class="knob-cluster">
-              <div class="cluster-title">Ride <span id="rideRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span><span id="ridePatternMode" class="group-lock-icon pattern-mode-icon" data-group="ride" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Ride <span id="rideRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span></div>
               <div class="cluster-knobs">
                 <div class="ctrl" data-tooltip="Subdivision&#10;Which grid this instrument's pattern is generated on — coarser (8th) keeps it simple, finer (up to 64th) allows busier, more detailed patterns."><div class="ctrl-label">Subdiv <span class="val" id="rideSubdivisionVal">16th</span></div><input type="range" id="rideSubdivision" min="0" max="3" step="1" value="1"></div>
                 <div class="ctrl" data-tooltip="Density&#10;How many of the grid's steps actually get a hit — higher = busier."><div class="ctrl-label">Dens <span class="val" id="rideDensityVal">50%</span></div><input type="range" id="rideDensity" min="0" max="100" value="50"></div>
@@ -481,7 +485,7 @@
             </div>
 
             <div class="knob-cluster">
-              <div class="cluster-title">Toms <span id="tomsRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span><span id="tomsPatternMode" class="group-lock-icon pattern-mode-icon" data-group="toms" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Toms <span id="tomsRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span></div>
               <div class="cluster-knobs">
                 <div class="ctrl" data-tooltip="Subdivision&#10;Which grid this instrument's pattern is generated on — coarser (8th) keeps it simple, finer (up to 64th) allows busier, more detailed patterns."><div class="ctrl-label">Subdiv <span class="val" id="tomsSubdivisionVal">16th</span></div><input type="range" id="tomsSubdivision" min="0" max="3" step="1" value="1"></div>
                 <div class="ctrl" data-tooltip="Density&#10;How many of the grid's steps actually get a hit — higher = busier."><div class="ctrl-label">Dens <span class="val" id="tomsDensityVal">0%</span></div><input type="range" id="tomsDensity" min="0" max="100" value="0"></div>
@@ -491,7 +495,7 @@
             </div>
 
             <div class="knob-cluster">
-              <div class="cluster-title">Cymbals <span id="cymbalsRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span><span id="cymbalsPatternMode" class="group-lock-icon pattern-mode-icon" data-group="cymbals" style="cursor:pointer">C</span></div>
+              <div class="cluster-title">Cymbals <span id="cymbalsRerollBtn" class="group-lock-icon" style="cursor:pointer" data-tooltip="Reroll&#10;Generates a new pattern with a fresh seed — same Density/Subdivision. Skipped if this group is locked.">🎲</span></div>
               <div class="cluster-knobs">
                 <div class="ctrl" data-tooltip="Subdivision&#10;Which grid this instrument's pattern is generated on — coarser (8th) keeps it simple, finer (up to 64th) allows busier, more detailed patterns."><div class="ctrl-label">Subdiv <span class="val" id="cymbalsSubdivisionVal">16th</span></div><input type="range" id="cymbalsSubdivision" min="0" max="3" step="1" value="1"></div>
                 <div class="ctrl" data-tooltip="Density&#10;How many of the grid's steps actually get a hit — higher = busier."><div class="ctrl-label">Dens <span class="val" id="cymbalsDensityVal">0%</span></div><input type="range" id="cymbalsDensity" min="0" max="100" value="0"></div>

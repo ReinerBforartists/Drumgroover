@@ -925,7 +925,7 @@ document.getElementById('discardAllEditsGlobalBtn').addEventListener('click', ()
 
 const neSettingsPanel = document.getElementById('neSettingsPanel');
 const neSettingsBtn = document.getElementById('neSettingsBtn');
-registerToolbarMenu('neSettingsBtn', 'neSettingsPanel');
+registerToolbarMenu('neSettingsBtn', 'neSettingsPanel', () => buildPatternModesMenu());
 registerToolbarMenu('tlOptionsMenuBtn', 'tlOptionsMenu');
 registerToolbarMenu('mxOptionsMenuBtn', 'mxOptionsMenu');
 fileMenu.querySelectorAll('.add-block-menu-item').forEach(btn => {
@@ -1111,11 +1111,7 @@ function syncKnobsToBlock(block) {
   set('cymbalsVariation', cymbals.variation||0, 'cymbalsVariationVal', (cymbals.variation||0)+'%');
   syncPhrase('cymbals', 'cymbals', cymbals.phrase);
 
-  ['kick', 'snare', 'hihat', 'ride', 'toms', 'cymbals'].forEach(g => {
-    const modeEl = document.getElementById(g + 'PatternMode');
-    if (modeEl) paintPatternModeIcon(modeEl, getPatternModeName(block, g));
-  });
-  refreshMainPatternModeIcon();
+  closeStalePatternModePanel();
 
   // Custom cluster: only while a custom track is focused (cluster visible).
   const customTrack = activeCustomTrack();
@@ -2112,14 +2108,7 @@ async function rerollGroup(groupId) {
   await REROLL_FNS[groupId]();
 }
 Object.keys(REROLL_FNS).forEach(g => document.getElementById(g+'RerollBtn').addEventListener('click', () => rerollGroup(g)));
-// Pattern mode letter next to the dice: a popup picks the mode, the letter shows the current one.
-function paintPatternModeIcon(el, mode) {
-  const info = PATTERN_MODE_INFO[mode] || PATTERN_MODE_INFO.classic;
-  el.textContent = info.letter;
-  el.classList.toggle('mode-on', mode !== 'classic' && !!PATTERN_MODE_INFO[mode]);
-  el.dataset.tooltip = `Pattern mode: ${info.label}\n${info.tip} Click to change. Density stays exact in every mode.`;
-}
-// The pattern mode panel stays open while you pick modes and edit a formula. It closes with Esc, a click outside or a second click on its letter.
+// The pattern mode panel stays open while you pick modes and edit a formula. It closes with Esc or a click outside.
 let patternModePanel = null;
 function closePatternModePanel() {
   if (!patternModePanel) return;
@@ -2128,9 +2117,8 @@ function closePatternModePanel() {
   patternModePanel.el.remove();
   patternModePanel = null;
 }
-// opts: anchor (the letter button), title, block, getMode(), getFormula(), onApply(mode, formula)
+// opts: anchor (the panel opens below it), title, block, getMode(), getFormula(), onApply(mode, formula)
 function openPatternModePanel(opts) {
-  if (patternModePanel && patternModePanel.anchor === opts.anchor) { closePatternModePanel(); return; }
   closePatternModePanel();
   let mode = opts.getMode();
   let formula = opts.getFormula();
@@ -2231,9 +2219,9 @@ function openPatternModePanel(opts) {
 
   const onKey = (e) => { if (e.key === 'Escape') closePatternModePanel(); };
   document.addEventListener('keydown', onKey, true);
-  // A click outside closes the panel; the click itself still reaches its target. The letter button toggles the panel on its own.
+  // A click outside closes the panel; the click itself still reaches its target.
   const onDown = (e) => {
-    if (el.contains(e.target) || opts.anchor.contains(e.target) || e.target.closest('.custom-select-list')) return;
+    if (el.contains(e.target) || e.target.closest('.custom-select-list')) return;
     closePatternModePanel();
   };
   document.addEventListener('mousedown', onDown, true);
@@ -2243,76 +2231,84 @@ function openPatternModePanel(opts) {
   const w = el.offsetWidth * scale, h = el.offsetHeight * scale;   // the panel scales with the UI (transform), so clamp its scaled size
   el.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - w - 4)) + 'px';
   el.style.top = Math.max(4, Math.min(rect.bottom + 2, window.innerHeight - h - 4)) + 'px';
-  patternModePanel = { el, anchor: opts.anchor, blockId: opts.block.id, onKey, onDown };
+  patternModePanel = { el, blockId: opts.block.id, onKey, onDown };
 }
-function paintPatternModeIcon(el, mode) {
-  const info = PATTERN_MODE_INFO[mode] || PATTERN_MODE_INFO.classic;
-  el.textContent = info.letter;
-  el.classList.toggle('mode-on', mode !== 'classic' && !!PATTERN_MODE_INFO[mode]);
-  el.dataset.tooltip = 'Pattern mode: ' + info.label + '\n' + info.tip + ' Click to change. Density stays exact in every mode.';
+function closeStalePatternModePanel() {
+  if (patternModePanel && patternModePanel.blockId !== activeBlockId) closePatternModePanel();
 }
-// A letter button that opens the mode panel. cfg: title, block, getMode(), getFormula(), onApply(mode, formula) which runs inside the caller's own undo step.
-function makePatternModeIcon(cfg) {
-  const el = document.createElement('span');
-  el.className = 'group-lock-icon pattern-mode-icon';
-  el.style.cursor = 'pointer';
-  paintPatternModeIcon(el, cfg.getMode());
-  el.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openPatternModePanel({
-      anchor: el, title: cfg.title, block: cfg.block, getMode: cfg.getMode, getFormula: cfg.getFormula,
-      onApply: (m, f) => { paintPatternModeIcon(el, m); cfg.onApply(m, f); },
-    });
-  });
-  return el;
-}
-// Static groups: keeps seed and knobs, regenerates with the new distribution (a locked group only stores the mode).
+// Options > Pattern modes: one entry per card that generates a pattern, each with its modes.
 const PATTERN_GROUP_TITLES = { kick: 'Kick', snare: 'Snare', hihat: 'Hi-Hat', ride: 'Ride', toms: 'Toms', cymbals: 'Cymbals' };
-document.querySelectorAll('.pattern-mode-icon[data-group]').forEach(icon => icon.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const groupId = icon.dataset.group;
+function patternModeCards() {
   const block = findBlock(activeBlockId);
-  if (!block) return;
-  openPatternModePanel({
-    anchor: icon, title: PATTERN_GROUP_TITLES[groupId], block,
-    getMode: () => getPatternModeName(block, groupId),
-    getFormula: () => getPatternFormula(block, groupId),
-    onApply: async (m, f) => {
-      paintPatternModeIcon(icon, m);
+  if (!block) return [];
+  const cards = [];
+  const card = (key, title, onApply) => ({
+    title, block, onApply,
+    getMode: () => getPatternModeName(block, key),
+    getFormula: () => getPatternFormula(block, key),
+  });
+  if (!isFillGeneratedBlock(block)) {
+    // The method the Block and All dice of the Reroll card use. Picking it only stores the method.
+    cards.push(card('main', 'Reroll', (m, f) => {
+      withBlockDataUndo('Reroll method ' + PATTERN_MODE_INFO[m].label + ' (' + blockDisplayName(block) + ')', block, () => {
+        setPatternSpec(block, 'main', m, f);
+      });
+    }));
+    // A group keeps seed and knobs and regenerates with the new distribution (a locked group only stores the mode).
+    Object.entries(PATTERN_GROUP_TITLES).forEach(([groupId, title]) => cards.push(card(groupId, title, async (m, f) => {
       const locked = block.lockedGroups && block.lockedGroups[groupId];
       await withBlockDataUndoAsync('Pattern mode ' + PATTERN_MODE_INFO[m].label + ' (' + blockDisplayName(block) + ')', block, async () => {
         setPatternSpec(block, groupId, m, f);
         if (!locked) await REROLL_FNS[groupId]({ suppressUndo: true });
       });
-    },
-  });
-}));
-// Reroll panel letter: the method the Block and All dice reroll with. Picking it only stores the method.
-function refreshMainPatternModeIcon() {
-  if (patternModePanel && patternModePanel.blockId !== activeBlockId) closePatternModePanel();
-  const el = document.getElementById('mainPatternMode');
-  if (!el) return;
-  const block = findBlock(activeBlockId);
-  el.style.display = (!block || isFillGeneratedBlock(block)) ? 'none' : '';
-  if (block && !isFillGeneratedBlock(block)) paintPatternModeIcon(el, getMainPatternMethod(block).mode);
+    })));
+  }
+  document.querySelectorAll('#neFillClusters > .knob-cluster').forEach(el => { if (el.patternModeCard) cards.push(el.patternModeCard); });
+  return cards;
 }
-document.getElementById('mainPatternMode').addEventListener('click', (e) => {
-  e.stopPropagation();
-  const icon = e.currentTarget;
-  const block = findBlock(activeBlockId);
-  if (!block || isFillGeneratedBlock(block)) return;
-  openPatternModePanel({
-    anchor: icon, title: 'Reroll method', block,
-    getMode: () => getPatternModeName(block, 'main'),
-    getFormula: () => getPatternFormula(block, 'main'),
-    onApply: (m, f) => {
-      paintPatternModeIcon(icon, m);
-      withBlockDataUndo('Reroll method ' + PATTERN_MODE_INFO[m].label + ' (' + blockDisplayName(block) + ')', block, () => {
-        setPatternSpec(block, 'main', m, f);
-      });
-    },
+function patternModeMenuRow(card) {
+  const row = document.createElement('div');
+  row.className = 'add-block-menu-item has-submenu';
+  const name = document.createElement('span');
+  name.textContent = card.title;
+  const current = document.createElement('span');
+  current.className = 'menu-hotkey';
+  const flyout = document.createElement('div');
+  flyout.className = 'add-block-menu submenu-flyout';
+  const buttons = {};
+  const paint = () => {
+    const mode = card.getMode();
+    current.textContent = PATTERN_MODE_INFO[mode].letter + ' \u25b8';
+    PATTERN_MODES.forEach(m => buttons[m].classList.toggle('active', m === mode));
+  };
+  PATTERN_MODES.forEach(m => {
+    const info = PATTERN_MODE_INFO[m];
+    const b = document.createElement('button');
+    b.className = 'add-block-menu-item pattern-mode-item';
+    b.textContent = info.letter + '  ' + info.label + (m === 'formula' ? '...' : '');
+    b.dataset.tooltip = info.label + '\n' + info.tip + ' Density stays exact in every mode.';
+    b.addEventListener('click', () => {
+      b.blur();   // a focused button would hold its flyout open
+      if (m !== card.getMode()) card.onApply(m, m === 'formula' && !card.getFormula().trim() ? DEFAULT_PATTERN_FORMULA : card.getFormula());
+      paint();
+      // The formula editor needs a text field, so it opens as the panel.
+      if (m !== 'formula' || card.getMode() !== 'formula') return;
+      closeAllToolbarMenus();
+      openPatternModePanel({ ...card, anchor: neSettingsBtn });
+    });
+    buttons[m] = b;
+    flyout.appendChild(b);
   });
-});
+  paint();
+  row.append(name, current, flyout);
+  return row;
+}
+function buildPatternModesMenu() {
+  closePatternModePanel();
+  const cards = patternModeCards();
+  document.getElementById('patternModesItem').style.display = cards.length ? '' : 'none';
+  document.getElementById('patternModesSubmenu').replaceChildren(...cards.map(patternModeMenuRow));
+}
 // Options > Show toolbar: off hides the generator controls (toolbar clusters, Genre, Feel, Fill/Break/instrument settings) for people who set notes by hand;
 // The selection tools (Rnd, Swing, Nudge) live in the sidebar and stay. The choice is remembered like the other options.
 const SHOW_TOOLBAR_KEY = 'dggShowToolbar';
@@ -2332,12 +2328,12 @@ showToolbarToggle.addEventListener('change', (e) => {
   dggSetItem(SHOW_TOOLBAR_KEY, e.target.checked ? '1' : '0');
   applyShowToolbar();
 });
-// Click feedback for every dice (static, Main, Custom and the Break/Fill/Turnaround rows) and pattern mode letter.
+// Click feedback for every dice (static, Main, Custom and the Break/Fill/Turnaround rows).
 document.addEventListener('click', (e) => {
   const icon = e.target.closest && e.target.closest('.group-lock-icon');
   if (!icon) return;
-  const cls = icon.classList.contains('pattern-mode-icon') ? 'mode-flash' : (icon.textContent.trim() === '🎲' ? 'dice-roll' : '');
-  if (!cls) return;
+  if (icon.textContent.trim() !== '🎲') return;
+  const cls = 'dice-roll';
   icon.classList.remove(cls);
   void icon.offsetWidth;   // restart the animation on rapid clicks
   icon.classList.add(cls);
