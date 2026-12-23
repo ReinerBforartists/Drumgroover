@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Reiner Prokein
-// checkbox (optional): { label, id } — renders an extra checkbox row (e.g.
-// "Don't ask again"). ONLY changes the resolved shape when passed, so every
-// existing call site (which doesn't pass it) keeps getting back a plain
-// boolean/values array exactly as before.
-function showModal({ title, message, fields, confirmLabel='OK', cancelLabel='Cancel', danger=false, checkbox=null }) {
+function showModal({ title, message, fields, confirmLabel='OK', cancelLabel='Cancel', danger=false }) {
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'app-modal-overlay';
@@ -20,9 +16,6 @@ function showModal({ title, message, fields, confirmLabel='OK', cancelLabel='Can
       }
       html += `<label class="app-modal-label">${f.label}</label><input type="text" class="app-modal-input" data-i="${i}" value="${(f.value||'').replace(/"/g,'&quot;')}" placeholder="${f.placeholder||''}">`;
     });
-    if (checkbox) {
-      html += `<label class="app-modal-label app-modal-checkbox-label"><input type="checkbox" class="app-modal-checkbox"> ${checkbox.label}</label>`;
-    }
     html += `<div class="app-modal-actions"><button class="btn btn-sm app-modal-cancel">${cancelLabel}</button><button class="btn btn-sm ${danger?'btn-danger':'btn-refresh'} app-modal-confirm">${confirmLabel}</button></div>`;
     box.innerHTML = html;
     overlay.appendChild(box);
@@ -36,18 +29,16 @@ function showModal({ title, message, fields, confirmLabel='OK', cancelLabel='Can
     } else {
       cancelBtn.focus();
     }
-    const checkboxEl = checkbox ? box.querySelector('.app-modal-checkbox') : null;
 
     const cleanup = () => overlay.remove();
     const doConfirm = () => {
       const values = inputs.map(inp => inp.value);
-      const dontShowAgain = checkboxEl ? checkboxEl.checked : false;
       cleanup();
-      resolve(checkbox ? { confirmed: true, dontShowAgain } : (fields ? values : true));
+      resolve(fields ? values : true);
     };
     const doCancel = () => {
       cleanup();
-      resolve(checkbox ? { confirmed: false, dontShowAgain: false } : (fields ? null : false));
+      resolve(fields ? null : false);
     };
 
     box.querySelector('.app-modal-confirm').addEventListener('click', doConfirm);
@@ -185,17 +176,6 @@ function deleteBlockWithBreaks(block) {
 
 async function clearAllBlocks() {
   if (!blocksList.length) { neMsg('There are no blocks to clear'); return; }
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Clear all blocks?',
-      message: `This deletes all ${blocksList.length} block${blocksList.length>1?'s':''} and removes them from the timeline. Undo (Ctrl+Z) brings it all back if needed.`,
-      confirmLabel: 'Clear all',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
-  }
   const savedScrollY = window.scrollY;
   const beforeBlocks = JSON.stringify(blocksList);
   const beforeSeq = JSON.stringify(songEngine.songSequence);
@@ -1479,21 +1459,18 @@ a11yControls.forEach(({ toggle, select }) => {
   });
 });
 
-const showConfirmDialogsToggle = document.getElementById('showConfirmDialogsToggle');
-function initShowConfirmDialogsToggle() {
-  if (showConfirmDialogsToggle) showConfirmDialogsToggle.checked = dggGetItem(SHOW_CONFIRM_DIALOGS_KEY) !== '0';
+function initConfirmDialogToggles() {
+  document.querySelectorAll('#confirmDialogsSubmenu input[data-confirm]').forEach(box => { box.checked = isConfirmDialogOn(box.dataset.confirm); });
 }
 if (typeof dggOnReady === 'function') {
-  dggOnReady(initShowConfirmDialogsToggle);
+  dggOnReady(initConfirmDialogToggles);
 } else {
-  initShowConfirmDialogsToggle();
+  initConfirmDialogToggles();
 }
-showConfirmDialogsToggle.addEventListener('change', (e) => {
-  dggSetItem(SHOW_CONFIRM_DIALOGS_KEY, e.target.checked ? '1' : '0');
+document.getElementById('confirmDialogsSubmenu').addEventListener('change', (e) => {
+  const type = e.target.dataset.confirm;
+  if (CONFIRM_DIALOG_TYPES.includes(type)) dggSetItem(confirmDialogKey(type), e.target.checked ? '1' : '0');
 });
-function syncShowConfirmDialogsToggle() {
-  showConfirmDialogsToggle.checked = dggGetItem(SHOW_CONFIRM_DIALOGS_KEY) !== '0';
-}
 
 // ============================================================================
 // Accessible hover zoom and clipping: a scaled .knob-cluster / .ne-dial-row is cut off by any ancestor with
@@ -1892,17 +1869,8 @@ function neRefreshAddTrackButton() {
 }
 
 // Delete a custom track (subtab ✕): removes it from the roster and its notes from every block,
-// freeing its instrument for a new track. Confirmed first; Undo brings the track and its notes back.
+// freeing its instrument for a new track. Undo brings the track and its notes back.
 async function neDeleteCustomTrack(t) {
-  let noteCount = 0;
-  blocksList.forEach(b => { noteCount += (b.data[t.id] || []).length; });
-  const ok = await showModal({
-    title:'Delete track',
-    message:`Remove "${t.label}" and its ${noteCount} note${noteCount === 1 ? '' : 's'} from all blocks?`,
-    confirmLabel:'Delete',
-    danger:true
-  });
-  if (!ok) return;
   withTracksUndo(`Delete track (${t.label})`, () => {
     const i = trackList.findIndex(x => x.id === t.id);
     if (i >= 0) trackList.splice(i, 1);

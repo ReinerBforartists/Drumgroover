@@ -1734,7 +1734,7 @@
   }
   async function presetConfirmDiscard() {
     if (!presetState.modified) return true;
-    return await showModal({ title: 'Discard mixer changes?', message: 'The mixer has changes that are not saved as a preset.', confirmLabel: 'Discard', danger: true });
+    return await dggConfirm('mixer', { title: 'Discard mixer changes?', message: 'The mixer has changes that are not saved as a preset.', confirmLabel: 'Discard', danger: true });
   }
   async function presetAskName(title, value) {
     const v = await showModal({ title, fields: [{ label: 'Name', value: value || '', placeholder: 'My mix' }], confirmLabel: 'Save' });
@@ -1787,7 +1787,7 @@
       if (!nm) return;
       if (presetState.builtin.includes(nm)) { await showModal({ title: 'Name taken', message: '"' + nm + '" is a built-in preset. Choose another name.', confirmLabel: 'OK' }); return; }
       if (presetState.names.includes(nm) && nm !== presetState.name) {
-        const ok = await showModal({ title: 'Replace preset?', message: 'A preset named "' + nm + '" already exists.', confirmLabel: 'Replace', danger: true });
+        const ok = await dggConfirm('preset', { title: 'Replace preset?', message: 'A preset named "' + nm + '" already exists.', confirmLabel: 'Replace', danger: true });
         if (!ok) return;
       }
       hostSend('mixerPresetSave', { name: nm });
@@ -1797,7 +1797,7 @@
       if (nm && nm !== presetState.name) hostSend('mixerPresetRename', { name: presetState.name, newName: nm });
     });
     item('Delete…', '', hasName, async () => {
-      const ok = await showModal({ title: 'Delete preset?', message: 'Delete "' + presetState.name + '"?', confirmLabel: 'Delete', danger: true });
+      const ok = await dggConfirm('preset', { title: 'Delete preset?', message: 'Delete "' + presetState.name + '"?', confirmLabel: 'Delete', danger: true });
       if (!ok) return;
       hostSend('mixerPresetDelete', { name: presetState.name });
       presetState.name = '';

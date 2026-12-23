@@ -8,23 +8,13 @@ function timestampSlug() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
-// Confirmation dialog setting – positive polarity (checked = show dialogs).
-const SHOW_CONFIRM_DIALOGS_KEY = 'dggShowConfirmDialogs';
-function migrateConfirmDialogSetting() {
-  if (dggGetItem(SHOW_CONFIRM_DIALOGS_KEY) !== null) return;
-  if (dggGetItem('dggSkipUnlockConfirm') === '1') dggSetItem(SHOW_CONFIRM_DIALOGS_KEY, '0');
-}
-if (typeof dggOnReady === 'function') {
-  dggOnReady(migrateConfirmDialogSetting);
-} else {
-  migrateConfirmDialogSetting();
-}
-function shouldShowConfirmDialogs() {
-  return dggGetItem(SHOW_CONFIRM_DIALOGS_KEY) !== '0';
-}
-function setShowConfirmDialogs(show) {
-  dggSetItem(SHOW_CONFIRM_DIALOGS_KEY, show ? '1' : '0');
-  syncShowConfirmDialogsToggle();
+// Confirm dialogs: only for actions Undo cannot take back. Each type can be switched off (Options > Confirm dialogs).
+const CONFIRM_DIALOG_TYPES = ['project', 'mixer', 'preset', 'cache'];
+function confirmDialogKey(type) { return 'dggConfirm_' + type; }
+function isConfirmDialogOn(type) { return dggGetItem(confirmDialogKey(type)) !== '0'; }
+// Resolves to true when the action may go on: confirmed, or this type of dialog is off.
+async function dggConfirm(type, options) {
+  return isConfirmDialogOn(type) ? showModal(options) : true;
 }
 
 // Subdivision knob values (straight resolutions): 8th through 64th.
@@ -551,34 +541,25 @@ function tracksInEngineGroup(engineGroupId) {
 async function unlockGroup(groupId) {
   const block = findBlock(activeBlockId);
   if (!block) return;
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Discard manual edits?',
-      message: `Your edits to ${groupId} in this block are discarded and it is generated again from the current knob settings.`,
-      confirmLabel: 'Discard & regenerate',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
-  }
-  block.lockedGroups = block.lockedGroups || {};
-  block.lockedGroups[groupId] = false;
-  block.lockedGroups[neTurnaroundLockKey(groupId)] = false;
-  tracksInEngineGroup(groupId).forEach(tid => { if (block.data[tid]) block.data[tid] = []; });
-  if (groupId.indexOf('custom:') === 0) {
-    const tid = groupId.slice('custom:'.length);
-    if (block.data[tid]) block.data[tid] = [];
-    await regenerateCustomGroup();
-    updateGroupLockUI();
-    return;
-  }
-  if (groupId === 'kick') await regenerateKickGroup();
-  else if (groupId === 'snare') await regenerateSnareGroup();
-  else if (groupId === 'hihat') await regenerateHihatGroup();
-  else if (groupId === 'ride') await regenerateRideGroup();
-  else if (groupId === 'toms') await regenerateTomsGroup();
-  else if (groupId === 'cymbals') await regenerateCymbalsGroup();
+  const custom = groupId.indexOf('custom:') === 0;
+  await withBlockDataUndoAsync(`Discard edits (${custom ? 'custom' : groupId})`, block, async () => {
+    block.lockedGroups = block.lockedGroups || {};
+    block.lockedGroups[groupId] = false;
+    block.lockedGroups[neTurnaroundLockKey(groupId)] = false;
+    tracksInEngineGroup(groupId).forEach(tid => { if (block.data[tid]) block.data[tid] = []; });
+    const opts = { suppressUndo: true };
+    if (custom) {
+      const tid = groupId.slice('custom:'.length);
+      if (block.data[tid]) block.data[tid] = [];
+      await regenerateCustomGroup(opts);
+    }
+    else if (groupId === 'kick') await regenerateKickGroup(opts);
+    else if (groupId === 'snare') await regenerateSnareGroup(opts);
+    else if (groupId === 'hihat') await regenerateHihatGroup(opts);
+    else if (groupId === 'ride') await regenerateRideGroup(opts);
+    else if (groupId === 'toms') await regenerateTomsGroup(opts);
+    else if (groupId === 'cymbals') await regenerateCymbalsGroup(opts);
+  });
   updateGroupLockUI();
 }
 
@@ -586,17 +567,6 @@ async function unlockGroup(groupId) {
 async function unlockTurnaround(groupId) {
   const block = findBlock(activeBlockId);
   if (!block) return;
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Discard manual edits?',
-      message: `Your edits to the ${groupId} turnaround in this block are discarded and it is generated again from the Fill settings. Notes outside the turnaround stay as they are.`,
-      confirmLabel: 'Discard & regenerate',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
-  }
   withBlockDataUndo(`Discard turnaround edits (${groupId})`, block, () => {
     block.lockedGroups = block.lockedGroups || {};
     block.lockedGroups[neTurnaroundLockKey(groupId)] = false;
@@ -675,17 +645,6 @@ async function unlockAllGroups() {
     neMsg('Nothing to discard in this block');
     return;
   }
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Discard all edits in this block?',
-      message: `This discards your manual edits in "${blockDisplayName(block)}" and regenerates it from its current knob/panel settings.`,
-      confirmLabel: 'Discard all & regenerate',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
-  }
   await withBlockDataUndoAsync(`Discard all edits (${blockDisplayName(block)})`, block, async () => {
     await discardBlockBackToGenerator(block, readGrid());
   });
@@ -698,17 +657,6 @@ async function unlockAllGroupsGlobal() {
   if (!targets.length) {
     neMsg('Nothing to discard in any block');
     return;
-  }
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Discard all edits in every block?',
-      message: `This discards manual edits across ${targets.length} block${targets.length>1?'s':''} project-wide (${targets.map(blockDisplayName).join(', ')}) and regenerates each one from its own knob/panel settings.`,
-      confirmLabel: 'Discard all & regenerate',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
   }
   stopPlayback();
   const originalActiveId = activeBlockId;
@@ -1799,17 +1747,6 @@ async function rerollAllBlocksGlobal() {
   }
   // The mode picked at Main in the open block is the method for every block.
   const method = getMainPatternMethod(findBlock(activeBlockId));
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Reroll every block?',
-      message: 'This rerolls all blocks. Locked groups are skipped.',
-      confirmLabel: 'Reroll all',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
-  }
   stopPlayback();
   const originalActiveId = activeBlockId;
   const before = JSON.stringify(blocksList);
@@ -2128,17 +2065,6 @@ function generateSong(structureKey) {
 
 async function clearSongSequence() {
   if (!songEngine.songSequence.length) { neMsg('Timeline is already empty'); return; }
-  if (shouldShowConfirmDialogs()) {
-    const res = await showModal({
-      title: 'Clear the whole timeline?',
-      message: `This removes all ${songEngine.songSequence.length} clips from the timeline. Blocks themselves are untouched — rebuild with Generate Song or by dragging blocks back in.`,
-      confirmLabel: 'Clear all',
-      danger: true,
-      checkbox: { label: "Don't ask again (re-enable in Note Editor Options → Show confirmation dialogs)" }
-    });
-    if (!res.confirmed) return;
-    if (res.dontShowAgain) setShowConfirmDialogs(false);
-  }
   tlSetSelection([]);
   withSongSequenceUndo('Clear song', () => {
     songEngine.songSequence = [];

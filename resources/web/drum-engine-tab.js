@@ -1876,7 +1876,7 @@ function deInitCacheVariantControls() {
     limitSelect.addEventListener('change', async () => {
       const gib = Number(limitSelect.value);
       if (gib * kGiB < cacheInfo.usedBytes) {
-        const ok = await showModal({
+        const ok = await dggConfirm('cache', {
           title: 'Lower Cache Limit',
           message: 'The cache currently uses <b>' + formatGiB(cacheInfo.usedBytes) + '</b>. A limit of <b>' + gib
             + ' GB</b> deletes the least recently used sets right now (factory defaults are kept). Continue?',
@@ -1910,7 +1910,7 @@ function deInitCacheVariantControls() {
         : 'Time can’t be estimated yet — no sample has been baked in this session.';
       const big = missing >= 100 || seconds >= 300;
       const overLimit = payload.projectedBytes > payload.limitBytes;
-      ok = await showModal({
+      if (big || overLimit) ok = await dggConfirm('cache', {
         title: 'Apply ' + value + ' Variants',
         message: 'This bakes <b>' + missing + '</b> new sample file' + (missing === 1 ? '' : 's')
           + ' in the background, using most CPU cores.<br>' + timeLine
@@ -1921,7 +1921,7 @@ function deInitCacheVariantControls() {
           + '<br><br>Existing variants are kept. Continue?',
         confirmLabel: 'Bake',
         cancelLabel: 'Cancel',
-        danger: big || overLimit,
+        danger: true,
       });
     }
     if (!ok) { showAppliedCount(); return; }
@@ -2022,7 +2022,7 @@ function deInitCacheVariantControls() {
     const btn = document.getElementById(btnId);
     if (!btn) continue;
     btn.addEventListener('click', async () => {
-      const ok = await showModal({
+      const ok = await dggConfirm('cache', {
         title: 'Clear ' + label,
         message,
         confirmLabel: 'Clear',

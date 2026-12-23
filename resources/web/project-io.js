@@ -151,7 +151,7 @@ function saveProjectToFile() {
 // Generic confirmation dialog for discarding unsaved changes; wording parameterizable.
 async function confirmDiscardCurrentProject(verb = 'Load', verbing = 'Loading a project') {
   if (!isProjectDirty()) return true;
-  return showModal({
+  return dggConfirm('project', {
     title: `${verb} Project`,
     message: `${verbing} replaces everything currently open.<br>Unsaved changes will be lost — continue?`,
     confirmLabel: verb,

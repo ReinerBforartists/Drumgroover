@@ -87,7 +87,15 @@
           <label class="gm-toggle" id="infoStringToggleLabel" data-tooltip="Show Info String&#10;Shows or hides the info strip above the grid (genre and feel, time signature and snap, number of blocks and notes, seed). Purely cosmetic."><input type="checkbox" id="infoStringToggle" checked> Show Info String</label>
           <label class="gm-toggle" id="showToolbarToggleLabel" data-tooltip="Show toolbar&#10;Shows or hides the generator controls: the group knobs, rerolls and pattern modes in the toolbar, Genre and Feel, and the Fill, Break and instrument settings in the sidebar. Snap, Time Signature, the block length and the selection tools (Quant, Swing, Rnd, Nudge) in the sidebar stay. Turn it off if you set your notes by hand."><input type="checkbox" id="showToolbarToggle" checked> Show toolbar</label>
           <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="showConfirmDialogsToggleLabel" data-tooltip="Show confirmation dialogs&#10;Asks before actions that throw work away: discarding hand edits, rerolling all blocks, clearing all blocks or the timeline. Turn off to skip straight to the action."><input type="checkbox" id="showConfirmDialogsToggle"> Show confirmation dialogs</label>
+          <div class="add-block-menu-item has-submenu">
+            <span>Confirm dialogs</span><span class="menu-hotkey">▸</span>
+            <div class="add-block-menu submenu-flyout" id="confirmDialogsSubmenu">
+              <label class="gm-toggle" data-tooltip="Unsaved project&#10;Asks before New or Load throws away unsaved changes of the project."><input type="checkbox" data-confirm="project" checked> Unsaved project</label>
+              <label class="gm-toggle" data-tooltip="Unsaved mixer&#10;Asks before a preset or an engine switch replaces unsaved mixer changes."><input type="checkbox" data-confirm="mixer" checked> Unsaved mixer</label>
+              <label class="gm-toggle" data-tooltip="Mixer preset files&#10;Asks before a saved mixer preset is replaced or deleted."><input type="checkbox" data-confirm="preset" checked> Mixer preset files</label>
+              <label class="gm-toggle" data-tooltip="Cache and baking&#10;Asks before cached samples are deleted and before a large or oversized bake."><input type="checkbox" data-confirm="cache" checked> Cache and baking</label>
+            </div>
+          </div>
           <div class="add-block-menu-sep"></div>
           <label class="gm-toggle" id="tooltipsToggleLabel" data-tooltip="Show tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><input type="checkbox" id="tooltipsToggle" checked> Show tooltips</label>
           <div class="add-block-menu-sep"></div>
