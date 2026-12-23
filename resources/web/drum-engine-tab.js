@@ -1147,18 +1147,6 @@ function deBuildInstancePadUnit(cfg) {
     updateDot();
   }
 
-  function currentKnownValues() {
-    const defaults = instanceDefaults(inst.index);
-    const merged = { ...defaults };
-    if (family) {
-      for (const key in merged) {
-        const hostValue = deVoiceParamStateFor(family, inst.index, key);
-        if (hostValue !== undefined) merged[key] = hostValue;
-      }
-    }
-    return merged;
-  }
-
   function resyncPad() {
     if (padKey && dePadPositionsCache && dePadPositionsCache[padKey]) {
       const pos = dePadPositionsCache[padKey];
@@ -2011,7 +1999,7 @@ function deInitCacheVariantControls() {
   // Clear actions: "cache" deletes every baked set that is not a
   // factory-default set and rebakes what's needed on demand; "default"
   // deletes the factory-default sets and bakes them again from the
-  // 808-*-defaults.js tables.
+  // instrument table's defaults.
   const kClearCacheTiers = [
     { btnId: 'deClearCacheAllBtn', tier: 'cache', label: 'Cache',
       message: 'Deletes all baked sound variants except the factory defaults.<br>They’ll rebake automatically as needed — continue?' },

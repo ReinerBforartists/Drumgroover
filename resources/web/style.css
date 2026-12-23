@@ -231,7 +231,7 @@ body.ne-hand-mode .ne-gen-only { display:none !important; }
 }
 /* One row per setting, label in front of the control, like the other sidebar cards. */
 .ne-sidebar-top .ctrl { width:auto; min-width:0; flex-direction:row; align-items:center; justify-content:space-between; gap:8px; padding:0; }
-.ne-sidebar-top .ctrl.select-only { padding-top:0; } /* beat the toolbar-era alignment padding */
+.ne-sidebar-top .ctrl.select-only { padding-top:0; } /* overrides the toolbar alignment padding */
 .ne-sidebar-top .ctrl-label { width:auto; font-family:'Inter','SF Pro Text',-apple-system,system-ui,sans-serif; font-size:var(--fs-xs); font-weight:400; letter-spacing:.1em; line-height:inherit; flex:0 1 auto; } /* same face as the row labels of the other cards */
 .ne-sidebar-top .ctrl select { width:84px; flex:none; }
 .ne-sidebar-top .ctrl .timesig-row { width:84px; flex:none; }
@@ -1099,7 +1099,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 /* Custom tooltip (initTooltips in ui-controller.js): native title tooltips are positioned by the OS and drift out of sync with the scaled content. */
 .dgg-tooltip {
   position: fixed; z-index: 9999; display: none; pointer-events: none;
-  /* width: max-content - without it the box shrinks to the space right of its current left, so its size depended on where the previous tooltip stood. */
+  /* width: max-content - without it the box shrinks to the space right of its current left, so its size depends on where the previous tooltip stood. */
   width: max-content; max-width: 320px; padding: 5px 8px; border-radius: 4px;
   background: var(--surface-tooltip); border: 1px solid var(--border2); color: var(--text);
   font-family: 'Inter','SF Pro Text',-apple-system,system-ui,sans-serif;
@@ -1445,7 +1445,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 /* Fit at the fixed 1440px .app width (1416px available after the panel padding): instrument rack 16*67 (15 channels + kit gain) +
    15 gaps*5 + 12 padding = 1159, master group 3*67 + 2 gaps*5 + 12 = 223, container gap 5 -> 1387px. The ~29px headroom absorbs
-   the hover growth of the strips (at exactly 1416px a horizontal scrollbar appeared while hovering a knob). */
+   the hover growth of the strips (without headroom a horizontal scrollbar appears while hovering a knob). */
 .strip { display:flex; flex-direction:column; gap:4px; width:67px; flex:0 0 auto; height:420px; background:var(--panel); border-radius:var(--r); padding:6px 6px 8px; border-top:3px solid var(--strip-color, var(--border2)); }
 
 .strip > * { box-sizing:border-box; }
@@ -1706,7 +1706,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .eq-gain-val { font-size:var(--fs-value); font-weight:var(--fw-value); color:var(--value); }
 .eq-knobs { display:flex; justify-content:center; align-items:flex-start; gap:14px; padding-top:2px; }
 .eq-band-col { display:flex; flex-direction:column; align-items:center; gap:7px; }
-.eq-knobs .ctrl-label { display:none; } /* keine Text-Labels — nur der Wert */
+.eq-knobs .ctrl-label { display:none; } /* no text labels, only the value */
 
 /* --- Limiter settings panel: scope (top) + knobs (bottom row) --- */
 /* Fixed width, NOT fit-content: the scope canvas sets its buffer to

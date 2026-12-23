@@ -542,7 +542,7 @@ public:
     mThread = std::thread([this, sampleRateHz, file, mayRun, log, asset, abortGen, own = mStop.load()]()
     {
       for (Voice909 v : kVoices)
-        if (!Bank(v, sampleRateHz) && !LoadShipped(v, asset, log)) Build(v, sampleRateHz, file(v), mayRun, log, abortGen, own);
+        if (!Bank(v, sampleRateHz) && !LoadShipped(v, asset)) Build(v, sampleRateHz, file(v), mayRun, log, abortGen, own);
       mRunning.store(false);
     });
   }
@@ -583,7 +583,7 @@ private:
     return b;
   }
 
-  bool LoadShipped(Voice909 v, const Asset& asset, const Log& log)
+  bool LoadShipped(Voice909 v, const Asset& asset)
   {
     if (!asset) return false;
     try
@@ -592,7 +592,6 @@ private:
       if (!asset(*bank)) return false;
       bank->shipped = true; bank->Prepare();
       Publish(bank);
-      if (log) log(std::string("909 ") + VoiceName909(v) + " knob reference: built in");
       return true;
     }
     catch (...) { return false; }
@@ -645,7 +644,7 @@ private:
     try
     {
       const std::string name = std::string("909 ") + VoiceName909(v) + " knob reference: ";
-      if (auto loaded = Load(v, file, sampleRateHz)) { Publish(loaded); if (log) log(name + "loaded"); return; }
+      if (auto loaded = Load(v, file, sampleRateHz)) { Publish(loaded); return; }
       auto bank = Make(v, sampleRateHz);
       const int hits = bank->Hits();
       if (mHitsVoice != v) { mHits.assign(static_cast<size_t>(hits), {}); mHitsVoice = v; }

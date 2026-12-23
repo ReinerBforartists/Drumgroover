@@ -10,8 +10,8 @@
 //
 // Velocity is a linear gain on the (full-accent) render, as in the cache files.
 //
-// One circuit per family: the plugin retires the sounding hits of a family when it is triggered again. In the circuit the new trigger takes the envelope over (NGSpice: from 0.5 ms after the second trigger the
-// double hit equals the second hit alone within 0.2 % of its peak), so the old hit must not ring on beside the new one. The 0.5 ms fade of the old hit is a digital measure against a click, not circuit behaviour.
+// One circuit per family: the plugin retires the sounding hits of a family when it is triggered again. In the circuit the new trigger takes the envelope over (from 0.5 ms after the second trigger the
+// double hit equals the second hit alone), so the old hit must not ring on beside the new one. The 0.5 ms fade of the old hit is a digital measure against a click, not circuit behaviour.
 // =========================================
 
 #include "DrumVoice.h"
@@ -278,7 +278,7 @@ public:
   static const OpenEnvTable& OpenEnvelopes() { static const OpenEnvTable t; return t; }
 
   // Open hat: a hit with less accent than the one sounding does nothing in the circuit while the envelope capacitor still stands higher than that hit would charge it (NGSpice, 14 V then 4.09 V after 50 ms:
-  // the double hit equals the first hit alone within 0.02 %). Asked before the new hit is triggered; the envelope voltages come from the envelope model.
+  // the double hit equals the first hit alone). Asked before the new hit is triggered; the envelope voltages come from the envelope model.
   bool Outlasts(double newAccent01) const
   {
     if (!mActive || mChoking || mRetireSteps >= 0 || mArt != Articulation::Metal || circuitFamily != CircuitFamily::Open || std::clamp(newAccent01, 0.0, 1.0) >= mAccent - 1e-9) return false;
@@ -287,7 +287,7 @@ public:
     return tab.At(mAccent, decay, std::max(mElapsed, OpenEnvTable::kFirstSec)) >= tab.Peak(newAccent01, decay);
   }
 
-  // The same circuit is triggered again (this hit is taken over by a newer one of its family): fade out within kRetireSec and end (0.5 ms: level of the first half millisecond within +1.2 / -0.3 dB of NGSpice; 1 ms was up to +2.5 dB, none -2.3 dB). Pedal hits are not part of the HH sheet and ring on.
+  // The same circuit is triggered again (this hit is taken over by a newer one of its family): fade out within kRetireSec and end (a longer or no fade changes the level of the new hit). Pedal hits are not part of the HH sheet and ring on.
   void Retire()
   {
     if (!mActive || mArt != Articulation::Metal || mRetireSteps >= 0) return;

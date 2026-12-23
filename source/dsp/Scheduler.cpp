@@ -28,18 +28,20 @@ std::shared_ptr<const FullPattern> Scheduler::SnapshotPattern() const {
   return mPattern;
 }
 
-std::vector<DueEvent> Scheduler::Advance(double hostPpqPos, double bpm, bool transportIsPlaying,
-                                          int nFrames, double sampleRate,
-                                          double loopStartBeat, double loopEndBeat) {
-  std::vector<DueEvent> due;
+void Scheduler::Advance(double hostPpqPos, double bpm, bool transportIsPlaying,
+                        int nFrames, double sampleRate,
+                        double loopStartBeat, double loopEndBeat,
+                        std::vector<DueEvent>& due, std::shared_ptr<const FullPattern>& keep) {
+  const std::size_t first = due.size();
 
   // Stopped transport: nothing due, nothing to remember for later — see
   // the stateless design note in Scheduler.h.
-  if (!transportIsPlaying) return due;
-  if (bpm <= 0.0 || nFrames <= 0 || sampleRate <= 0.0) return due; // guards against a div-by-zero below
+  if (!transportIsPlaying) return;
+  if (bpm <= 0.0 || nFrames <= 0 || sampleRate <= 0.0) return; // guards against a div-by-zero below
 
-  std::shared_ptr<const FullPattern> pattern = SnapshotPattern();
-  if (!pattern || pattern->events.empty() || pattern->totalBeats <= 0.0) return due;
+  keep = SnapshotPattern();
+  const FullPattern* pattern = keep.get();
+  if (!pattern || pattern->events.empty() || pattern->totalBeats <= 0.0) return;
 
   // "No own loop range defined" -> NO looping, play once and stay silent.
   // Host-synced playback should follow the host position without wrapping.
@@ -65,63 +67,19 @@ std::vector<DueEvent> Scheduler::Advance(double hostPpqPos, double bpm, bool tra
     songPos = activeLoopStart + PositiveMod(hostPpqPos - activeLoopStart, loopLen);
   }
 
-  const auto& events = pattern->events; // sorted ascending by beatAbs (Song.h/Types.cpp's contract)
-  auto beatLess = [](const PatternEvent& ev, double beat) { return ev.beatAbs < beat; };
+  WalkBlockSegments(pattern->events, songPos, blockBeats, activeLoopStart,
+    [&](double segStart, double remaining, bool& wraps) {
+      if (hasValidLoop && segStart >= activeLoopStart) { wraps = true; return activeLoopEnd; }
+      if (hasValidLoop) return activeLoopStart;   // in front of the loop range: plays through until it reaches it
+      return segStart + remaining;                // no loop: plays once, behind totalBeats there are no events
+    },
+    [&](const PatternEvent& ev, double beatIntoBlock) {
+      const int sampleOffset = std::clamp(static_cast<int>(std::lround(beatIntoBlock * samplesPerBeat)), 0, nFrames - 1);
+      due.push_back({&ev.trackId, ev.vel, sampleOffset, ev.accent});
+    });
 
-  double remainingBeats  = blockBeats;
-  double consumedBeats   = 0.0; // how far into THIS block (in host beats) we've already accounted for
-
-  // Splits the block into however many loop-boundary-aligned segments it
-  // takes to cover blockBeats — normally just one (or two, if the block
-  // happens to straddle a wrap point), a small fixed number of iterations
-  // even in pathological cases since remainingBeats strictly shrinks by
-  // each segment's length every pass.
-  while (remainingBeats > 1e-9) {
-    double segStart = songPos;
-    double segEnd;      // song-space end of this segment
-    bool   segWraps;    // does reaching segEnd mean "wrap back to activeLoopStart"?
-
-    if (hasValidLoop && segStart >= activeLoopStart) {
-      segEnd   = activeLoopEnd;
-      segWraps = true;
-    } else if (hasValidLoop) {
-      // Pre-loop-range playthrough (segStart < activeLoopStart): runs
-      // until it reaches the range, no wrap yet.
-      segEnd   = activeLoopStart;
-      segWraps = false;
-    } else {
-      // No valid loop at all: plays once, then silence forever (still
-      // fully safe — events simply stop existing past totalBeats, and
-      // this segment never "ends" within any finite block).
-      segEnd   = segStart + remainingBeats;
-      segWraps = false;
-    }
-
-    double available = std::max(0.0, segEnd - segStart);
-    double segLen     = std::min(available, remainingBeats);
-
-    double windowStart = segStart;
-    double windowEnd   = segStart + segLen;
-
-    auto lo = std::lower_bound(events.begin(), events.end(), windowStart, beatLess);
-    auto hi = std::lower_bound(events.begin(), events.end(), windowEnd, beatLess);
-    for (auto it = lo; it != hi; ++it) {
-      double beatIntoBlock = consumedBeats + (it->beatAbs - windowStart);
-      int sampleOffset = static_cast<int>(std::lround(beatIntoBlock * samplesPerBeat));
-      sampleOffset = std::clamp(sampleOffset, 0, nFrames - 1);
-      due.push_back({it->trackId, it->vel, sampleOffset, it->accent});
-    }
-
-    consumedBeats  += segLen;
-    remainingBeats -= segLen;
-
-    if (available <= 1e-9) break; // degenerate segment (zero-length loop edge case) — bail, not stuck
-    songPos = (segLen >= available - 1e-9 && segWraps) ? activeLoopStart : segStart + segLen;
-  }
-
-  std::sort(due.begin(), due.end(),
+  std::sort(due.begin() + first, due.end(),
             [](const DueEvent& a, const DueEvent& b) { return a.sampleOffset < b.sampleOffset; });
-  return due;
 }
 
 

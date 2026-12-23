@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Reiner Prokein
 // =========================================
-// MIXER TAB — port of the mixer.html mockup (layout/interaction prototype).
+// MIXER TAB
 // Kept in an IIFE so its helpers (state, createKnob, renderStrip, ...) don't
 // collide with the rest of the app.
 // =========================================
@@ -178,7 +178,7 @@
     }
   }
   function busKnobFmt(v, unit) {
-    const r = Math.round(v * 100) / 100; // Float-Noise weg (Decay 0.2914… -> 0.29)
+    const r = Math.round(v * 100) / 100; // remove float noise (decay 0.2914... -> 0.29)
     if (unit === '%')  return Math.round(v) + '%';
     if (unit === 's')  return r + 's';
     if (unit === 'ms') return r + 'ms';
@@ -394,7 +394,7 @@
       // One option per module (short label) + empty placeholder + OFF. No
       // duplicate values: a <select> with two options sharing one value can
       // fail to display the selected name reliably in WebView2, which is why
-      // the loaded effect used not to show on boot.
+      // the loaded effect can otherwise be missing on boot.
       const opts = `<option value=""${isOff ? ' selected' : ''}></option>`
         + slotOptions.map(o => `<option value="${o.value}"${o.value===val ? ' selected' : ''}>${o.short}</option>`).join('')
         + `<option value="off">OFF</option>`;
@@ -493,7 +493,7 @@
       if (autoRuns.has(ch.id)) return;
       const DEF = MIXER_DEFAULTS.gainDb;
       faderEl.value = String(DEF);
-      faderEl.dispatchEvent(new Event('input')); // aktualisiert s.gainDb + Label + Commit
+      faderEl.dispatchEvent(new Event('input')); // updates s.gainDb + label + commit
     });
     updateDbLabel();
 
@@ -853,7 +853,7 @@
     wrap.appendChild(gains);
     // Freq + Q knobs, grouped per band (LOW/MID/HIGH) and stacked vertically —
     // frequency on top, Q below — aligned under the gain faders. No text labels,
-    // only the numeric value (soll.png layout).
+    // only the numeric value.
     const knobs = document.createElement('div'); knobs.className = 'eq-knobs';
     [['low', 'LOW'], ['mid', 'MID'], ['high', 'HIGH']].forEach(([band]) => {
       const col = document.createElement('div'); col.className = 'eq-band-col';
@@ -1055,7 +1055,7 @@
     widget.setCeiling(p.ceiling);
     if (rec) rec.widget = widget;
 
-    // Knobs below in a row (like the mockup)
+    // Knobs below in a row
     const knobsRow = document.createElement('div'); knobsRow.className = 'lim-knobs';
     const knobs = document.createElement('div'); knobs.className = 'lim-knobs-inner';   // the part that zooms on hover
     knobsRow.appendChild(knobs);
@@ -1522,7 +1522,7 @@
   }
 
   // Buses host the reverb/delay UNITS — their params come from bus.fx[0].p[].
-  // The mockup's per-bus EQ/COMP slots are cosmetic; the DSP only reads the
+  // The per-bus EQ/COMP slots are cosmetic; the DSP only reads the
   // bus's own module, so always send valid Reverb/Delay params (defaults).
   function serializeBus(id, s) {
     const key = (id === 'delayBus') ? 'delay' : 'reverb';

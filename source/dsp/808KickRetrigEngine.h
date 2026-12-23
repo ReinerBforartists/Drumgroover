@@ -30,14 +30,14 @@ public:
   int phase1SubstepsSmooth = 8;   // sub-steps per audio sample elsewhere in the first phase1Sec
   int edgeLeadSamples = 2;         // StepWindow: fine samples before the falling trigger edge
   int edgeWindowSamples = 3;      // audio samples around each trigger edge that use the fine sub-steps
-  int flamWindowSamples = 2;       // samples after the rising edge on the flam sub-steps (flamEdges); 3 = the former window. 2: 14 V cells against NGSpice at 3 / 6 / 7 ms never worse (largest change +0.006, up to -0.39 points), 1 is worse (11.137)
+  int flamWindowSamples = 2;       // samples after the rising edge on the flam sub-steps (flamEdges); 1 is too few
   double phase1Sec = 0.008;
   double loadG[3] = {0.0, 0.0, 0.0};   // load conductance on node loadNode in the fine / smooth / flam trigger-window mode (set before ConfigureFromRest)
   double loadRhs = 0.0;           // source term of that load for the next step
   static constexpr double kRunawayVolt = 25.0;
   static constexpr int kSmoothCap = 12;           // Newton iterations of a smooth step before the sample is taken on the fine sub-steps instead
   static constexpr double kThetaSmooth = 0.52;   // theta of all steps except the fine trigger-edge mode
-  static constexpr double kDyShort = 1e-3;   // Newton update below this (V): the iteration ends with the linearised update (AdvanceFast); 1e-3 instead of 1e-5: cells unchanged, output within 8e-5 % of the peak, 9-13 % fewer Newton iterations (11.138)
+  static constexpr double kDyShort = 1e-3;   // Newton update below this (V): the iteration ends with the linearised update (AdvanceFast)
   bool mStrict = false;             // set after ContinueFrom for the second attempt
   bool mProbe = false;              // an attempt that is thrown away if it runs away: it stops at once (mLost) instead of calling the dense solver
   bool mLost = false;               // the solution ran away and could not be recovered since the last ContinueFrom
@@ -45,7 +45,7 @@ public:
   double mStepLoadG = 0.0;         // load conductance of the step being solved (for the fallback solver)
   double retrigLinearSec = 0.005; // StepWindow: from here on the second-phase solver (one step per sample)
   double accentVolt = 3.681;
-  double q43OffCurrent = 0.0;   // Q43 leaves the solver (all-linear mode 2) when its collector current peak stays below this (A) over kPeakWindow samples; 0 = never. 1e-10 costs up to 20 % in long decays against NGSpice (decay pot > 0.8)
+  double q43OffCurrent = 0.0;   // Q43 leaves the solver (all-linear mode 2) when its collector current peak stays below this (A) over kPeakWindow samples; 0 = never (dropping it early is audible in long decays)
   static constexpr int kPeakWindow = 441;
   double triggerWidthSec = 2e-3; // TRIG_BD pulse width (Yocto firmware: 2 ms)
 
@@ -101,14 +101,14 @@ public:
   template <class Pre, class Sink>
   void StepWindow(Pre&& pre, Sink&& sink)
   {
-    // trigger low and settled: only the devices of the second phase stay nonlinear (accepted against NGSpice; switching at 4 ms or earlier is not)
+    // trigger low and settled: only the devices of the second phase stay nonlinear (switching at 4 ms or earlier is audible)
     if (mTime >= retrigLinearSec) { loadRhs = 0.0; if (mMode != 1) { mMode = 1; InitOld(mModes[1], mV, mTime); loadRhs = pre(2); } AdvanceFast(mModes[1]); loadRhs = 0.0; mTime += mModes[1].h; sink(1); return; }
     if (mPending) { std::memcpy(mV, mNext, sizeof(mV)); mPending = false; loadRhs = pre(1); sink(1); return; }
     const double T = 1.0 / mSampleRate, w = edgeWindowSamples * T;
     const double wr = (flamEdges ? flamWindowSamples : edgeWindowSamples) * T;   // rising edge: with the flam sub-steps the fine window is flamWindowSamples long
     const double wrr = wr - 0.5 * T;
     const bool fine = (mTime < wrr) || (mTime > triggerWidthSec - edgeLeadSamples * T - 1e-9 && mTime < triggerWidthSec + w);
-    const int kind = !fine ? 1 : (flamEdges && mTime < wrr) ? 3 : 0, pm = kind == 1 ? 3 : kind == 3 ? 4 : 0;   // flam sub-steps only at the rising edge: the falling edge is accepted against NGSpice with the normal ones (14 V cells at 1 / 3 / 6 ms)
+    const int kind = !fine ? 1 : (flamEdges && mTime < wrr) ? 3 : 0, pm = kind == 1 ? 3 : kind == 3 ? 4 : 0;   // flam sub-steps only at the rising edge: the falling edge needs only the normal ones
     Mode& md = mModes[pm];
     if (pm != mP1Mode) { const Mode& prev = mModes[mP1Mode]; for (int i = 0; i < md.k; ++i) { md.fold[i] = prev.fold[i]; md.Qold[i] = prev.Qold[i]; } mP1Mode = pm; }
     const int sub = kind == 1 ? phase1SubstepsSmooth : kind == 3 ? phase1SubstepsFlam : phase1Substeps;
@@ -1039,7 +1039,7 @@ private:
     for (int i = 0; i < mN; ++i) mV[i] = 0.0;
     mTime = -1.0e12; // trigger stays off during the rest-state solve
     double h = 1e-7;
-    // pseudo-transient continuation: the step grows by 1.1 per step and up to 4000 steps are allowed (growth 1.5 left Newton unconverged at some pot positions in the Rim Shot / Claves engine; this solver
+    // pseudo-transient continuation: the step grows by 1.1 per step and up to 4000 steps are allowed (a faster growth leaves Newton unconverged at some pot positions; this solver
     // reaches the DC point of the circuit there, and costs about 6 ms per Configure)
     for (int step = 0; step < 4000; ++step)
     {

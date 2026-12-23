@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Reiner Prokein
 // =========================================
 // NOTE EDITOR — RENDERING
-// Split out of note-editor.js. renderNoteEditor() is the top-level entry
+// renderNoteEditor() is the top-level entry
 // point/orchestrator (calls into note-editor-panels.js's panel builders and
 // the row/ruler/velocity-lane builders below), composing everything into the
 // live DOM. Everything else here is a pure "build me this piece" function —
@@ -192,7 +192,7 @@ function renderNoteEditor() {
   let savedScrollLeft = oldRowsCol ? oldRowsCol.scrollLeft : 0;
   const oldRowsWrap = document.querySelector('#drumGrid .ne-rows-wrap');
   const savedScrollTop = oldRowsWrap ? oldRowsWrap.scrollTop : 0; // vertical position of the row list — must survive the rebuild
-  const prevRowsWrapH = (oldRowsWrap && oldRowsWrap.clientHeight > 0) ? oldRowsWrap.clientHeight : 0; // rows area is a variable height now — measure pre-rebuild for the scrollbar-width reservation
+  const prevRowsWrapH = (oldRowsWrap && oldRowsWrap.clientHeight > 0) ? oldRowsWrap.clientHeight : 0; // the rows area has a variable height: measure before the rebuild for the scrollbar-width reservation
   const savedScrollY = window.scrollY;
   const container = document.getElementById('drumGrid');
   const sidebar = document.getElementById('neSidebar');
@@ -1207,7 +1207,7 @@ function neAttachGridZoomAndPan(rowsCol) {
 }
 
 // The gray (not selected) bars of the velocity lane, drawn on one sticky canvas that always covers the visible part of the lane.
-// It redraws when the lane scrolls; clicking a bar selects that note (hit test by position, as the elements used to do).
+// It redraws when the lane scrolls; clicking a bar selects that note (hit test by position).
 function neBuildVelGrayCanvas(items, pxPerBeat, velLane) {
   const canvas = document.createElement('canvas');
   canvas.className = 'ne-vel-gray-canvas';

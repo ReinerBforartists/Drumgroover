@@ -481,7 +481,7 @@ public:
   bool Finite() const { for (int i = 0; i < N; ++i) if (!std::isfinite(mV[i])) return false; return true; }
   bool mLimit = false;   // junction-limited Newton in Step (set by the owner of the network)
   const double* mStart = nullptr; double* mFinal = nullptr;   // optional: Newton start value / where to store the solution (K values)
-  double mExtrap = 1.0, mTol = 6e-3, mLastRn = 0.0, mTheta = 0.52;   // theta of the trapezoid rule: 0.52 takes a little of the ringing of the stiff nodes out; with 6 core steps per host sample this is the best of 0.50 .. 0.60 against NGSpice (OH -32.3, CH -31 dB), 0.50 gives -31 / -29.5
+  double mExtrap = 1.0, mTol = 6e-3, mLastRn = 0.0, mTheta = 0.52;   // theta of the trapezoid rule: slightly above 0.5 takes a little of the ringing of the stiff nodes out
 
 private:
   void SyncPrev() { for (int i = 0; i < K; ++i) mVprev[i] = mV[M::kS[i]]; mHaveF0 = false; }

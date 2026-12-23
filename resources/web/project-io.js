@@ -12,6 +12,7 @@
 // block.data is the source of truth; per-group knobs are stored on each block.
 const PROJECT_FORMAT_VERSION = 1;
 
+// The result refers to the live objects (no copies): turn it into text at once, do not keep or change it.
 function serializeProject() {
   songEngine.followLengthChanges();
   return {
@@ -29,9 +30,9 @@ function serializeProject() {
       soloedInstruments: [...soloedInstruments],
       songTypeLabel: document.getElementById('tlSongTypeLabel')?.textContent || '',
     },
-    trackList: JSON.parse(JSON.stringify(trackList)),
-    blocksList: JSON.parse(JSON.stringify(blocksList)),
-    songSequence: JSON.parse(JSON.stringify(songEngine.songSequence)),
+    trackList,
+    blocksList,
+    songSequence: songEngine.songSequence,
   };
 }
 
@@ -250,13 +251,16 @@ async function loadProjectFromFile(file) {
 // This is separate from user-initiated Save/Load and DAW host session recall.
 let lastSyncedCompareJson = null;
 
+// The project text for C++ from the comparison text (which lacks only savedAt), so a changed project is serialized once, not twice.
+function sendCacheState(compareJson) {
+  lastSyncedCompareJson = compareJson;
+  hostBridge.send('cacheState', { json: `{"savedAt":${JSON.stringify(new Date().toISOString())},${compareJson.slice(1)}` });
+}
+
 function periodicSyncTick() {
   const compareJson = projectSnapshotForCompare();
 
-  if (hostBridge.isEmbedded && compareJson !== lastSyncedCompareJson) {
-    lastSyncedCompareJson = compareJson;
-    hostBridge.send('cacheState', { json: JSON.stringify(serializeProject()) });
-  }
+  if (hostBridge.isEmbedded && compareJson !== lastSyncedCompareJson) sendCacheState(compareJson);
 
   updateDirtyIndicator(savedStateJson !== null && compareJson !== savedStateJson);
 }
@@ -274,9 +278,7 @@ window.addEventListener('beforeunload', syncStateToHost);
 function syncStateToHost() {
   if (!hostBridge.isEmbedded) return;
   const compareJson = projectSnapshotForCompare();
-  if (compareJson === lastSyncedCompareJson) return;
-  lastSyncedCompareJson = compareJson;
-  hostBridge.send('cacheState', { json: JSON.stringify(serializeProject()) });
+  if (compareJson !== lastSyncedCompareJson) sendCacheState(compareJson);
 }
 
 // Embedded-only: restore cached state when editor loads.

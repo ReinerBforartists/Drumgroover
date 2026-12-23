@@ -50,8 +50,8 @@ public:
   // The velocity is the loudness of this note (it scales the output linearly, as in the Lo-Fi engine). The circuit runs at the trigger amplitude of the accent set by
   // SetAccent (the Accent lane and the Accent amount): 0 = the normal note, 4.09 V, the reference point every level and the Yocto2 comparison are calibrated at;
   // 1 = 14 V, the top of the 808's accent range (4.09 V + accent * 9.91 V). Level and tone change with the accent as in the circuit.
-  // A hit with less accent than the running clap still holds: the same circuit takes it (the capacitor keeps the higher charge). NGSpice 14 V then 4.09 V after 50 ms: the new hit alone is 2.5 to 4.2 dB too quiet,
-  // the continued model is within 0.9 dB. At equal or higher accent the old clap is retired (closer to NGSpice there).
+  // A hit with less accent than the running clap still holds: the same circuit takes it (the capacitor keeps the higher charge). A new hit alone would be too quiet.
+  // At equal or higher accent the old clap is retired.
   bool TakesWeaker(double accent01) const { return mActive && clap && mRetireSteps < 0 && mModel.RemainingVolt() > hcfast::HcFast808::AccentToVolt(accent01) + 0.1; }
 
   void Trigger(double velocity01) override
@@ -105,7 +105,7 @@ public:
 
   bool IsActive() const override { return mActive; }
 
-  // The hand clap is one circuit: a new hit takes over (NGSpice, same noise sequence: from the second trigger on the double hit has the level of the second hit alone within 0.24 dB), so the plugin retires the
+  // The hand clap is one circuit: a new hit takes over (from the second trigger on a double hit has the level of the second hit alone), so the plugin retires the
   // sounding clap. The 1 ms fade is a digital measure against a click, not circuit behaviour. Maracas ring on: their old tail does not differ measurably.
   void Retire()
   {

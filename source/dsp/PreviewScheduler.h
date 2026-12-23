@@ -50,10 +50,10 @@ public:
   bool   IsPlaying() const { return mPlaying.load(std::memory_order_relaxed); }
   double CurrentBeat() const { return mCurrentBeat.load(std::memory_order_relaxed); }
 
-  // Called once per ProcessBlock. Returns events due in this block.
+  // Called once per ProcessBlock. Appends the events due in this block to 'due' and hands the pattern they point into to 'keep' (see Scheduler::Advance).
   // bpm: current host tempo, passed fresh so tempo changes take effect immediately.
-  // Returns empty if not playing.
-  std::vector<DueEvent> Advance(double bpm, int nFrames, double sampleRate);
+  // Appends nothing if not playing.
+  void Advance(double bpm, int nFrames, double sampleRate, std::vector<DueEvent>& due, std::shared_ptr<const FullPattern>& keep);
 
 private:
   std::shared_ptr<const FullPattern> SnapshotPattern() const;

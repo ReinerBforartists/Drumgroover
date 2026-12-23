@@ -736,7 +736,6 @@ function setPatternSpec(block, key, mode, formula) {
   block.patternModes = { ...(block.patternModes || {}), [key]: mode };
   if (formula !== undefined) block.patternFormulas = { ...(block.patternFormulas || {}), [key]: formula };
 }
-function setPatternMode(block, key, mode) { setPatternSpec(block, key, mode); }
 
 // The method chosen at Main (patternModes.main, default classic). The Block and All dice of the Reroll panel reroll with it.
 function getMainPatternMethod(block) {

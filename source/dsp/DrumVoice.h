@@ -54,7 +54,7 @@ public:
   }
 
 private:
-  uint32_t mState = 0x9e3779b9u; // fix: must not be 0 (xorshift freezes on 0)
+  uint32_t mState = 0x9e3779b9u; // must not be 0 (xorshift freezes on 0)
 };
 
 class DrumVoice

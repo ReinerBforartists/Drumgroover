@@ -3,6 +3,7 @@
 // (RB, RC, depletion and diffusion charge), ideal voltage sources. Macro models mirror the NGSpice subcircuits of nava_models.inc:
 // M5218_V1, CD4069UB_INV, AN6912_CMP, BA6110_OTA_N.
 #pragma once
+#include "909TestHooks.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -53,8 +54,8 @@ struct Vsrc { std::string name; int p = 0, n = 0; double dc = 0; int br = 0; std
 struct Res { int a, b; double g; bool dyn = false; double r0 = 0, r1 = 0, t0 = 0, tr = 0; std::vector<double> pw; };   // pw: piecewise-linear resistance over time, pairs (t, R) (net element RW)   // dyn: resistance r0 before t0, ramping linearly to r1 over tr (net element RT)
 struct Cap { int a, b; double c; int q; };
 struct Isrc { std::string name; int p = 0, n = 0; double dc = 0; std::function<double(double)> f; };   // independent current source: the current I flows from node p through the source to node n (leaves p, enters n)
-struct Op5218 { int inp, inn, out, vcc, vee, n1; int qc; bool st = false; };   // st: static (algebraic) op-amp: no C1 charge (E-04)
-struct Inv4069 { int in, out, vdd, vss; int qin, qout; bool st = false; };   // st: no pin capacitances (E-04)
+struct Op5218 { int inp, inn, out, vcc, vee, n1; int qc; bool st = false; };   // st: static (algebraic) op-amp: no C1 charge
+struct Inv4069 { int in, out, vdd, vss; int qin, qout; bool st = false; };   // st: no pin capacitances
 struct Cmp6912 { int inp, inn, out, vcc, vee; };
 struct Ota6110 { int inp, inn, ctrl, out, vcc, vee; int qc; };
 
@@ -62,8 +63,8 @@ class Net {
  public:
   struct InvFn { double an, ap, pp, vtn, vtp, lam, cs; };
   InvFn invFit = {0, 0, 0, 0, 0, 0, 0};
-  static double ParaScale(const char* key)   // test hook N909_PARA="bjt:0,dio:0,c1:0.1,inv:0" (E-04 / AUD R1): factor on BJT junction capacitances and TF, diode Cjo and Tt, op-amp C1 charge, inverter pin capacitances; unset = 1
-  { const char* e = std::getenv("N909_PARA"); if (!e) return 1.0; const std::string s(e), k = std::string(key) + ":"; size_t p = s.find(k); if (p == std::string::npos || (p > 0 && s[p - 1] != ',')) return 1.0; return std::atof(s.c_str() + p + k.size()); }
+  static double ParaScale(const char* key)   // test hook N909_PARA="bjt:0,dio:0,c1:0.1,inv:0": factor on BJT junction capacitances and TF, diode Cjo and Tt, op-amp C1 charge, inverter pin capacitances; unset = 1
+  { const char* e = ::dgg::TestHookEnv("N909_PARA"); if (!e) return 1.0; const std::string s(e), k = std::string(key) + ":"; size_t p = s.find(k); if (p == std::string::npos || (p > 0 && s[p - 1] != ',')) return 1.0; return std::atof(s.c_str() + p + k.size()); }
   double paraBjt = ParaScale("bjt"), paraDio = ParaScale("dio"), paraC1 = ParaScale("c1"), paraInv = ParaScale("inv");
   std::vector<std::string> nodeName;
   std::vector<Isrc> isrc; std::vector<Res> res; std::vector<Cap> cap; std::vector<Diode> dio; std::vector<Bjt> bjt; std::vector<Vsrc> vs;
@@ -78,7 +79,7 @@ class Net {
   bool tanOn = false; double tanCutAbs = 1e30; std::vector<std::pair<int, std::function<double(double)>>> tanVs;   // tanVs: (index of the voltage source, deviation of its value at the time)
   std::vector<double> tdx, tdb, tdq1, tdq2, cNow; std::vector<int> slotA, slotB;   // dx of the last step, right-hand side, deviation charge history, capacitance and nodes of every charge slot
   double hPrev = 0;   // spacing between the stored charges q2 and q1 (the step size of the last accepted step)
-  bool varStepBdf2 = std::getenv("N909_FIXEDBDF2") == nullptr;   // default: variable-step coefficients; N909_FIXEDBDF2=1 restores the fixed 1.5 / -2 / 0.5
+  bool varStepBdf2 = ::dgg::TestHookEnv("N909_FIXEDBDF2") == nullptr;   // default: variable-step coefficients; N909_FIXEDBDF2=1 restores the fixed 1.5 / -2 / 0.5
   double dt = 2.5e-6; int stepIndex = 0; bool dcMode = true; double srcScale = 1.0;
   double gminExtra = 0, opGain = 1.0;   // opGain: DC homotopy on the op-amp transconductance (1 = the model)
 
@@ -117,7 +118,7 @@ class Net {
           int lo = 0, hi = cnt - 1; while (hi - lo > 1) { int mid = (lo + hi) / 2; if (a[2 * mid] <= t) lo = mid; else hi = mid; }
           double t0 = a[2 * lo], t1 = a[2 * hi]; return t1 > t0 ? a[2 * lo + 1] + (a[2 * hi + 1] - a[2 * lo + 1]) * (t - t0) / (t1 - t0) : a[2 * hi + 1]; }; vs.push_back(v); }
       else if (k == "VN") { Vsrc v; double mean, amp, step; is >> v.name >> v.p >> v.n >> mean >> amp >> step;
-        auto smp = std::make_shared<std::vector<double>>(); auto rng = std::make_shared<unsigned long long>(0x9E3779B97F4A7C15ull ^ (unsigned long long)vs.size() ^ (std::getenv("N909_NSEED") ? std::strtoull(std::getenv("N909_NSEED"), nullptr, 10) * 0xD1B54A32D192ED03ull : 0ull));
+        auto smp = std::make_shared<std::vector<double>>(); auto rng = std::make_shared<unsigned long long>(0x9E3779B97F4A7C15ull ^ (unsigned long long)vs.size() ^ (::dgg::TestHookEnv("N909_NSEED") ? std::strtoull(::dgg::TestHookEnv("N909_NSEED"), nullptr, 10) * 0xD1B54A32D192ED03ull : 0ull));
         v.f = [=](double t) { long idx = (long)std::floor(t / step); while ((long)smp->size() <= idx + 1) { double s = 0; for (int q = 0; q < 12; ++q) { *rng = *rng * 6364136223846793005ull + 1442695040888963407ull; s += ((*rng >> 11) * (1.0 / 9007199254740992.0)); } smp->push_back((s - 6.0) * amp); }
           double fr = t / step - idx; return mean + (*smp)[idx] * (1 - fr) + (*smp)[idx + 1] * fr; }; vs.push_back(v); }
       else if (k == "X5218") { Op5218 m; is >> m.inp >> m.inn >> m.out >> m.vcc >> m.vee; m.n1 = newNode("x5218_n1"); m.qc = newQ(); op.push_back(m); }
@@ -128,9 +129,9 @@ class Net {
         Bjt q; q.c = q.b = m.ctrl; q.e = m.vee; q.IS = 35.1e-15; q.BF = 222.31; q.NF = 1; q.VAF = 315; q.RB = 9.86; q.RC = 0.68; q.CJC = 6.4e-12; q.VJC = .75; q.MJC = .33;
         q.CJE = 20e-12; q.VJE = .75; q.MJE = .33; q.NE = 1.319; q.ISE = 6.63e-15; q.IKF = 0.130; q.TF = 0.5564e-9; m.qc = (int)bjt.size(); addBjt(q); ota.push_back(m); }
     }
-    {   // E-04: static op-amps / inverters by name of their output node (list in the environment, "all" = every instance; default none)
+    {   // static op-amps / inverters by name of their output node (list in the environment, "all" = every instance; default none)
       auto inList = [](const char* env, const std::string& nm) { if (!env) return false; const std::string s(env); if (s == "all") return true; size_t p = 0; while (p <= s.size()) { size_t e = s.find(',', p); if (e == std::string::npos) e = s.size(); if (s.compare(p, e - p, nm) == 0 && e - p == nm.size()) return true; p = e + 1; } return false; };
-      const char* so = std::getenv("N909_STATOP"); const char* si = std::getenv("N909_STATINV");
+      const char* so = ::dgg::TestHookEnv("N909_STATOP"); const char* si = ::dgg::TestHookEnv("N909_STATINV");
       for (auto& m : op) m.st = inList(so, nodeName[(size_t)m.out]);
       for (auto& m : inv) m.st = inList(si, nodeName[(size_t)m.out]);
     }
@@ -176,7 +177,7 @@ class Net {
   // ---- device bypass (off by default: bypassTol 0): the stamp of a nonlinear device (diode, BJT, macro) is recorded; while its terminal voltages stay within bypassTol of the voltages of the recorded evaluation the record is replayed instead of
   // evaluating the device again (SPICE 'bypass'). The linearisation of the old point is stamped (error second order in the voltage change); the charge elements are re-stamped from the recorded (q, c, v) with the present voltages and the
   // present step coefficients / charge history, so the integration stays consistent. Only in transient mode without homotopy (gminExtra 0, opGain 1).
-  // recorded stamp entries: push_back is inline (the std::vector one was a call with a reallocation path, 9-12 % of a hit in the sampling profile)
+  // recorded stamp entries: push_back is inline
   struct RecVec { std::vector<std::pair<int, double>> buf; size_t n = 0;
     void push_back(const std::pair<int, double>& v) { if (n == buf.size()) buf.resize(n < 8 ? 8 : n * 2); buf[n++] = v; }
     void clear() { n = 0; } size_t size() const { return n; } bool empty() const { return n == 0; }
@@ -186,7 +187,7 @@ class Net {
     const std::pair<int, double>* begin() const { return buf.data(); } const std::pair<int, double>* end() const { return buf.data() + n; }
     std::pair<int, double>& back() { return buf[n - 1]; } };
   struct Rec { RecVec a, b; struct Chg { int a, b, slot; double q0, c0, v0; int iaa = -1, ibb = -1, iab = -1, iba = -1, ra = -1, rb = -1; };  /* iaa..iba: matrix indices of the four conductance entries, ra / rb: right-hand-side rows (-1: ground node); set by fillChg */ std::vector<Chg> c; double v[8] = {0}; int nv = 0; bool valid = false; };
-  double bypassTol = 0.0; long long nBypassed = 0, nEvaluated = 0; bool compactRec = false, recOnly = false, replayOrder = std::getenv("N909_REPLAYORDER") != nullptr;   // recOnly: a device evaluation only records its stamp, the replay writes it (same summation order for evaluated and replayed devices; needed by the partial refactorisation)
+  double bypassTol = 0.0; long long nBypassed = 0, nEvaluated = 0; bool compactRec = false, recOnly = false, replayOrder = ::dgg::TestHookEnv("N909_REPLAYORDER") != nullptr;   // recOnly: a device evaluation only records its stamp, the replay writes it (same summation order for evaluated and replayed devices; needed by the partial refactorisation)
   // partial refactorisation (needs bypassTol > 0): the columns of A that a re-evaluated device changed are marked; only the LU columns that depend on a marked column (their own or one in their U pattern) are recomputed
   bool persistA = true, pMode = false, paValid = false; int paAge = 0, paMaxAge = 32; double paKey[7] = {0, 0, 0, 0, 0, 0, 0}; std::vector<double> paRs;
   std::vector<double> Alast; bool partialLU = false; std::vector<char> colDirty, dirtyK; long nPartialLU = 0, nColsRefactored = 0, nColsTotal = 0;
@@ -559,7 +560,7 @@ class Net {
 #endif
   }
 
-  // E-03: linearisation of the circuit at the present state (Newton Jacobian split by its step dependence): with stepIndex 0 (backward Euler) A(dt) = G + C / dt for every charge element, so two
+  // linearisation of the circuit at the present state (Newton Jacobian split by its step dependence): with stepIndex 0 (backward Euler) A(dt) = G + C / dt for every charge element, so two
   // assemblies at dt1 and dt2 give the conductance Jacobian G and the capacitance Jacobian C (dense nUnk x nUnk, row = equation, column = unknown; the source rows carry the branch equations).
   // The state, the step history and the devices' bypass records are not changed (bypass is off during the call).
   bool linearize(std::vector<double>& Gm, std::vector<double>& Cm, double tNow) {
@@ -572,7 +573,7 @@ class Net {
     return true;
   }
 
-  // E-03: current that the elements (all but the source branches) draw from `node` at the present state, from the DC equations (KCL residual with the branch current of the source at that node set to zero):
+  // current that the elements (all but the source branches) draw from `node` at the present state, from the DC equations (KCL residual with the branch current of the source at that node set to zero):
   // the load a source at that node sees, for a block that was loaded from a stored state and not stepped (its branch currents are not part of the stored state).
   double staticNodeCurrent(int node, int brRow, double tNow) {
     const bool sdc = dcMode, spre = prestamp, spl = partialLU; const double sbp = bypassTol, xb = x[static_cast<size_t>(brRow)];
@@ -595,7 +596,7 @@ class Net {
     { int k[2] = {m.vcc, m.vee}; double g[2] = {0, 0}; nlCurrent(m.vcc, m.vee, 1.5e-3, 2, k, g); }   // Iq
     double vid = V(m.inp) - V(m.inn), vcm = 0.5 * (V(m.inp) + V(m.inn)); double xx = vid - 0.5e-3 + vcm / CMRR;
     const double gmEff = GM * opGain; double th = std::tanh(gmEff / IMAX * xx); double ig = IMAX * th, dig = gmEff * (1 - th * th);
-    if (pruneLin) { ig = gmEff * xx; dig = gmEff; }   // linear input stage (small differential input, proven by the stress run); clamp diodes dropped below
+    if (pruneLin) { ig = gmEff * xx; dig = gmEff; }   // linear input stage (small differential input); clamp diodes dropped below
     // current injected into n1: ig  => current leaving n1 = -ig
     if (!pruneNl) { int k[2] = {m.inp, m.inn}; double g[2] = {-dig * (1 + 0.5 / CMRR), -dig * (-1 + 0.5 / CMRR)}; nlCurrent(m.n1, 0, -ig, 2, k, g); }
     ad(m.n1, m.n1, 1.0 / R1);
@@ -692,12 +693,12 @@ class Net {
   // ---- sparse LU: fixed structure from the stamped pattern, minimum-degree column order, pivot rows chosen once by dense
   // partial pivoting (diagonal preferred) and kept; every Newton iteration only refactors numerically in that structure.
   // A pivot that becomes small relative to its column triggers a new pivot search; if that fails the dense solver is used. ----
-  bool useSparse = !std::getenv("N909_DENSE");
-  double clampSkipV = -1.0;   // Z-05: an op-amp (5218) output clamp diode is not evaluated while its junction voltage is below this value (Is 1e-20: current < 1e-20 A, conductance 0); 0 = always evaluate
-  const char* envPrune = std::getenv("N909_PRUNE");   // comma list: dummyop (drop grounded op-amp halves), oplin (linear op-amp input stage, no clamps)
+  bool useSparse = !::dgg::TestHookEnv("N909_DENSE");
+  double clampSkipV = -1.0;   // an op-amp (5218) output clamp diode is not evaluated while its junction voltage is below this value (Is 1e-20: current < 1e-20 A, conductance 0); 0 = always evaluate
+  const char* envPrune = ::dgg::TestHookEnv("N909_PRUNE");   // comma list: dummyop (drop grounded op-amp halves), oplin (linear op-amp input stage, no clamps)
   bool pruneDummy = envPrune && std::strstr(envPrune, "dummyop"), pruneLin = envPrune && std::strstr(envPrune, "oplin"), pruneNl = envPrune && std::strstr(envPrune, "opnl");   // opnl: the whole input stage current (no linear gm either) is left to the generator as a nonlinear device
   bool pruneLinCap = envPrune && std::strstr(envPrune, "lincap");
-  const char* envJF = std::getenv("N909_JF"); const char* envDebug = std::getenv("N909_DEBUG");   // read once, not per Newton iteration
+  const char* envJF = ::dgg::TestHookEnv("N909_JF"); const char* envDebug = ::dgg::TestHookEnv("N909_DEBUG");   // read once, not per Newton iteration
   struct SparseLU {
     int n = 0; bool ok = false; std::vector<int> q, pinv, acp, ari, lp, li, up, ui; std::vector<double> lx, ux, d, w, y;
     uint64_t hash = 0; const LuKernel* kernel = nullptr;   // kernel: generated code for exactly this structure (909NetLu.h), same operations as the loops below
@@ -814,7 +815,7 @@ class Net {
       }
       if (partialLU && bypassTol > 0.0 && luValid && !asmDyn && (int)colDirty.size() == nUnk && std::memcmp(asmKey, luKey, sizeof(asmKey)) == 0) {
         luValid = false;
-        const bool chk = std::getenv("N909_PARTIAL_CHECK") != nullptr;
+        const bool chk = ::dgg::TestHookEnv("N909_PARTIAL_CHECK") != nullptr;
         if (chk && Alast.size() == A.size()) { static int rep2 = 0; if (rep2 < 6) { int nb = 0; for (int c = 0; c < nUnk && nb < 4; ++c) if (!colDirty[(size_t)c]) for (int r = 0; r < nUnk; ++r) if (A[(size_t)r * nUnk + c] != Alast[(size_t)r * nUnk + c]) { fprintf(stderr, "A changed but column %d not marked: row %d (%s) col (%s): %.9g -> %.9g\n", c, r, r < nNodes - 1 ? nodeName[r + 1].c_str() : "branch", c < nNodes - 1 ? nodeName[c + 1].c_str() : "branch", Alast[(size_t)r * nUnk + c], A[(size_t)r * nUnk + c]);
             const int idxw = r * nUnk + c; auto find = [&](const char* nm, std::vector<Rec>& v) { for (size_t q = 0; q < v.size(); ++q) for (const auto& e : v[q].a) if (e.first == idxw) fprintf(stderr, "   in record of %s %zu (value %.9g, valid %d)\n", nm, q, e.second, (int)v[q].valid); }; find("dio", recDio); find("bjt", recBjt); find("op", recOp); find("inv", recInv); find("cmp", recCmp); find("ota", recOta);
             ++nb; ++rep2; break; } } }
@@ -831,7 +832,7 @@ class Net {
       }
       luValid = false;
       if (!spRefactor()) { if (!spPivot() || !spRefactor()) goto dense; }
-      luValid = true; luAge = 0; std::memcpy(luKey, asmKey, sizeof(asmKey)); if (partialLU && std::getenv("N909_PARTIAL_CHECK")) Alast = A; if (partialLU) { colDirty.assign(nUnk, 0); nColsTotal += sp.n; nColsRefactored += sp.n; }
+      luValid = true; luAge = 0; std::memcpy(luKey, asmKey, sizeof(asmKey)); if (partialLU && ::dgg::TestHookEnv("N909_PARTIAL_CHECK")) Alast = A; if (partialLU) { colDirty.assign(nUnk, 0); nColsTotal += sp.n; nColsRefactored += sp.n; }
       spSolve(Rhs, sol); return true;
     }
   dense:
@@ -873,9 +874,9 @@ class Net {
     }
     return false;
   }
-  double convRel = std::getenv("N909_RELTOL") ? std::atof(std::getenv("N909_RELTOL")) : 1e-4;
+  double convRel = ::dgg::TestHookEnv("N909_RELTOL") ? std::atof(::dgg::TestHookEnv("N909_RELTOL")) : 1e-4;
   double nwAtolV = 1e-6, nwAtolI = 1e-8;   // absolute Newton convergence tolerances (node voltages, branch currents); defaults = the values of the fixed-step runs
-  bool reassembleCharges = std::getenv("N909_NOREASM") == nullptr;   // true (default): one more assembly after the converged Newton solve to evaluate the charges at x exactly; N909_NOREASM=1 or false: reuse the charges of the last iteration
+  bool reassembleCharges = ::dgg::TestHookEnv("N909_NOREASM") == nullptr;   // true (default): one more assembly after the converged Newton solve to evaluate the charges at x exactly; N909_NOREASM=1 or false: reuse the charges of the last iteration
   bool predictorStart = false;             // advanceAdaptive: Newton starts from the linear extrapolation of the last two accepted solutions instead of the last one
   double rampT = 0;     // supply ramp time of the start-up fallback (0 = off)
   void startupFromZero(double ramp) {   // used when no DC operating point is found: ramp the DC sources from 0
@@ -892,7 +893,7 @@ class Net {
     if (!ok) { x = xs; dcMode = false; stepIndex = 0; assemble(0.0); q1 = qNow; q2 = qNow; return false; }
     dcMode = false; stepIndex = 0; assemble(0.0); q1 = qNow; q2 = qNow; return true;
   }
-  double opGainStart = std::getenv("N909_OPGAIN") ? std::atof(std::getenv("N909_OPGAIN")) : 1.0;   // start value of the op-amp gain continuation in the DC solve (1 = off)
+  double opGainStart = ::dgg::TestHookEnv("N909_OPGAIN") ? std::atof(::dgg::TestHookEnv("N909_OPGAIN")) : 1.0;   // start value of the op-amp gain continuation in the DC solve (1 = off)
   bool dcOperatingPoint() {
     dcMode = true; x.assign(nUnk, 0.0); gminExtra = 1e-6; opGain = opGainStart;
     // adaptive source stepping: lambda 0 -> 1, halving the increment on failure
@@ -900,7 +901,7 @@ class Net {
     while (lam < 1.0 - 1e-12 && guard++ < 4000) {
       double tryLam = std::min(1.0, lam + inc); srcScale = tryLam; std::vector<double> xs = x;
       if (newton(0.0, 60)) { lam = tryLam; good = x; inc = std::min(inc * 1.5, 0.2); }
-      else { x = xs; inc *= 0.5; if (inc < 1e-5) { fprintf(stderr, "dc: source stepping stalled at lambda=%g\n", lam); return settleToDc(std::getenv("N909_SETTLE") ? std::atof(std::getenv("N909_SETTLE")) : 0.5); } }
+      else { x = xs; inc *= 0.5; if (inc < 1e-5) { fprintf(stderr, "dc: source stepping stalled at lambda=%g\n", lam); return settleToDc(::dgg::TestHookEnv("N909_SETTLE") ? std::atof(::dgg::TestHookEnv("N909_SETTLE")) : 0.5); } }
     }
     srcScale = 1.0;
     if (opGainStart < 1.0) {   // gain continuation: the op-amp loop gain from a small value to the model value at full supplies
@@ -911,7 +912,7 @@ class Net {
     for (double gm : {1e-7, 1e-8, 1e-9, 1e-10, 1e-11, 0.0}) { gminExtra = gm; if (newton(0.0, 100)) { okx = x; okg = gm; } else { x = okx; gminExtra = okg; fprintf(stderr, "dc: stopped at extra gmin %g (no convergence below)\n", okg); if (okg > 1e-9) return false; break; } }
     if (okg > 0) {   // no convergence without the extra conductance: try the pseudo-transient path for the circuit's own DC point
       std::vector<double> keepX = x; const double keepG = okg;
-      if (settleToDc(std::getenv("N909_SETTLE") ? std::atof(std::getenv("N909_SETTLE")) : 0.5)) { fprintf(stderr, "dc: operating point by pseudo-transient settling (the extra gmin %g is not needed)\n", keepG); return true; }
+      if (settleToDc(::dgg::TestHookEnv("N909_SETTLE") ? std::atof(::dgg::TestHookEnv("N909_SETTLE")) : 0.5)) { fprintf(stderr, "dc: operating point by pseudo-transient settling (the extra gmin %g is not needed)\n", keepG); return true; }
       fprintf(stderr, "dc: pseudo-transient settling did not give a DC point; keeping the solution with extra gmin %g\n", keepG);
       x = keepX; gminExtra = keepG; dcMode = true; opGain = opGainStart; srcScale = 1.0; rampT = 0.0; newton(0.0, 100);
     }
@@ -929,7 +930,7 @@ class Net {
         if (std::fabs(fd - an) > tol && bad < maxPrint) { ++bad; fprintf(stderr, "J mismatch row %d (%s) col %d (%s): analytic %.6g fd %.6g\n", i, i < nNodes - 1 ? nodeName[i + 1].c_str() : "br", k, k < nNodes - 1 ? nodeName[k + 1].c_str() : "br", an, fd); } }
     }
   }
-  bool dbgBjt = std::getenv("N909_BJT") != nullptr;
+  bool dbgBjt = ::dgg::TestHookEnv("N909_BJT") != nullptr;
   long subdivided = 0;
   // ---- adaptive step size ----
   // One accepted step from t with a step size chosen by the local error: the predictor is the linear extrapolation of the last two accepted solutions (xA at t, xB at t - hAB); the difference of the corrector to it, per node
@@ -962,11 +963,11 @@ class Net {
     if (ok) return true;
     x = xs; q1 = q1s; q2 = q2s; stepIndex = si; hPrev = saveHp;
     if (depth >= 8) return false;
-    ++subdivided; stepIndex = 0; if (std::getenv("N909_FAILS") && subdivided < 100000) fprintf(stderr, "subdivide at t=%.9g h=%.3g depth=%d\n", t, h, depth);
+    ++subdivided; stepIndex = 0; if (::dgg::TestHookEnv("N909_FAILS") && subdivided < 100000) fprintf(stderr, "subdivide at t=%.9g h=%.3g depth=%d\n", t, h, depth);
     bool a = advance(t, h / 2, depth + 1); if (!a) return false;
     stepIndex = 0; return advance(t + h / 2, h / 2, depth + 1);
   }
-  std::function<void(double, double)> stepPre, stepPost;   // E-03: called before every Newton attempt of a step (time at the start, step size; also for the halves of a subdivided step) and after the step was accepted (time at the end, step size): coupled linear port models (Net909Modal.h) set their Norton equivalent and advance their state
+  std::function<void(double, double)> stepPre, stepPost;   // called before every Newton attempt of a step (time at the start, step size; also for the halves of a subdivided step) and after the step was accepted (time at the end, step size): coupled linear port models (Net909Modal.h) set their Norton equivalent and advance their state
   void tangentStep(double tNow) {
     const int nu = nUnk;
     if (tNow > tanCutAbs) { std::fill(tdx.begin(), tdx.end(), 0.0); std::fill(tdq1.begin(), tdq1.end(), 0.0); std::fill(tdq2.begin(), tdq2.end(), 0.0); return; }

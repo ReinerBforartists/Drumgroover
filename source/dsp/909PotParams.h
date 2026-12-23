@@ -20,7 +20,7 @@ inline int PotCount909(Voice909 v)
   switch (v) { case Voice909::Bd: case Voice909::Sd: return 4; case Voice909::Lt: case Voice909::Mt: case Voice909::Ht: return 3; case Voice909::Hc: return 1; case Voice909::Cr: case Voice909::Ri: case Voice909::Hh: case Voice909::Ho: return 2; default: return 0; }
 }
 // Index of the Level pot among the pots of a circuit voice (BD, SD, LT, MT, HT: byte 2; HC: byte 0), -1 for the others. The level pot only divides the output of the circuit: the hit at another level is the hit at the first level times q / q0
-// (measured against the circuit hits for every circuit voice, 909_NEUE_ARCHITEKTUR.md 25.7), which the preview uses.
+// (true for every circuit voice), which the preview uses.
 inline int LevelPot909(Voice909 v)
 {
   switch (v) { case Voice909::Bd: case Voice909::Sd: case Voice909::Lt: case Voice909::Mt: case Voice909::Ht: return 2; case Voice909::Hc: return 0; default: return -1; }

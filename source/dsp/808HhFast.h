@@ -21,7 +21,7 @@ template <bool kOpen> class HhChain
 #ifndef HH_KSUB
 #define HH_KSUB 6
 #endif
-  static constexpr int kSub = HH_KSUB;    // core steps per host sample (3.5 us at 48 kHz); 3 steps cost 4-6 dB against NGSpice (the stiff nodes, 1.5 nF at 0.4-33 kOhm)
+  static constexpr int kSub = HH_KSUB;    // core steps per host sample (3.5 us at 48 kHz); fewer steps lose accuracy at the stiff nodes (1.5 nF at 0.4-33 kOhm)
   static constexpr int kSubT = (kSub % 2 == 0) ? kSub / 2 : 0;   // core steps per host sample in the quiet tail (0: no coarse set)
   static constexpr int kLevels = 4;       // step halvings of a failed core step
   static constexpr int kEnvNode = kOpen ? 0 : 9;   // CH: n350 is part of the core
@@ -88,7 +88,7 @@ template <bool kOpen> class HhChain
     return y;
   }
 
-  // Quiet tail: the error of a core step is a fraction of the signal (OH -38 dB at 6 steps per host sample, -25 dB at 3), so with the signal 15 dB below its peak the coarse set (half the
+  // Quiet tail: the error of a core step is a fraction of the signal, so with the signal well below its peak the coarse set (half the
   // steps) stays below the absolute error of the normal set at the peak. The level is a 10 ms mean of the output power; leaving the coarse set (a rising level) has a hysteresis.
   bool adaptiveTail = true;
   bool InTail() const { return mTail; }

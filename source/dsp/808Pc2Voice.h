@@ -25,7 +25,7 @@ namespace dgg {
 class Pc2Voice808 final : public DrumVoice
 {
 public:
-  // Knob positions 0..1 as the UI shows them (provisional working defaults, see 808InstrumentTable.h).
+  // Knob positions 0..1 as the UI shows them (defaults: see 808InstrumentTable.h).
   double levelKnob = 0.5, lfoRateKnob = 0.2, lfoDepthKnob = 0.16, pitchKnob = 0.49, decayKnob = 0.97, sweepKnob = 0.5;
   // Switches as 0/1 (1 = throw O): lfoWave 1 = square (U10B), 0 = triangle (U10A); vcoWave 1 = triangle (U25A), 0 = square (U11B).
   double lfoWaveKnob = 1.0, vcoWaveKnob = 0.0;

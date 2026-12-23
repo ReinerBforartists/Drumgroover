@@ -103,7 +103,7 @@ class CyChain
   void SetRefine(bool on) { mRefine = on; mB.halve = mC.halve = mTB.halve = mTC.halve = on; mFinePasses = on ? 4 : 3; }
   static constexpr double kC38Predict = 1.5;   // refined: c38 seen by the envelope net = last value + this times its last change
   static constexpr double kC38Tol = 2e-2;      // refined: no further pass once c38 answers within this (V)
-  // Trigger edge steps: a Gauss-Seidel pass reuses the edge solution of the previous pass while the cell nodes it sees moved by less than this (V): the cells are at rest in the first microseconds (11.130)
+  // Trigger edge steps: a Gauss-Seidel pass reuses the edge solution of the previous pass while the cell nodes it sees moved by less than this (V): the cells are at rest in the first microseconds
   static constexpr double kEdgeReuseVolt = 1e-2;
   static constexpr double kTrigWidth = 2e-3, kTrigEdge = 1e-6, kTrigAmp = 5.0;   // TRIG_CY pulse: 5 V, 1 us edges, 2 ms wide
 
@@ -129,7 +129,7 @@ class CyChain
     mB.Setup(mH, kTheta, [](auto&) {});
     mC.Setup(mH, kTheta, [](auto&) {});
     mAD.Setup(mH, kTheta, dgT1, dgT2, dgL);
-    // trigger edges: reduced-Newton network at the edge step, trapezoid rule and tight tolerance (the dense solver is its fallback); 1e-4 V was tried and gave one 14 V NGSpice cell 0.15 points worse (11.140)
+    // trigger edges: reduced-Newton network at the edge step, trapezoid rule and tight tolerance (the dense solver is its fallback)
     mEdge = hhfast::ReducedNet<cymodel::eg>(); mEdge.mTheta = 0.5; mEdge.mTol = 1e-6; mEdge.mLimit = true; mEdge.StampG(cymodel::eg::kRow_vr2wiper, -1, dgDecay); mEdge.Build(mH / mEdgeParts);
     // the coarse set for the quiet tail: half the core steps per host sample (about 96 kHz), only with the normal 4 or more
     mSubT = mSub >= 4 ? mSub / 2 : 0; mHT = mSubT > 0 ? 1.0 / (sampleRate * mSubT) : 0.0;
@@ -198,7 +198,7 @@ class CyChain
     return y;
   }
 
-  // Quiet tail: the error of a core step is a fraction of the signal (about -27 dB at 4 steps per host sample, -17 dB at 2 steps), so with the signal 14 dB below its peak the
+  // Quiet tail: the error of a core step is a fraction of the signal, so with the signal well below its peak the
   // coarse set (half the steps) stays below the absolute error of the normal set at the peak. The envelope is a 10 ms mean of the output power; the switch back (a rising level)
   // has a hysteresis.
   bool adaptiveTail = true;

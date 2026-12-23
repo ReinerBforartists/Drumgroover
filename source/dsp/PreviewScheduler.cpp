@@ -68,14 +68,15 @@ void PreviewScheduler::SetLoop(double loopStartBeat, double loopEndBeat) {
   mLoopEndBeat.store(loopEndBeat, std::memory_order_relaxed);
 }
 
-std::vector<DueEvent> PreviewScheduler::Advance(double bpm, int nFrames, double sampleRate) {
-  std::vector<DueEvent> due;
+void PreviewScheduler::Advance(double bpm, int nFrames, double sampleRate, std::vector<DueEvent>& due, std::shared_ptr<const FullPattern>& keep) {
+  const std::size_t first = due.size();
 
-  if (!mPlaying.load(std::memory_order_acquire)) return due;
-  if (bpm <= 0.0 || nFrames <= 0 || sampleRate <= 0.0) return due; // guards against a div-by-zero below
+  if (!mPlaying.load(std::memory_order_acquire)) return;
+  if (bpm <= 0.0 || nFrames <= 0 || sampleRate <= 0.0) return; // guards against a div-by-zero below
 
-  std::shared_ptr<const FullPattern> pattern = SnapshotPattern();
-  if (!pattern || pattern->events.empty() || pattern->totalBeats <= 0.0) return due;
+  keep = SnapshotPattern();
+  const FullPattern* pattern = keep.get();
+  if (!pattern || pattern->events.empty() || pattern->totalBeats <= 0.0) return;
 
   // Never wait for the UI thread here: without the lock the pattern's own velocities play for this block.
   std::unique_lock<std::mutex> velLock(mVelMutex, std::try_to_lock);
@@ -100,63 +101,28 @@ std::vector<DueEvent> PreviewScheduler::Advance(double bpm, int nFrames, double 
     beatPos = loopStart + PositiveMod(beatPos - loopStart, loopLen);
   }
 
-  const auto& events = pattern->events; // sorted ascending by beatAbs (Song.h/Types.cpp's contract)
-  auto beatLess = [](const PatternEvent& ev, double beat) { return ev.beatAbs < beat; };
-
-  double remainingBeats = blockBeats;
-  double consumedBeats  = 0.0; // how far into THIS block (in beats) we've already accounted for
-
-  // Splits the block at loop boundaries, as in Scheduler::Advance; loopLen is always valid here.
-  while (remainingBeats > 1e-9) {
-    double segStart = beatPos;
-    double segEnd;
-    bool   segWraps;
-
-    if (segStart >= loopEnd && loopEnd < patternEnd) {
-      segEnd   = patternEnd;   // behind the loop: on to the end of the pattern, then back to loopStart
-      segWraps = true;
-    } else if (segStart >= loopStart) {
-      segEnd   = loopEnd;
-      segWraps = true;
-    } else {
-      segEnd   = loopStart;
-      segWraps = false;
-    }
-
-    double available = std::max(0.0, segEnd - segStart);
-    double segLen     = std::min(available, remainingBeats);
-
-    double windowStart = segStart;
-    double windowEnd   = segStart + segLen;
-
-    auto lo = std::lower_bound(events.begin(), events.end(), windowStart, beatLess);
-    auto hi = std::lower_bound(events.begin(), events.end(), windowEnd, beatLess);
-    for (auto it = lo; it != hi; ++it) {
-      double beatIntoBlock = consumedBeats + (it->beatAbs - windowStart);
-      int sampleOffset = static_cast<int>(std::lround(beatIntoBlock * samplesPerBeat));
-      sampleOffset = std::clamp(sampleOffset, 0, nFrames - 1);
-      int vel = it->vel;
+  beatPos = WalkBlockSegments(pattern->events, beatPos, blockBeats, loopStart,
+    [&](double segStart, double, bool& wraps) {
+      if (segStart >= loopEnd && loopEnd < patternEnd) { wraps = true; return patternEnd; }   // behind the loop: on to the end of the pattern, then back to loopStart
+      if (segStart >= loopStart) { wraps = true; return loopEnd; }
+      return loopStart;
+    },
+    [&](const PatternEvent& ev, double beatIntoBlock) {
+      const int sampleOffset = std::clamp(static_cast<int>(std::lround(beatIntoBlock * samplesPerBeat)), 0, nFrames - 1);
+      int vel = ev.vel;
       if (useVelOverride) {
-        const auto found = mVelOverride.find(VelocityKey(it->trackId, it->beatAbs));
+        const auto found = mVelOverride.find(VelocityKey(ev.trackId, ev.beatAbs));
         if (found != mVelOverride.end()) vel = found->second;
       }
-      due.push_back({it->trackId, vel, sampleOffset, it->accent});
-    }
-
-    consumedBeats  += segLen;
-    remainingBeats -= segLen;
-
-    if (available <= 1e-9) break; // degenerate segment (zero-length loop edge case) — bail, not stuck
-    beatPos = (segLen >= available - 1e-9 && segWraps) ? loopStart : segStart + segLen;
-  }
+      due.push_back({&ev.trackId, vel, sampleOffset, ev.accent});
+    });
 
   // Persist the position for the next block, but only if Start() has not set a new one in the meantime.
   double expected = beatAtBlockStart;
   mCurrentBeat.compare_exchange_strong(expected, beatPos, std::memory_order_relaxed);
 
-  std::sort(due.begin(), due.end(),
+  std::sort(due.begin() + first, due.end(),
             [](const DueEvent& a, const DueEvent& b) { return a.sampleOffset < b.sampleOffset; });
-  return due;
 }
 
 }  // namespace dgg

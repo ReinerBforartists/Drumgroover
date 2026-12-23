@@ -341,25 +341,6 @@ function neToolbarCluster(titleText, dials) {
   return cluster;
 }
 
-// Lays out a row of dials with an optional heading.
-function neDialRow(titleText, dials) {
-  const group = document.createElement('div');
-  group.className = 'ne-ctl-group ne-dial-row';
-  let titleLabel = null;
-  if (titleText) {
-    titleLabel = document.createElement('span');
-    titleLabel.className = 'ne-ctl-label';
-    titleLabel.textContent = titleText;
-    group.appendChild(titleLabel);
-  }
-  const items = document.createElement('div');
-  items.className = 'ne-dial-row-items';
-  dials.forEach(d => items.appendChild(d));
-  group.appendChild(items);
-  group.titleLabel = titleLabel;
-  return group;
-}
-
 // Adds a reroll dice icon to the row's title or first dial label.
 function neAddRerollIcon(row, dials, title, onClick) {
   const iconHost = row.titleLabel || (dials[0] && dials[0].querySelector('.ctrl-label'));

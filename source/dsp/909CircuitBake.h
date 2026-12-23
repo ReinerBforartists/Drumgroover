@@ -18,7 +18,7 @@ public:
   {
     if (CircuitRunner909::Supports(req.voice))
     {
-      if (req.noise == NoisePath909::Reference5us) return (CircuitRunner909::SplitNoiseVoice(req.voice) ? circuitTom_ : circuit_).Run(req, out);   // toms: network with the noise sheet split off (E-03 phase 2); BD / SD / HC: the network of before
+      if (req.noise == NoisePath909::Reference5us) return (CircuitRunner909::SplitNoiseVoice(req.voice) ? circuitTom_ : circuit_).Run(req, out);   // toms: network with the noise sheet split off; BD / SD / HC: the unsplit network
       if (log_ && !logged_) { logged_ = true; log_("909 bake: voice " + std::to_string(static_cast<int>(req.voice)) + " requested with a noise path the circuit does not render: not baked"); }
       out.clear(); return false;
     }

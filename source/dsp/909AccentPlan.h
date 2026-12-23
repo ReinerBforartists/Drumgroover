@@ -2,7 +2,7 @@
 //
 // A fast model is valid at the accent it was generated for (a different accent needs its own model: the reduction basis depends on the
 // operating point). Between two anchors a hit is the linear blend of two full model runs with the same noise seed; this was validated
-// per voice against the engine (tools handoff R170) only from code 50 (1.6 V) upwards, for LT and HC also at the midpoint 1.2 V.
+// per voice against the engine only from code 50 (1.6 V) upwards, for LT and HC also at the midpoint 1.2 V.
 // Below that range only an exact anchor may be baked.
 #pragma once
 #include <algorithm>
@@ -43,7 +43,7 @@ inline int AccentCode909(double volts) { return std::clamp(static_cast<int>(std:
 
 // PCM voices: accent input of the models. On the Nava board the accent nets of these voices are channels of the 4051 multiplexers without a hold capacitor, selected for 5 us before the trigger; in the NGSpice
 // simulation of that drive the node is open while the voice sounds and the output is the same for every DAC value (references at 0.98 V and 5 V). The velocity therefore has no effect on these voices. The firmware
-// assumes a sample-and-hold on these nets: this contradiction between firmware and schematic is open (tools: CR-06).
+// assumes a sample-and-hold on these nets; the schematic has none.
 // The models keep the open node behind a 1 Gohm source at this value; its remaining influence on the output is below -85 dB.
 constexpr double kPcmAccentInputVolts909 = 5.0;
 
@@ -58,7 +58,7 @@ inline int BlendMinCode909(Voice909 v)
   {
     case Voice909::Lt:
     case Voice909::Hc: return 25;   // checked at the midpoint 1.2 V between the anchors 0.8 and 1.6 V
-    default: return 50;               // BD, SD, MT, HT failed at 1.2 V (SD also at 1.0 / 1.4 V with anchors 0.2 V apart)
+    default: return 50;               // BD, SD, MT, HT: the blend is not accurate enough at 1.2 V
   }
 }
 

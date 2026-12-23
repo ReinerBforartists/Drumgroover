@@ -836,7 +836,7 @@ private:
   // the three port currents of one step: vB / vN = port and clamp-node voltages without the currents of this step
   void SolvePorts(const ModeSet& S, int e, const double* vB, double vN, double* gg)
   {
-    // start value: the currents extrapolated from the last two steps (they only move the Newton start; convergence criterion as before)
+    // start value: the currents extrapolated from the last two steps (they only move the Newton start, not the convergence criterion)
     for (int p = 0; p < kNp; ++p) { gg[p] = 2.0 * mG[p] - mGOld[p]; mGOld[p] = mG[p]; }
     const double* Jn = &S.Jn[e * kNp]; const double* Jl = &S.Jl[e * kNp * kNp];
     for (int it = 0; it < 60; ++it)

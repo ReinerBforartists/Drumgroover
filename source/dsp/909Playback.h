@@ -37,7 +37,7 @@ public:
   static VariantPool909& Instance() { static VariantPool909 inst; return inst; }
 };
 
-// Voltage of the circuit output to sample value: the working scale of the project is reference dBFS = deck dBV (tools handoff R47).
+// Voltage of the circuit output to sample value: the working scale of the project is reference dBFS = deck dBV.
 constexpr double kVoltToSample909 = 1.0;
 
 // Accent codes of a voice whose accent is validated (AccentRuns909 gives runs), ascending; returns how many.
@@ -302,7 +302,7 @@ public:
   void TakeOver() { mFadeIn = true; }
   // The player grabs the cymbal: a short fade (Choke() cuts at once, for a circuit that takes over).
   void Grab() { if (IsActive() && mGrabFrom < 0) mGrabFrom = mAge; }
-  // The circuit of this voice replaces a sounding hit at a retrigger (shown against NGSpice for bass drum, snare, hand clap, hi-hats, crash and ride); the toms sum their hits.
+  // The circuit of this voice replaces a sounding hit at a retrigger (bass drum, snare, hand clap, hi-hats, crash and ride); the toms sum their hits.
   static bool ReplacesOnRetrigger(Voice909 v) { return v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Hc || IsPcmVoice909(v); }
 private:
   static constexpr size_t kPartialFade = 96;   // samples (2 ms)

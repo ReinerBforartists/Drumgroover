@@ -26,6 +26,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#if defined(_M_X64) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -78,7 +81,7 @@ constexpr int kFxMaxParams = 12;
 struct FxSlotState
 {
   int type = -1;   // FxType::Off
-  bool on = true;  // bypass flag (UI "an/aus")
+  bool on = true;  // bypass flag (UI on/off)
   double p[kFxMaxParams] = { 0.0 };
 };
 
@@ -234,7 +237,7 @@ struct Biquad
     // knob q [0.3,4] -> RBJ shelf-Q [0.3, 1/sqrt(2)]: higher knob = sharper transition.
     // Hard-capped at 1/sqrt(2) (~0.707): per the RBJ Audio EQ Cookbook that is the steepest
     // shelf that stays MONOTONIC — anything above it becomes a resonant peak + notch, which
-    // is what made high settings sound "mushy" and pushed the response past its +/-gain limits.
+    // can make high settings sound mushy and push the response past its +/-gain limits.
     const double t = std::min(1.0, std::max(0.0, (q - 0.3) / 3.7));
     const double qs = 0.3 + (0.7071 - 0.3) * t;
     const double alpha = sw / (2.0 * qs);
@@ -255,7 +258,7 @@ struct Biquad
     // knob q [0.3,4] -> RBJ shelf-Q [0.3, 1/sqrt(2)]: higher knob = sharper transition.
     // Hard-capped at 1/sqrt(2) (~0.707): per the RBJ Audio EQ Cookbook that is the steepest
     // shelf that stays MONOTONIC — anything above it becomes a resonant peak + notch, which
-    // is what made high settings sound "mushy" and pushed the response past its +/-gain limits.
+    // can make high settings sound mushy and push the response past its +/-gain limits.
     const double t = std::min(1.0, std::max(0.0, (q - 0.3) / 3.7));
     const double qs = 0.3 + (0.7071 - 0.3) * t;
     const double alpha = sw / (2.0 * qs);
@@ -626,12 +629,12 @@ struct DelayUnit
     }
     else if (mMode == kMono)
     {
-      // Ein geteilter Tap, identisch auf beiden Ausgaengen.
+      // One shared tap, identical on both outputs.
       const double v = in + mFb * l;
       mBufL[mIdxL] = v;
       mBufR[mIdxR] = v;
     }
-    else // kStereo: wie bisher (leichter L/R-Offset fuer Breite)
+    else // kStereo: slight L/R offset for width
     {
       mBufL[mIdxL] = in + mFb * l;
       mBufR[mIdxR] = in + mFb * r;
@@ -668,6 +671,16 @@ struct ChainModules
 // ============================================================================
 // MixerProcessor — owns all module state (audio thread only).
 // ============================================================================
+// Flushes denormal numbers to zero while in scope (x86): decaying reverb, delay and filter states would otherwise slow down in long silences.
+struct DenormalsOff
+{
+#if defined(_M_X64) || defined(__x86_64__)
+  unsigned mSaved = _mm_getcsr();
+  DenormalsOff() { _mm_setcsr(mSaved | 0x8040); }   // flush-to-zero, denormals-are-zero
+  ~DenormalsOff() { _mm_setcsr(mSaved); }
+#endif
+};
+
 class MixerProcessor
 {
 public:
@@ -702,8 +715,15 @@ public:
   ReverbUnit mReverb;
   DelayUnit mDelay;
 
+  // A channel chain keeps running this long behind the last input sample (look-ahead of the limiter, ringing, release of the dynamics), then it rests.
+  static constexpr double kChainHoldSec = 8.0;
+  static constexpr long long kResting = 1ll << 62;
+  long long mQuiet[kMixerNumChannels];   // samples without input per channel
+  MixerProcessor() { std::fill(mQuiet, mQuiet + kMixerNumChannels, kResting); }
+
   void Reset()
   {
+    std::fill(mQuiet, mQuiet + kMixerNumChannels, kResting);
     for (auto& c : mChains) c.Reset();
     mMasterL.Reset();
     mMasterR.Reset();
@@ -779,6 +799,8 @@ public:
   {
     // direct: optional 2 * kMixerNumChannels buffers (L, R per channel), nullptr entries are not written. Each gets the channel behind its
     // effects, fader and pan, in front of the master.
+    const DenormalsOff noDenormals;
+    const long long holdSamples = static_cast<long long>(kChainHoldSec * sr);
     // --- Parameter refresh (once per block). ---
     for (int i = 0; i < kMixerNumChannels; ++i)
       UpdateChain(mChains[i], st.channels[i].fx, 4, sr);
@@ -837,21 +859,25 @@ public:
       {
         const ChannelState& c = st.channels[i];
         double x = chanIn[i] ? chanIn[i][s] * kitGainLin : 0.0;
-        if (c.mute || (anySolo && !c.solo))
+        const bool silenced = c.mute || (anySolo && !c.solo);
+        if (silenced) x = 0.0;
+        if (x != 0.0)
         {
-          x = 0.0;
-        }
-        else if (x != 0.0)
-        {
+          mQuiet[i] = 0;
           if (peaks)
           {
             const double ax = std::fabs(x);
             if (ax > peaks->kitIn[0]) { peaks->kitIn[0] = ax; peaks->kitIn[1] = ax; }
           }
+        }
+        else if (mQuiet[i] < holdSamples) ++mQuiet[i];
+        if (mQuiet[i] < holdSamples)
+        {
           double chLimIn = 0.0, chLimOut = 0.0, chLimGr = 0.0;
           x = ApplyChain(mChains[i], c.fx, 4, x, &chLimIn, &chLimOut, &chLimGr);
           x *= chGain[i];
-          if (peaks && chLimIn > 0.0)
+          if (silenced) x = 0.0;
+          else if (peaks && chLimIn > 0.0)
           {
             if (chLimIn > peaks->limIn[i][0]) peaks->limIn[i][0] = chLimIn;
             if (chLimIn > peaks->limIn[i][1]) peaks->limIn[i][1] = chLimIn;
@@ -909,7 +935,7 @@ public:
           if (limGrL > peaks->masterLimGr[0]) peaks->masterLimGr[0] = limGrL;
           if (limGrR > peaks->masterLimGr[1]) peaks->masterLimGr[1] = limGrR;
         }
-        // Master-Pan ganz am Ende auf das fertige Stereo-Bild anwenden.
+        // Apply the master pan to the finished stereo image at the very end.
         mL *= masterLgain;
         mR *= masterRgain;
       }

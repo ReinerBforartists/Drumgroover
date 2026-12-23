@@ -3,8 +3,9 @@
 //
 // The reference hits of knob editing as they ship with the plugin: one packed file per voice (resources/ref909, 48 kHz), compiled into the Windows DLL as
 // RCDATA and copied into the macOS bundle. Layout: header, then one zlib stream of
-//   float scale per audio row of `samples` values; the audio rows and the packed 16 bit differences as int16, each row delta coded, all low bytes then all
-//   high bytes; the envelope gains (float, byte planes); the warp table (double).
+//   float scale per audio row of `samples` values; the audio rows and the packed 16 bit differences as int16, then the envelope gains (the 32 bit words of
+//   the floats), both as zigzag coded second differences (the int16 rows each from 0, the gains as one row) in byte planes, lowest byte first; the warp
+//   table (double).
 #pragma once
 #include "909KnobReference.h"
 #include "zlib.h"
@@ -29,7 +30,7 @@ inline bool DecodeKnobAsset909(const void* blob, size_t size, KnobBank909& bank)
   const size_t samples = bank.samples, gains = bank.GainSize(), perAnchor = bank.DataSize() / kAnchorCount909;
   const size_t audio = (perAnchor - gains) * kAnchorCount909, rows = audio / samples, ints = audio + bank.PackedSize(), nGain = gains * kAnchorCount909;
   const size_t need = rows * sizeof(float) + ints * 2 + nGain * sizeof(float) + bank.WarpSize() * sizeof(double);
-  if (std::memcmp(h.magic, "909KRA01", 8) != 0 || h.voice != static_cast<uint32_t>(bank.voice) || h.sampleRateHz != static_cast<uint32_t>(bank.sampleRateHz)
+  if (std::memcmp(h.magic, "909KRA02", 8) != 0 || h.voice != static_cast<uint32_t>(bank.voice) || h.sampleRateHz != static_cast<uint32_t>(bank.sampleRateHz)
       || h.samples != samples || h.hits != static_cast<uint32_t>(bank.Hits()) || h.rawBytes != need) return false;
 
   std::vector<uint8_t> raw(need);
@@ -46,8 +47,14 @@ inline bool DecodeKnobAsset909(const void* blob, size_t size, KnobBank909& bank)
   size_t pos = 0;   // position in the int16 stream
   auto row = [&](auto&& put)
   {
-    uint16_t q = 0;
-    for (size_t n = 0; n < samples; ++n, ++pos) { q = static_cast<uint16_t>(q + (lo[pos] | (hi[pos] << 8))); put(n, static_cast<int16_t>(q)); }
+    uint16_t q = 0, d = 0;   // value and first difference
+    for (size_t n = 0; n < samples; ++n, ++pos)
+    {
+      const unsigned z = lo[pos] | (hi[pos] << 8);
+      d = static_cast<uint16_t>(d + ((z >> 1) ^ (0u - (z & 1u))));
+      q = static_cast<uint16_t>(q + d);
+      put(n, static_cast<int16_t>(q));
+    }
   };
   size_t r = 0;
   for (int a = 0; a < kAnchorCount909; ++a)
@@ -59,9 +66,12 @@ inline bool DecodeKnobAsset909(const void* blob, size_t size, KnobBank909& bank)
     }
   for (size_t first = 0; first < bank.packed.size(); first += samples)
     row([&](size_t n, int16_t v) { bank.packed[first + n] = v; });
+  uint32_t u = 0, du = 0;
   for (size_t i = 0; i < nGain; ++i)
   {
-    const uint32_t u = planes[i] | (static_cast<uint32_t>(planes[nGain + i]) << 8) | (static_cast<uint32_t>(planes[2 * nGain + i]) << 16) | (static_cast<uint32_t>(planes[3 * nGain + i]) << 24);
+    const uint32_t z = planes[i] | (static_cast<uint32_t>(planes[nGain + i]) << 8) | (static_cast<uint32_t>(planes[2 * nGain + i]) << 16) | (static_cast<uint32_t>(planes[3 * nGain + i]) << 24);
+    du += (z >> 1) ^ (0u - (z & 1u));
+    u += du;
     std::memcpy(&bank.data[(i / gains) * perAnchor + (perAnchor - gains) + i % gains], &u, sizeof u);
   }
   if (!bank.warp.empty()) std::memcpy(bank.warp.data(), warp, bank.warp.size() * sizeof(double));

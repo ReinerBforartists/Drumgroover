@@ -1,7 +1,7 @@
-// E-02: free-running oscillators of a voice sheet as a hybrid automaton (replaces the idle run `Preroll` and the phase table).
+// free-running oscillators of a voice sheet as a hybrid automaton (replaces the idle run `Preroll` and the phase table).
 // Every oscillator of the TR-909 voices is a triangle (integrator, node `tri`) driven by a comparator (node `comp`): between the flips the triangle is a ramp with constant slope, the comparator state s = +-1 gives its direction.
 // Per oscillator four numbers describe the cycle: the turning values xlo / xhi (intersection of the ramp before and after a comparator flip) and the slopes su / sd (rising / falling); they are measured from the
-// circuit's own idle trajectory (here: a recorded idle run of the block, the same numbers come out of NGSpice traces, DETAILS 10.15 / 10.23). Away from the flips (|t - flip| > 150 us) all other unknowns of the block are
+// circuit's own idle trajectory (here: a recorded idle run of the block, the same numbers come out of NGSpice traces). Away from the flips (|t - flip| > 150 us) all other unknowns of the block are
 // linear functions of (x_i, s_i, x_i s_i) (measured: 135 of 149 nodes of the LT sheet within 1 mV, the rest is the soft-min of the clamp node lt_N_206 and is solved by the first Newton step); the map G is fitted by least squares on
 // the same recorded run. A new phase = advance (x_i, s_i) along the ramps by a time, then move the block state by G^T (feat_new - feat_old): the slow states of the stored circuit state are kept, only the oscillator
 // dependent part follows the phase.

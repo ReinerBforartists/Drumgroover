@@ -8,7 +8,7 @@
 #define RMF_FULLFAST_DIOWARM 0
 #endif
 #ifndef RMF_ASET
-#define RMF_ASET 1   // RM-K08/K12: active-set Newton (ports whose column of the matrix moves by < ASTOL stay unit columns), 2.6 -> 2.1 ms per hit
+#define RMF_ASET 1   // active-set Newton: ports whose column of the matrix moves by < ASTOL stay unit columns
 #endif
 #ifndef RMF_ASTOL
 #define RMF_ASTOL 1e-2

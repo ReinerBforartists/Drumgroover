@@ -33,7 +33,7 @@ constexpr double kT1 = 0.008, kTick = 1.0 / 384000.0;
 constexpr int kRetrigSub = 12, kRetrigSubSmooth = 1;   // engine sub-steps per host sample at the trigger edges / elsewhere in the retrigger window
 constexpr int kRetrigSubFlamSoft = 24;                 // enough up to this accent (14 V cells at 3 ms need 48)
 constexpr double kFlamSubAccent = 0.75;
-constexpr int kRetrigSubFlam = 48;                     // at the edges of a flam (a second hit inside the first 8 ms): 12 miss NGSpice in the first 2 ms at 14 V
+constexpr int kRetrigSubFlam = 48;                     // at the edges of a flam (a second hit inside the first 8 ms): 12 are not enough in the first 2 ms at 14 V
 constexpr int kTailDecN = 4; constexpr double kTailDec = kTailDecN, kTailEnterRel = 1e-3;   // tail step in host samples; power relative to the peak power (-30 dB) from which the tail steps are used
 constexpr double kNewtonTol = 1e-8;   // volts: residual of the device nodes below which the step is accepted (the silence cutoff of the voice is 1e-6 V)
 static_assert(kickmodel::kNumS == 5 && kickmodel::kS[0] == 6 && kickmodel::kS[1] == 7 && kickmodel::kS[2] == 8 && kickmodel::kS[3] == 9 && kickmodel::kS[4] == 10, "device node layout of Devices()");
@@ -397,8 +397,8 @@ public:
 
 private:
   // Quiet tail: once the output power (10 ms mean) is 30 dB below its peak, the resonator and the output network are stepped at kTailDec host samples per step (the tail is a slowly decaying
-  // low-frequency oscillation) and the host samples in between are cubic Lagrange interpolated. The trapezoid frequency error grows with the square of the step (6e-5 at 50 Hz and 4 samples:
-  // an amplitude/phase drift of about 2 % after 1.5 s); the difference to the plain host-rate render is below -95 dB re peak.
+  // low-frequency oscillation) and the host samples in between are cubic Lagrange interpolated. The trapezoid frequency error grows with the square of the step, which limits kTailDec.
+  
   double AdvanceTail() { mResUse = &mResTail; mOutUse = &mOutTail; return Advance(); }
   void TrackLevel(double y)
   {
@@ -495,7 +495,7 @@ private:
     return s;
   }
 
-  // device currents (leaving the node) at the S nodes of the resonator and their Jacobian; Q42, Q43 (emitter at ground) and D52. The junction charges of the three devices are not modelled (0.03 % of the swing).
+  // device currents (leaving the node) at the S nodes of the resonator and their Jacobian; Q42, Q43 (emitter at ground) and D52. The junction charges of the three devices are negligible and not modelled.
   static void Devices(const double* y, double* f, double (*Jf)[detail::K])
   {
     using namespace detail;

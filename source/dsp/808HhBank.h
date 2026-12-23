@@ -124,8 +124,8 @@ class BankT
   }
 };
 
-// The hi-hat bank: bp2out of the cymbal's bank. BP1 hangs on the same summing node (C10 / R52 / U3-A) and loads it, which a bank with BP2 alone (Bp2Modes) leaves out; NGSpice with the whole deck: the
-// waveform error of bp2out against the full deck falls from -30 dB to -36 dB (-41 dB with the cymbal VCA inputs C42 / C44 taken off bp2out). Same oscillator schedule, Eval returns bp2out.
+// The hi-hat bank: bp2out of the cymbal's bank. BP1 hangs on the same summing node (C10 / R52 / U3-A) and loads it, which a bank with BP2 alone (Bp2Modes) leaves out; this bank includes that load.
+// Same oscillator schedule, Eval returns bp2out.
 class Bank : public BankT<cymodel::bp>
 {
  public:

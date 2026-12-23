@@ -1,6 +1,6 @@
 // TR-909 Rim Shot: live voice (no cache).
 //
-// The state-carrying full model of the RM circuit (909RmFullFast.h, 909RmLevelHost.h, 22 level models in 909_rm_full_lv*.h, one host with a model clock) runs while the voice plays: a hit is computed block by block,
+// The state-carrying full model of the RM circuit (909RmFullFast.h, 909RmLevelHost.h, 22 level models in 909_rm_full_models.h, one host with a model clock) runs while the voice plays: a hit is computed block by block,
 // about 100 times faster than real time. Nothing is baked; the circuit state carries on between hits like the circuit's (a retrigger continues the running voice).
 //
 // The host is built on a worker thread (the propagators of the 22 models take about 1.4 s and 14 MB) by Prepare(), never on the audio thread. A hit before the host is ready
@@ -88,7 +88,7 @@ public:
   double pitchRatio = 1.0;   // digital transpose of the stream (not a circuit knob)
   double levelKnob = 0.7;    // the output pot of the circuit (R 17-18 = level x 100 kOhm), 0..1
   // Output trim after the model, not a circuit knob: the raw model output (volts, working scale reference dBFS = deck dBV) is 24.3 dB above the 808 rim shot of the plugin at the same
-  // level knob (0.7) and velocity 1.0 (peaks, tools/_sweep/tr909_fast/rim_live/cmp808.cpp: 808 -13.4 dBFS, model +10.9 dBFS), so the 909 rim shot is matched to it. 10^(-24.3 / 20).
+  // level knob and velocity (peaks), so the 909 rim shot is matched to it: 10^(-24.3 / 20).
   double outputGain = 0.0610;
 
 private:

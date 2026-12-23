@@ -1,4 +1,4 @@
-// E-03: modal port model of a block that loads the NOISE line (BD, SD, HC noise filters and the VCA at their end, closed while the voice is not played).
+// modal port model of a block that loads the NOISE line (BD, SD, HC noise filters and the VCA at their end, closed while the voice is not played).
 //
 // The block is linearised at its stored circuit state (Net::linearize: Newton Jacobian split into G and C by its step dependence). The response of the block to the NOISE voltage is the response of the linear
 // descriptor system  C dx/dt + G x = e u  (u = deviation of the NOISE voltage from its value at the linearisation, e = unit vector of the branch row of the interface source), read at the branch current
@@ -14,6 +14,7 @@
 // Per step the model delivers its Norton equivalent at the NOISE node,  I = g V + Ih  (g = d + sum Re(rho c0), Ih = I0 - g V0 + sum Re(rho c1)), which the block that solves the line puts in series with the
 // Thevenin source of the line: V = (Th - sum of the other loads - Ih) / (gTot + g).
 #pragma once
+#include "909TestHooks.h"
 #include "909Net.h"
 #include <algorithm>
 #include <cmath>
@@ -34,7 +35,7 @@ class PortModel {
   std::vector<cd> mu, rho;                // kept modes
   int nDyn = 0, nStable = 0;              // dynamic nodes of the block, stable modes among them (diagnostics)
   double relKeep = 1e-4;                  // keep modes with |rho| >= relKeep * max |rho|
-  struct State { std::vector<cd> m1, m2; int stepIndex = 0; double hPrev = 0.0; std::vector<cd> m; double uPrev = 0.0; };   // m1 / m2 / stepIndex / hPrev: BDF2 history (test hook DGG_PART_MODALBDF2), m / uPrev: exact integration
+  struct State { std::vector<cd> m1, m2; int stepIndex = 0; double hPrev = 0.0; std::vector<cd> m; double uPrev = 0.0; };   // m1 / m2 / stepIndex / hPrev: BDF2 history, m / uPrev: exact integration
   State st;
 
   // Builds the model from the block at its present state. tNow: time of the linearisation (dynamic resistors).
@@ -122,7 +123,7 @@ class PortModel {
  private:
   mutable double cacheH = -1.0;                  // step size of the cached coefficients
   mutable std::vector<cd> cE, cPhi, cPsi;        // E, phi, psi of every kept mode for cacheH
-  static bool bdf2Hook() { static const bool on = std::getenv("DGG_PART_MODALEXACT") == nullptr; return on; }   // BDF2 integration (production) unless the test hook DGG_PART_MODALEXACT=1 selects the exact integration (A/B)
+  static bool bdf2Hook() { static const bool on = ::dgg::TestHookEnv("DGG_PART_MODALEXACT") == nullptr; return on; }   // BDF2 integration (production) unless the test hook DGG_PART_MODALEXACT=1 selects the exact integration (A/B)
   void prepare(double h) const {
     if (h == cacheH && cE.size() == mu.size()) return;
     cE.resize(mu.size()); cPhi.resize(mu.size()); cPsi.resize(mu.size());

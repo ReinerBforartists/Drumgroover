@@ -27,7 +27,7 @@
 // Thread-safety: every method locks internally. GetRandom() is meant to be
 // called from the audio thread (lock-free would be nicer, but contention
 // is negligible -- a handful of voices, no allocation under the lock,
-// same tradeoff the single-buffer caches already made). AddVariant() is
+// the single-buffer caches). AddVariant() is
 // meant to be called from a background bake thread, never the audio
 // thread (rendering a variant runs a full multi-second simulation).
 namespace dgg

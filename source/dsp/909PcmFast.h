@@ -131,7 +131,7 @@ inline void QCharge(const double* P, double v, double& dq, double& dc)
   dq = (q - P[8] - P[7] * (v - P[6])) / P[10]; dc = (c - P[7]) / P[10];
 }
 
-// Cubic Hermite table of the excess-charge channels (HH-K10): per channel dq(v) and its slope dc(v) on a uniform grid; dc is the derivative of the interpolating polynomial. Outside the grid the exact function is used.
+// Cubic Hermite table of the excess-charge channels: per channel dq(v) and its slope dc(v) on a uniform grid; dc is the derivative of the interpolating polynomial. Outside the grid the exact function is used.
 template<class M, class = void> struct GateMask { static constexpr uint32_t value = 0; };   // the period in which the mute gate switches runs the full layout
 template<class M> struct GateMask<M, std::void_t<decltype(M::kGateBit)>> { static constexpr uint32_t value = 1u << M::kGateBit; };
 template<class M, class = void> struct RampCount { static constexpr int value = 1; };   // integration steps over the input ramp of a PCM period
@@ -299,7 +299,7 @@ template <int N> inline void SumCols(const double* base, uint32_t mask, double* 
 }
 // The matrix-vector products of Step() (row-major, constant dimensions). The AVX2 build runs them over blocks of rows (MatVecAdd), the baseline build row by row.
 #if defined(_MSC_VER) && !defined(PCMFAST_DOT_AVX2)
-#define PCMFAST_ROWFN __forceinline   // baseline: the row loops belong inside Step() (MSVC leaves them out of line otherwise, about 2 % slower)
+#define PCMFAST_ROWFN __forceinline   // baseline: the row loops belong inside Step() (MSVC leaves them out of line otherwise, which is slower)
 #else
 #define PCMFAST_ROWFN inline
 #endif
@@ -396,7 +396,7 @@ template <class M> struct Voice
   // strongly connected blocks ordered so that a block depends only on earlier blocks; entries outside the structure are dropped from the Jacobian (the residual stays exact). blockRel = 0: dense LU.
   struct JCache { double J[NP][NP]; double LU[NP * NP]; int pv[NP]; double inv[NP]; double jf[NB][4]; double dioG[ND > 0 ? ND : 1], tanhG[NT > 0 ? NT : 1], qG[NQ > 0 ? NQ : 1]; bool valid = false; int age = 0; };
   JCache jc[M::kSteps];   // Jacobian and block factors per step type (jReuse > 0): reused for up to jReuse periods; invalidated when the reused Jacobian needs more than one extra iteration
-  double dioMemoThr = 0.0; mutable double dioMemoV[ND > 0 ? ND : 1], dioMemoI[ND > 0 ? ND : 1], dioMemoG[ND > 0 ? ND : 1]; mutable bool dioMemoOk[ND > 0 ? ND : 1] = {};   // diode evaluation memo (HH-K17): reuse within |dv| <= dioMemoThr volts
+  double dioMemoThr = 0.0; mutable double dioMemoV[ND > 0 ? ND : 1], dioMemoI[ND > 0 ? ND : 1], dioMemoG[ND > 0 ? ND : 1]; mutable bool dioMemoOk[ND > 0 ? ND : 1] = {};   // diode evaluation memo: reuse within |dv| <= dioMemoThr volts
   bool qTable = false;   // charge channels from the Hermite table instead of the exact function
   int denseSteps = 0; long long denseSwitches = 0;   // block mode: steps left with the dense Jacobian; number of switches
   int jReuse = 0; long long jReuseUsed = 0; double jReuseTol = 0.1;   // jReuseTol: the correction limit of a step that starts with a reused Jacobian is newtonTol * jReuseTol

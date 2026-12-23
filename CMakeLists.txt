@@ -52,10 +52,9 @@ file(GLOB DGG_WEB_RESOURCES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/resources/web/*"
 )
 
-# Optional AVX2 build. The DSP (snare/ride/cowbell engines) is float-Newton
-# plus per-sample math, so it benefits a lot from AVX2 -- bakes finish much
-# faster on AVX2 CPUs. Off by default to keep the binary runnable on older
-# CPUs; enable with -DDGG_AVX2=ON. (No FMA: keeps results bit-comparable.)
+# Optional AVX2 build for faster bakes on AVX2 CPUs (snare/ride/cowbell engines:
+# float Newton plus per-sample math). Off by default to keep the binary runnable
+# on older CPUs; enable with -DDGG_AVX2=ON. (No FMA: keeps results bit-comparable.)
 option(DGG_AVX2 "Compile with AVX2 instructions (faster baking/rendering, requires an AVX2 CPU)" OFF)
 if(DGG_AVX2)
   if(MSVC)
@@ -67,7 +66,7 @@ if(DGG_AVX2)
   endif()
 endif()
 
-# Optional profile-guided build (MSVC, Release only), about 4 % faster baking with identical output. Three steps:
+# Optional profile-guided build (MSVC, Release only): faster baking with identical output. Three steps:
 # configure with -DDGG_PGO=INSTRUMENT and build, run the plugin once as a training run, configure with
 # -DDGG_PGO=OPTIMIZE and build again (see "Profile-guided build" in README.md). The profile is kept in <build>/pgo.
 set(DGG_PGO "OFF" CACHE STRING "Profile-guided optimisation (MSVC): OFF, INSTRUMENT or OPTIMIZE")

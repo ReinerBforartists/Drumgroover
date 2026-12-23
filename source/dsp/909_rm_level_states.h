@@ -14,7 +14,7 @@ static constexpr double kLevW[56] = {
   0, 0, 0, 1.2224550911352825, 0, 0,
   0, 0,
 };
-// Level-independent part of the idle voltage of the two capacitors (idle voltage = A + B * level, affine in the level with residual 5.5e-11 V; cpp/idle_probe.exe, both accents agree to 1e-13 V)
+// Level-independent part of the idle voltage of the two capacitors (idle voltage = A + B * level, affine in the level)
 static constexpr double kLevA[2] = {
   -0.013728364728820337, -0.00049965107566888483,
 };

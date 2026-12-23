@@ -509,6 +509,18 @@ private:
   // thread does not allocate per block. Audio thread only.
   std::array<std::vector<double>, dgg::kMixerNumChannels> mChanBuf;
 
+  // Further buffers of ProcessBlock, reused the same way. Audio thread only.
+  std::vector<dgg::DueEvent> mDueEvents;                       // events of the host and the preview scheduler in this block
+  std::shared_ptr<const dgg::FullPattern> mDuePattern[2];      // the patterns mDueEvents points into
+  std::vector<double> mMonoR;                                  // right channel of the mixer when the host is mono
+  dgg::MixerState mMixBlock;                                   // the mixer state of the last block; kept while the UI thread holds the lock
+
+  // What OnIdle last told the UI, so that nothing is sent while nothing happens. UI thread only.
+  int mMeterQuietTicks = 0;                                    // idle ticks without a level and without playback
+  int mPositionTail = 0;                                       // ticks the positions are still sent after playback started or stopped
+  bool mSentHostPlaying = false, mSentPreviewPlaying = false;
+  int64_t mSongPosSentMs = 0;
+
   // Per-block peak accumulators for the mixer strip meters (L/R), read by
   // OnIdle() in the 'mixerLevels' bridge message. Same CAS pattern as mFocusPeak.
   std::atomic<double> mMixerPeakL[dgg::kMixerNumChannels] = {};

@@ -1818,7 +1818,7 @@ function neHoldZoom(el, bounds, onRelease) {
 function neExtendGridToBottom() {
   const rowsCol = document.querySelector('#drumGrid .ne-rows');
   if (!rowsCol) return;
-  // The rows area now stretches to fill the Note Editor's height (.ne-rows-wrap),
+  // The rows area stretches to fill the Note Editor's height (.ne-rows-wrap),
   // so measure its real height instead of assuming a fixed one.
   const rowsWrap = rowsCol.closest('.ne-rows-wrap');
   const wrapH = (rowsWrap && rowsWrap.clientHeight > 0) ? rowsWrap.clientHeight : NE_ROWS_WRAP_H;
@@ -1852,8 +1852,8 @@ function neExtendGridToBottom() {
 }
 
 function neResyncA11yHover() {
-  // Sidebar dial rows now zoom in place (CSS :hover), so there is no popped-out
-  // state to restore after a re-render -- only the grid filler needs extending.
+  // Sidebar dial rows zoom in place (CSS :hover): no popped-out
+  // state to restore after a re-render, only the grid filler needs extending.
   neExtendGridToBottom();
 }
 // Shared "+ Add Track" action — used by the visible button above the track list.
@@ -3056,7 +3056,7 @@ tooltipsToggles.forEach(t => {
 // Developer tools (right-click > Inspect). On by default while debugging (set back to off for a release): only an explicit
 // "off" is remembered. The flag lives in plain localStorage, not in the per-instance dgg* storage, so it survives restarts of
 // the host and applies to every instance.
-const DEVTOOLS_ENABLED_KEY = 'dggDevToolsEnabled.v2';   // new key: the old one stored "0" on every start and would override the default
+const DEVTOOLS_ENABLED_KEY = 'dggDevToolsEnabled.v2';   // the storage key of the flag
 const DEVTOOLS_TOGGLE_IDS = ['devToolsToggle', 'devToolsToggleSG', 'devToolsToggleDE', 'devToolsToggleMixer'];
 const devToolsToggles = DEVTOOLS_TOGGLE_IDS.map(id => document.getElementById(id)).filter(Boolean);
 function devToolsEnabled() {

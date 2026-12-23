@@ -7,6 +7,7 @@
 // with the updated NOISE waveform until it no longer changes (tolerance ifTol): the loop gain is Rno x the load conductances, so
 // the iteration converges in one or two passes. The coupling is therefore kept, not dropped.
 #pragma once
+#include "909TestHooks.h"
 #include "909Net.h"
 #include "radau.h"
 #include "909NetModal.h"
@@ -17,8 +18,8 @@
 
 namespace n909 {
 
-inline bool partDbgEnv() { static const bool on = std::getenv("PART_DBG") != nullptr; return on; }   // read once (it sat in the relaxation loop: getenv per window, pass and interface)
-inline bool partStatsEnv() { static const bool on = std::getenv("DGG_PART_STATS") != nullptr; return on; }
+inline bool partDbgEnv() { static const bool on = ::dgg::TestHookEnv("PART_DBG") != nullptr; return on; }   // read once: getenv is too slow for the relaxation loop
+inline bool partStatsEnv() { static const bool on = ::dgg::TestHookEnv("DGG_PART_STATS") != nullptr; return on; }
 
 class PartNet {
  public:
@@ -41,10 +42,10 @@ class PartNet {
     double hitDt = 0.0;   // fixed-step windows: step of this block if larger than fixedDt (0: fixedDt); steps still end at the noise knots (CircuitRunner909::kTomNoiseDt)
     Net::State st; std::vector<double> xA, xB; double hAB = 0.0; double hCurSave = 1e-6;   // window start (for the relaxation passes)
     long steps = 0, rejected = 0;
-    Wave wf, wfPrev, vl;   // vl: NOISE voltage at the steps of the last run (E-03: the line voltage the block solved)
+    Wave wf, wfPrev, vl;   // vl: NOISE voltage at the steps of the last run (the line voltage the block solved)
     std::vector<double> ts; std::vector<std::vector<double>> pv;   // steps of the present pass: time, probe values
     std::vector<int> ifNode, ifIdx; std::vector<Wave> ifW;   // per secondary interface: node in this net (-1: not used), index of the VIF source (non-owner) / IFI current source (owner), waveform (owner: node voltage, other: current drawn)
-    std::vector<double> vdPrev, vdPrev2; bool passive = false, frozenIdle = false, liveHit = false, fineEvents = false, modal = false; PortModel pm; PortModel::State pmWin, pmEnd, pmT, pmTWin, pmTEnd; bool pmTInit = false; Wave dwf; std::vector<char> fineMask; double hAd = 0.0; bool lastAd = false; long qFixed = 0, qAd = 0; long nHold = 0, nPred = 0, nStat = 0; std::vector<long> predBy, statBy; double qFixedT = 0.0, qAdT = 0.0;   // quiet-run step statistics   // passive: the voice of the block is not played: coarse event-controlled step, coarse step. frozenIdle: not stepped in the idle run before the trigger (stays at the stored state). modal (E-03): in the noisy windows the block is not stepped, its load on the NOISE line is its linear port model pm (Net909Modal.h)
+    std::vector<double> vdPrev, vdPrev2; bool passive = false, frozenIdle = false, liveHit = false, fineEvents = false, modal = false; PortModel pm; PortModel::State pmWin, pmEnd, pmT, pmTWin, pmTEnd; bool pmTInit = false; Wave dwf; std::vector<char> fineMask; double hAd = 0.0; bool lastAd = false; long qFixed = 0, qAd = 0; long nHold = 0, nPred = 0, nStat = 0; std::vector<long> predBy, statBy; double qFixedT = 0.0, qAdT = 0.0;   // quiet-run step statistics   // passive: the voice of the block is not played: coarse event-controlled step, coarse step. frozenIdle: not stepped in the idle run before the trigger (stays at the stored state). modal: in the noisy windows the block is not stepped, its load on the NOISE line is its linear port model pm (Net909Modal.h)
      std::vector<signed char> sat; double holdUntil = -1.0, hLast = 0.0; std::vector<double> vdPrevS, vdPrev2S; std::vector<signed char> satS; double holdUntilS = -1.0, hLastS = 0.0;   // event-controlled stepping (quiet windows): comparator input differences of the last two steps, saturation, fine-step hold
   };
   // Secondary interface nodes (splitToms): nodes shared by blocks that are not the NOISE line. The owner block keeps the node and receives the loads of the other blocks as a current source; every other block
@@ -66,12 +67,12 @@ class PartNet {
   double H = 20e-6, rtol = 1e-3, atol = 1e-6, hMin = 1e-9, hMax = 1e-5, ifTol = 1e-7, ifRel = 1e-6, fixedDt = 0.0; int maxIt = 6;
   // Event-controlled stepping in quiet windows (no noise on the NOISE line: the idle run before a hit): the block steps with the fixed step around comparator flips (nearest predicted crossing of a saturated op-amp
   // input difference closer than eventMargin, or eventHold after a flip) and up to eventHMax between them; the full circuit is solved, only the step size follows the events. quietUntil < 0: off (noisy runs stay fixed).
-  double qaRtol = 0.0, qaAtol = 1e-5, qaHmax = 1e-4;   // E-02: > 0: in the quiet run the steps between the comparator events are error-controlled (Net::advanceAdaptive) instead of eventHMax
-  double statR = 0.0;   // E-02: quiet run: a saturated op-amp with |input difference| < 50 mV counts as 'flip imminent' only if it moves faster than this (V/s); 0 = always (old rule)
-  bool freezeHit = false;   /* Z-09: passive non-modal blocks of the other voices are not stepped during the hit either (load current held), see CircuitRunner909::HitFreezesOthers */
-  bool freezeIdle = false;   // E-02: passive blocks are not stepped in the quiet (idle) run, see runBlock
-  std::set<std::string> fineNodes;   // E-02: non-empty: only the op-amps whose output node is listed count as comparator flips of the fine-event step (the oscillator comparators; the saturating op-amps of the noise stages would otherwise keep it on)
-  double fineMargin = -1.0, fineHold = -1.0;   // E-02: look-ahead margin and hold time of the fine-event step (< 0: eventMargin / eventHold)
+  double qaRtol = 0.0, qaAtol = 1e-5, qaHmax = 1e-4;   // > 0: in the quiet run the steps between the comparator events are error-controlled (Net::advanceAdaptive) instead of eventHMax
+  double statR = 0.0;   // quiet run: a saturated op-amp with |input difference| < 50 mV counts as 'flip imminent' only if it moves faster than this (V/s); 0 = always
+  bool freezeHit = false;   /* passive non-modal blocks of the other voices are not stepped during the hit either (load current held), see CircuitRunner909::HitFreezesOthers */
+  bool freezeIdle = false;   // passive blocks are not stepped in the quiet (idle) run, see runBlock
+  std::set<std::string> fineNodes;   // non-empty: only the op-amps whose output node is listed count as comparator flips of the fine-event step (the oscillator comparators; the saturating op-amps of the noise stages would otherwise keep it on)
+  double fineMargin = -1.0, fineHold = -1.0;   // look-ahead margin and hold time of the fine-event step (< 0: eventMargin / eventHold)
   double fineLateFrom = 1e30, fineLateDt = 0.0;   // from this time on the fine-event step is fineLateDt (0: off)
   double hybH = 0.0;   // > 0: hybrid block runner for the blocks with fine events (Radau IIA between the comparator events, radau.h); the relaxation window is hybH instead of H
   static constexpr double kHybGrid = 5e-6, kHybH0Fact = 4.0; static constexpr int kHybMaxFail = 8;   // output raster of the Radau steps, start step after production steps (x last production step), aborted Radau segments after which a hit runs on the production steps
@@ -282,8 +283,8 @@ class PartNet {
     T = 0.0; haveVEnd = false; gCarry = 0.0; modalBuilt = false; modalRun = false; return true;
   }
   void clearProbes() { probes.clear(); }
-  std::function<void(double)> afterWindow;   // E-02: called with the time reached after every window of run() (recording of the idle trajectory)
-  // E-02: replace all unknowns of one block (the oscillator phase moved); the charges follow from the new solution (as after a DC solve: first step is backward Euler from this state)
+  std::function<void(double)> afterWindow;   // called with the time reached after every window of run() (recording of the idle trajectory)
+  // replace all unknowns of one block (the oscillator phase moved); the charges follow from the new solution (as after a DC solve: first step is backward Euler from this state)
   bool setBlockX(int bi, const std::vector<double>& x) {
     if (bi < 0 || bi >= static_cast<int>(blocks.size())) return false; Net& s = blocks[static_cast<size_t>(bi)]->net; if (static_cast<int>(x.size()) != s.nUnk) return false;
     Net::State st = s.saveState(); st.x = x; if (!s.restoreState(st)) return false;
@@ -314,22 +315,22 @@ class PartNet {
   double noiseVoltage(double t, double iSum) const { return (theveninAt(t) - iSum) / gTot; }
   // NOISE voltage waveform of the present pass: analytic (Thevenin source minus the loads held at their value at the window start) in the first pass, then the table of the previous pass's update.
   // NOISE line inside the blocks of the hit (nzInside: 0 off, 1 interfaces iterated, 2 one pass per block set, two for several blocks; set before build): the blocks that touch the NOISE line and are not passive (the played voice) get their interface source as a Thevenin source with the series resistance 1 / gTot of the master and the
-  // loads of the other blocks (waveforms of their runs, Norton equivalents of the port models) as a known current: the line voltage then follows from the block's own Newton solve, no relaxation pass over the line is needed. All other windows run as before.
+  // loads of the other blocks (waveforms of their runs, Norton equivalents of the port models) as a known current: the line voltage then follows from the block's own Newton solve, no relaxation pass over the line is needed.
   int nzInside = 0; Block* inB = nullptr; Wave iOth; long insideWindows = 0;
-  // E-03: the passive blocks that only load the NOISE line (BD, SD, HC while another voice is played) are not stepped in the noisy windows: their load is the linear port model of the block at its stored state
+  // the passive blocks that only load the NOISE line (BD, SD, HC while another voice is played) are not stepped in the noisy windows: their load is the linear port model of the block at its stored state
   // (Net909Modal.h), exact in the discretisation of the circuit, put into the Thevenin source of every block that solves the line as a Norton equivalent per step. The block that owns a secondary interface (the noise
   // sheet with the tom shaping filter, nonlinear op-amp stage) is not modelled: it runs as a block that solves the line, with the coarse event-controlled step of a passive block, in a second pass.
-  // E-03: breakpoints of the noise source. It is piecewise linear with a knot every bpStep from bpOrigin (the trigger time) on; a step that spans a knot integrates the kink of the source with the error of the step
+  // breakpoints of the noise source. It is piecewise linear with a knot every bpStep from bpOrigin (the trigger time) on; a step that spans a knot integrates the kink of the source with the error of the step
   // (the steps of a block drift off the lattice of the trigger after every fine event step, 1 us steps then straddle the knots), so every step ends at the next knot (bpStep <= 0: off).
   double bpOrigin = 0.0, bpStep = 0.0, kfDt = 0.0, kfWidth = 0.0, kfTailFrom = 1e30, kfTailDt = 0.0, kfTailWidth = -1.0;   // from kfTailFrom on the step after a knot is kfTailDt (> 0) for kfTailWidth (>= 0) instead of kfDt for kfWidth (SD tail)   // kfDt / kfWidth: finer step after every knot (0: off)
-  double tailEvHMax = 0.0;   /* Z-06: > 0: after tailFrom the played blocks run event-controlled (fixedDt = tailDt near comparator flips) with this longest step between them */
-  double bpEnd = 1e30, tailFrom = 1e30, tailDt = 0.0, tailKnotsFrom = 1e30;   /* Z-02: the steps no longer end at the noise knots from bpEnd on, base step tailDt from tailFrom, the steps end at the knots again from tailKnotsFrom on (BD tail plan, CircuitRunner909::BdTailPlan) */
-  double qkDt = 0.0, qkWidth = 0.0, quietEvDt = 0.0;   // quietEvDt > 0: from tailFrom on, the event-controlled branch caps the step near comparator flips (predicted crossing within eventMargin, eventHold after a flip); the step grows by at most 2x per step; Z-02: kfDt / kfWidth of the event-controlled (quiet) branch (0 = those of knotStepCap)
+  double tailEvHMax = 0.0;   /* > 0: after tailFrom the played blocks run event-controlled (fixedDt = tailDt near comparator flips) with this longest step between them */
+  double bpEnd = 1e30, tailFrom = 1e30, tailDt = 0.0, tailKnotsFrom = 1e30;   /* the steps no longer end at the noise knots from bpEnd on, base step tailDt from tailFrom, the steps end at the knots again from tailKnotsFrom on (BD tail plan, CircuitRunner909::BdTailPlan) */
+  double qkDt = 0.0, qkWidth = 0.0, quietEvDt = 0.0;   // quietEvDt > 0: from tailFrom on, the event-controlled branch caps the step near comparator flips (predicted crossing within eventMargin, eventHold after a flip); the step grows by at most 2x per step; kfDt / kfWidth of the event-controlled (quiet) branch (0 = those of knotStepCap)
   double quietCap(double t) const { if (qkDt <= 0.0 || qkWidth <= 0.0) return knotStepCap(t); if (t >= bpEnd - 1e-12 || bpStep <= 0.0 || t < bpOrigin - 1e-12) return 1e30; const double since = t - (bpOrigin + std::floor((t - bpOrigin) / bpStep + 1e-6) * bpStep); return since < qkWidth - 1e-12 ? qkDt : 1e30; }
-  bool quietKnotCap = false; double quietKnotCapFrom = 0.0;   // Z-02: step cap after a knot (quietCap) also in the event-controlled (quiet) branch, from this absolute time on
+  bool quietKnotCap = false; double quietKnotCapFrom = 0.0;   // step cap after a knot (quietCap) also in the event-controlled (quiet) branch, from this absolute time on
   double knotStepCap(double t) const { if (t >= bpEnd - 1e-12 || kfDt <= 0.0 || bpStep <= 0.0 || t < bpOrigin - 1e-12) return 1e30; const double since = t - (bpOrigin + std::floor((t - bpOrigin) / bpStep + 1e-6) * bpStep); const bool tl = t >= kfTailFrom; const double w = tl && kfTailWidth >= 0.0 ? kfTailWidth : kfWidth, d = tl && kfTailDt > 0.0 ? kfTailDt : kfDt; return since < w - 1e-12 ? d : 1e30; }   // step after a knot of the source: kfDt for kfWidth (the kink of the source excites the fast transients of the linear stages: a quarter of the base step for the first base step)
   double nextBreak(double t) const { if (bpStep <= 0.0 || t >= bpEnd - 1e-12) return 1e30; if (t < bpOrigin - 1e-12) return bpOrigin; return bpOrigin + (std::floor((t - bpOrigin) / bpStep + 1e-6) + 1.0) * bpStep; }
-  bool modalOn = true;   // false: the passive blocks that load the line run as blocks that solve the line (reference of the A/B comparison)
+  bool modalOn = true;   // false: the passive blocks that load the line run as blocks that solve the line
   bool modalBuilt = false, modalRun = false; double gM = 0.0, ihM = 0.0; long modelBuilds = 0; double passTol = 1.0;   // passTol: factor on the tolerance (ifTolV + ifRelV x swing) of the line voltage that a second pass may still change (0: always two passes)
   bool ownsIface(const Block* b) const { for (const Iface& f : ifaces) if (f.owner >= 0 && blocks[static_cast<size_t>(f.owner)].get() == b) return true; return false; }
   bool modalCandidate(const Block* b, bool quietW) const { return modalOn && nzInside == 2 && !quietW && b->passive && b->ifSrc >= 0 && !ownsIface(b); }
@@ -338,9 +339,9 @@ class PartNet {
   void buildModels(double tNow) {   // linearise the modal candidates at their present (stored) state; a block whose model cannot be built stays a block that solves the line
     modalBuilt = true; int bidx = -1;
     for (auto& bp : blocks) { Block& b = *bp; ++bidx; b.modal = false; if (!modalCandidate(&b, false)) continue;
-      if (const char* sel = std::getenv("DGG_PART_MODALIDX")) { bool ok = false; for (const char* c = sel; *c; ++c) if (*c - '0' == bidx) ok = true; if (!ok) continue; }   // test hook: only the blocks with these indices are modelled
+      if (const char* sel = ::dgg::TestHookEnv("DGG_PART_MODALIDX")) { bool ok = false; for (const char* c = sel; *c; ++c) if (*c - '0' == bidx) ok = true; if (!ok) continue; }   // test hook: only the blocks with these indices are modelled
       b.net.setSrcRs(static_cast<size_t>(b.ifSrc), 0.0); if (!b.pm.build(b.net, b.ifSrc, tNow)) continue; b.modal = true; ++modelBuilds; b.wf.hold = 0.0; b.wf.t.clear(); b.wf.v.clear();
-      if (std::getenv("DGG_PART_MDBG")) { fprintf(stderr, "E-03 model of block %s: n=%d, dynamic nodes %d, stable modes %d, kept %zu, d=%.4g, V0=%.4f, I0=%.4g\n", b.name.c_str(), b.pm.n, b.pm.nDyn, b.pm.nStable, b.pm.mu.size(), b.pm.d, b.pm.V0, b.pm.I0);
+      if (::dgg::TestHookEnv("DGG_PART_MDBG")) { fprintf(stderr, "E-03 model of block %s: n=%d, dynamic nodes %d, stable modes %d, kept %zu, d=%.4g, V0=%.4f, I0=%.4g\n", b.name.c_str(), b.pm.n, b.pm.nDyn, b.pm.nStable, b.pm.mu.size(), b.pm.d, b.pm.V0, b.pm.I0);
         for (size_t q = 0; q < b.pm.mu.size(); ++q) fprintf(stderr, "     mode %zu: mu=%.4e%+.4ej  s=%.5g%+.5gj 1/s  rho=%.4e%+.4ej S\n", q, b.pm.mu[q].real(), b.pm.mu[q].imag(), -(1.0 / b.pm.mu[q]).real(), -(1.0 / b.pm.mu[q]).imag(), b.pm.rho[q].real(), b.pm.rho[q].imag()); } }
   }
   Wave vUse; bool vAnalytic = true; double iHoldSum = 0.0;
@@ -371,7 +372,7 @@ class PartNet {
       else s.vs[static_cast<size_t>(b.ifIdx[g])].f = [this, g](double t) { return ifaces[g].V.at(t); }; }
     recIf(t0);
     double t = t0; double h = b.hCur;
-    if (freezeIdle && b.frozenIdle && ((quietUntil > 0.0 && t1 <= quietUntil + 1e-12) || (freezeHit && !b.modal && !b.liveHit)))   // E-02: the blocks of the voices that are not played are not stepped in the idle run before the trigger (their state stays at the stored state, load current held); their phases do not matter for the hit
+    if (freezeIdle && b.frozenIdle && ((quietUntil > 0.0 && t1 <= quietUntil + 1e-12) || (freezeHit && !b.modal && !b.liveHit)))   // the blocks of the voices that are not played are not stepped in the idle run before the trigger (their state stays at the stored state, load current held); their phases do not matter for the hit
     { b.wf.t.push_back(t1); b.wf.v.push_back(b.wf.hold); b.dwf.t.push_back(t1); b.dwf.v.push_back(b.dwf.hold); recIf(t1); b.ts.push_back(t1); for (size_t k = 0; k < probes.size(); ++k) b.pv[k].push_back(0.0); b.hLast = 0.0; b.hCur = h; return; }
     const bool quiet = fixedDt > 0 && eventHMax > fixedDt && (b.passive || (quietUntil > 0.0 && t1 <= quietUntil + 1e-12) || (tailEvHMax > 0.0 && tailDt > 0.0 && t0 >= tailFrom - 1e-12));
     if (quiet) {
@@ -540,7 +541,7 @@ class PartNet {
       for (size_t g = 0; g < ifaces.size(); ++g) { Iface& f = ifaces[g]; Wave In; In.t = tg; In.v.assign(tg.size(), 0.0); double mI = 0.0, sI = 0.0;
         for (size_t k = 0; k < tg.size(); ++k) { double sum = 0.0; for (int i = 0; i < nb; ++i) if (i != f.owner && blocks[static_cast<size_t>(i)]->ifNode[g] >= 0) sum += blocks[static_cast<size_t>(i)]->ifW[g].at(tg[k]); In.v[k] = sum; mI = std::max(mI, std::fabs(sum - f.I.at(tg[k]))); sI = std::max(sI, std::fabs(sum)); }
         if (rel[g] && mI > ifTolI + ifRelI * sI) ifOk = false; f.I = In; }
-      bool lineOk = false;   // E-03: a second pass would change the line voltage by less than the tolerance. The blocks that solve the line saw each other's load current of the first pass at slightly different line voltages; the current error is the secant
+      bool lineOk = false;   // a second pass would change the line voltage by less than the tolerance. The blocks that solve the line saw each other's load current of the first pass at slightly different line voltages; the current error is the secant
       // admittance of the block times that voltage difference, and the line voltage follows it through the source resistance 1 / gTot.
       if (nzInside == 2 && it == 0 && ins.size() > 1 && passTol > 0.0) { lineOk = true; const Wave& vp = prim->vl; double lo = 1e30, hi3 = -1e30; for (double v : vp.v) { lo = std::min(lo, v); hi3 = std::max(hi3, v); }
         const double tol = passTol * (ifTolV + ifRelV * (hi3 - lo));

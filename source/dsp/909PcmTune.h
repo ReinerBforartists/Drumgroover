@@ -1,6 +1,6 @@
 // TR-909 PCM voices (Crash, Ride): the Tune pot (VR25 / VR27) sets the PCM clock of the voice (the oscillator IC59 / IC57, divided by 2 by IC60 / IC56).
 // Ratio of the clock to the ROM data clock (the real 909 plays the ROM at the pot position 0.3: Crash 32352 Hz, Ride 32376 Hz; the replacement samples are stored at 48 kHz for that clock, kPeriod = 1/48000), MEASURED on the real 909 recordings (AudioRealism Crash909-tune000..100, Ride909-tune000..100): the ROM data cross-correlated with the recording,
-// clock searched in 8 Hz steps (tools/_sweep/tr909_rom_ref/clock_fit.py), pot 0 .. 1 in steps of 0.05 (log interpolation between the 0.1 measurements).
+// clock searched in 8 Hz steps, pot 0 .. 1 in steps of 0.05 (log interpolation between the 0.1 measurements).
 // Measured clocks of the recordings (Hz), pot 0.0 .. 1.0 in steps of 0.1: Crash 28060 28352 30128 32352 34272 36630 38992 42048 46576 51856 53808, Ride 28024 28544 30056 32376 35000 36832 39816 43776 48120 54528 56040.
 #pragma once
 namespace dgg {

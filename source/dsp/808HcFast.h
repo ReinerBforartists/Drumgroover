@@ -108,7 +108,7 @@ private:
   }
 };
 
-// ---- control path of the hand clap (see hc_ctrl_study.py)
+// ---- control path of the hand clap
 constexpr double C144 = 470e-9, R365 = 82e3, R367 = 330.0, R368 = 470e3, R371 = 15e3, kVlow = -14.9, kD71End = 31.667e-3;
 constexpr double kWin[4][2] = {{0.0, 0.5286e-3}, {12.888e-3, 13.234e-3}, {25.690e-3, 26.039e-3}, {31.667e-3, 31.8385e-3}};   // Q73 on: fixed hardware times (engine at 384 kHz)
 constexpr double kItail = 985e-6, kNvt = 0.0265, kDv0 = -0.0008, kBeta = 205.0;

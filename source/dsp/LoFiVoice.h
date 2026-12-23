@@ -224,9 +224,9 @@ private:
         break;
 
       case LoFiRole::TomLow:     BuildTom(velocity01, 110.0, a); break; // Floor Tom 2 Center
-      case LoFiRole::TomLowMid:  BuildTom(velocity01, 130.0, a); break; // Floor Tom 1 Center (new)
+      case LoFiRole::TomLowMid:  BuildTom(velocity01, 130.0, a); break; // Floor Tom 1 Center
       case LoFiRole::TomMid:     BuildTom(velocity01, 150.0, a); break; // Rack Tom 3 Center
-      case LoFiRole::TomHighMid: BuildTom(velocity01, 180.0, a); break; // Rack Tom 2 Center (new)
+      case LoFiRole::TomHighMid: BuildTom(velocity01, 180.0, a); break; // Rack Tom 2 Center
       case LoFiRole::TomHi:      BuildTom(velocity01, 210.0, a); break; // Rack Tom 1 Center
 
       case LoFiRole::TomRimshotLow:      BuildTomRimshot(velocity01, 110.0, a, b); break;

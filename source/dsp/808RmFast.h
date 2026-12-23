@@ -234,7 +234,7 @@ private:
   {
     using namespace detail;
     double u, gate; Signals(i, s0, u, gate);
-    const double gC = 2.0 * kC153 / dt;   // C153 (feedback capacitor, pole 15 kHz at R330): trapezoid; backward Euler took 1.5 % of the tone amplitude at 48 kHz
+    const double gC = 2.0 * kC153 / dt;   // C153 (feedback capacitor, pole 15 kHz at R330): trapezoid; backward Euler would take some of the tone amplitude
     // the gate edge pushes charge through the gate-source capacitance into the source node (C126, the summing point): the click of the trigger edge
     const double iCs = (GateCharge(gate - mV351) - mQs) / dt; mGPrev = gate;
     // ring branch: source e (u) behind R319 + R326 charging C125 (voltage mXc), trapezoid: i = (e - mXc - dt iOld / 2C - n348) / (Rt + dt / 2C), n348 = virtual ground here
