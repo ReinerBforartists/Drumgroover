@@ -235,7 +235,7 @@ public:
   void Trigger(double velocity01) override
   {
     std::vector<float> carry; if (mBankSrc && mPos < mLiveBuf.size()) carry.assign(mLiveBuf.begin() + static_cast<std::ptrdiff_t>(mPos), mLiveBuf.end());   // samples this voice had computed but not played: a retrigger of the same voice keeps them
-    EndHit(); mAge = 0; mFadeIn = false; mFadeOutFrom = -1;
+    EndHit(); mAge = 0; mFadeIn = false; mFadeOutFrom = -1; mGrabFrom = -1;
     SetKey909 k; k.voice = mVoice; k.params = Params(); k.noise = mNoise; k.sampleRateHz = static_cast<int>(std::lround(mSampleRate));
     k.accentCode = CodeForVelocity909(mVoice, velocity01);
     { LastHit909& lh = LastHitOf909(mVoice); lh.accentCode.store(k.accentCode, std::memory_order_relaxed); lh.noise.store(static_cast<int>(k.noise), std::memory_order_relaxed); lh.sampleRateHz.store(k.sampleRateHz, std::memory_order_relaxed); }
@@ -277,7 +277,7 @@ public:
   }
   void Process(double* out, int nFrames) override
   {
-    if (!mFadeIn && mFadeOutFrom < 0) { Render(out, nFrames); mAge += nFrames; return; }
+    if (!mFadeIn && mFadeOutFrom < 0 && mGrabFrom < 0) { Render(out, nFrames); mAge += nFrames; return; }
     // handover between two hits of one circuit: linear from kHandover0 to kHandover1 after the trigger of the new hit; the hand clap and the PCM voices start at once, so they switch at the trigger
     const bool atOnce = mVoice == Voice909::Hc || IsPcmVoice909(mVoice);
     const double from = atOnce ? -1.0 : kHandover0 * mSampleRate, span = atOnce ? 1.0 : (kHandover1 - kHandover0) * mSampleRate;
@@ -289,21 +289,26 @@ public:
       {
         double g = mFadeIn ? std::clamp((static_cast<double>(mAge + i) - from) / span, 0.0, 1.0) : 1.0;
         if (mFadeOutFrom >= 0) g *= 1.0 - std::clamp((static_cast<double>(mAge + i - mFadeOutFrom) - from) / span, 0.0, 1.0);
+        if (mGrabFrom >= 0) g *= std::exp(std::log(0.001) * static_cast<double>(mAge + i - mGrabFrom) / (kGrabSec * mSampleRate));
         out[pos + i] += g * tmp[i];
       }
       mAge += n; pos += n;
+      if (mGrabFrom >= 0 && static_cast<double>(mAge - mGrabFrom) >= kGrabSec * mSampleRate) EndHit();
       if (mFadeOutFrom >= 0 && static_cast<double>(mAge - mFadeOutFrom) >= from + span) EndHit();
     }
   }
   // A new hit of the same circuit replaces this one (Retire: this hit hands over) or this hit replaces another one (TakeOver).
   void Retire() { if (mFadeOutFrom < 0) mFadeOutFrom = mAge; }
   void TakeOver() { mFadeIn = true; }
+  // The player grabs the cymbal: a short fade (Choke() cuts at once, for a circuit that takes over).
+  void Grab() { if (IsActive() && mGrabFrom < 0) mGrabFrom = mAge; }
   // The circuit of this voice replaces a sounding hit at a retrigger (shown against NGSpice for bass drum, snare, hand clap, hi-hats, crash and ride); the toms sum their hits.
   static bool ReplacesOnRetrigger(Voice909 v) { return v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Hc || IsPcmVoice909(v); }
 private:
   static constexpr size_t kPartialFade = 96;   // samples (2 ms)
   static constexpr double kHandover0 = 0.3e-3, kHandover1 = 1.0e-3;   // seconds after the new trigger
-  long mAge = 0, mFadeOutFrom = -1; bool mFadeIn = false;
+  static constexpr double kGrabSec = 0.04;   // to -60 dB
+  long mAge = 0, mFadeOutFrom = -1, mGrabFrom = -1; bool mFadeIn = false;
   void Render(double* out, int nFrames)
   {
     const float* b; size_t n; bool complete;

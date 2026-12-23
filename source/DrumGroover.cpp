@@ -812,11 +812,11 @@ std::atomic<unsigned> gEditGen909[static_cast<int>(dgg::Voice909::kCount)];
 // Released pot states whose cache sets are not queued yet (ServiceKnobPreview909 queues them once the knobs rest). UI thread only.
 std::vector<std::pair<dgg::Voice909, uint64_t>> gPendingBake909;
 bool BakePending909(dgg::Voice909 v, uint64_t params) { return std::find(gPendingBake909.begin(), gPendingBake909.end(), std::make_pair(v, params)) != gPendingBake909.end(); }
-void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val)
+void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val, bool fromUi = true)
 {
   if (v.SetPot(p, val))   // a circuit pot: part of the set key
   {
-    if (dgg::KnobEditing909().load(std::memory_order_relaxed))
+    if (fromUi && dgg::KnobEditing909().load(std::memory_order_relaxed))
     {
       const int i = static_cast<int>(v.voice());
       gEditGen909[i].fetch_add(1, std::memory_order_relaxed);
@@ -1139,8 +1139,179 @@ DrumGroover::~DrumGroover()
   }
 }
 
+static const char* kMixerChannelNames[dgg::kMixerNumChannels] = {
+  "kick", "snare", "hihat",
+  "rackTom1", "rackTom2", "rackTom3", "floorTom1", "floorTom2",
+  "cymbal1", "cymbal2", "cymbal3", "cymbal4", "cymbal5",
+  "ride", "custom"
+};
+
+namespace { constexpr int kUiPreviewMidiChannel = 14; }   // MIDI channel 15: UI auditioning of the kit notes; accented only if the payload says so (live MIDI uses velocity >= 100)
+namespace { constexpr int kCustomPreviewMidiChannel = 15; }   // MIDI channel 16: reserved for the UI preview of custom instruments
+static const char* FxTypeName(int type)
+{
+  switch (type)
+  {
+    case 0: return "eq";     case 1: return "comp";   case 2: return "sat";
+    case 3: return "ts";     case 4: return "lim";    case 5: return "reverb";
+    case 6: return "delay";  default: return "";
+  }
+}
+
+// The mixer of an engine before the user changed anything.
+dgg::MixerState DefaultMixerForEngine(int engineMode)
+{
+  dgg::MixerState st;
+  st.ApplyDefaults();   // per-engine defaults go below
+  if (engineMode != static_cast<int>(EngineMode::LoFi))   // 808 (and the 909 mode, whose other instruments are 808 voices): kit gain and the channel faders (dB)
+  {
+    st.kitGainDb = 0.0;
+    auto fader = [&st](dgg::MixerChannel c, double db) { st.channels[static_cast<int>(c)].gainDb = db; };
+    fader(dgg::MixerChannel::Kick, 8.0);
+    fader(dgg::MixerChannel::Snare, 9.0);
+    fader(dgg::MixerChannel::HiHat, -2.0);
+    fader(dgg::MixerChannel::RackTom1, -2.0);
+    fader(dgg::MixerChannel::RackTom2, 2.0);
+    fader(dgg::MixerChannel::RackTom3, 1.0);
+    fader(dgg::MixerChannel::FloorTom1, 3.0);
+    fader(dgg::MixerChannel::FloorTom2, -3.0);
+    fader(dgg::MixerChannel::Cymbal1, 9.0);
+    fader(dgg::MixerChannel::Cymbal2, 13.0);
+    fader(dgg::MixerChannel::Cymbal3, 12.0);
+    fader(dgg::MixerChannel::Cymbal4, 11.0);
+    fader(dgg::MixerChannel::Cymbal5, 10.0);
+    fader(dgg::MixerChannel::Ride, 15.0);
+    fader(dgg::MixerChannel::Custom, -7.6);
+    // Auto gain target peaks (fader values relative to the kick, source: Valgaray): Kick 0, Snare -2.5, all others -10.
+    // Hand Clap shares the Custom channel with Cowbell, Claves, Rim Shot, Maracas and PC-2, so Custom gets -10.
+    for (int i = 0; i < static_cast<int>(dgg::MixerChannel::Count); ++i) st.channels[i].autoTargetDb = -10.0;
+    st.channels[static_cast<int>(dgg::MixerChannel::Kick)].autoTargetDb = 0.0;
+    st.channels[static_cast<int>(dgg::MixerChannel::Snare)].autoTargetDb = -2.5;
+    // Stereo placement from the drummer's seat (right-handed kit), at most 50 % to either side (-1 = left, +1 = right).
+    auto pan = [&st](dgg::MixerChannel c, double p) { st.channels[static_cast<int>(c)].pan = p; };
+    pan(dgg::MixerChannel::HiHat, -0.35);
+    pan(dgg::MixerChannel::RackTom1, -0.30);
+    pan(dgg::MixerChannel::RackTom2, -0.10);
+    pan(dgg::MixerChannel::RackTom3, 0.10);
+    pan(dgg::MixerChannel::FloorTom1, 0.30);
+    pan(dgg::MixerChannel::FloorTom2, 0.50);
+    pan(dgg::MixerChannel::Cymbal1, -0.45);
+    pan(dgg::MixerChannel::Cymbal2, -0.225);
+    pan(dgg::MixerChannel::Cymbal3, 0.0);
+    pan(dgg::MixerChannel::Cymbal4, 0.225);
+    pan(dgg::MixerChannel::Cymbal5, 0.45);
+    pan(dgg::MixerChannel::Ride, 0.35);
+  }
+  return st;
+}
+
+// The host parameters (dsp/HostParams.h), built once from the instrument table and the default mixer of the 808 engine.
+const std::vector<dgg::HostParam>& HostParamList()
+{
+  static const std::vector<dgg::HostParam> list = [] {
+    nlohmann::json table = dgg::InstrumentTableWithCustomsToJson();
+    dgg::AddControls909(table);
+    return dgg::BuildHostParams(table, DefaultMixerForEngine(static_cast<int>(EngineMode::Internal)));
+  }();
+  return list;
+}
+
+bool IsMixerParam(const dgg::HostParam& p)
+{
+  using T = dgg::HostParam::Target;
+  return p.target == T::Kit || p.target == T::Channel || p.target == T::Master || p.target == T::ReverbBus || p.target == T::DelayBus || p.target == T::Fx;
+}
+
+double StripValue(const dgg::MixerState& m, const dgg::HostParam& p)
+{
+  using T = dgg::HostParam::Target;
+  using F = dgg::HostParam::Field;
+  if (p.target == T::Kit) return m.kitGainDb;
+  if (p.target == T::ReverbBus || p.target == T::DelayBus)
+  {
+    const dgg::BusState& b = p.target == T::ReverbBus ? m.reverbBus : m.delayBus;
+    return p.field == F::Gain ? b.gainDb : p.field == F::Pan ? b.pan : (b.mute ? 1.0 : 0.0);
+  }
+  const dgg::ChannelState& c = p.target == T::Master ? m.master : m.channels[p.channel];
+  switch (p.field)
+  {
+    case F::Gain: return c.gainDb;
+    case F::Pan: return c.pan;
+    case F::Mute: return c.mute ? 1.0 : 0.0;
+    case F::Solo: return c.solo ? 1.0 : 0.0;
+    case F::SendReverb: return c.sendReverb;
+    case F::SendDelay: return c.sendDelay;
+    default: return 0.0;
+  }
+}
+
+// The slots of an FX strip.
+template <class Mixer, class F>
+void ForEachFxSlot(Mixer& m, int strip, F&& f)
+{
+  if (strip == dgg::kHostStripReverb) f(m.reverbBus.fx[0]);
+  else if (strip == dgg::kHostStripDelay) f(m.delayBus.fx[0]);
+  else for (auto& slot : (strip == dgg::kHostStripMaster ? m.master : m.channels[strip]).fx) f(slot);
+}
+
+// False: the parameter has no value in the mixer (the strip does not hold the FX module).
+bool MixerValue(const dgg::MixerState& m, const dgg::HostParam& p, double& out)
+{
+  if (p.target != dgg::HostParam::Target::Fx) { out = StripValue(m, p); return true; }
+  bool found = false;
+  ForEachFxSlot(m, p.channel, [&](const dgg::FxSlotState& slot) { if (!found && slot.type == p.fxType) { out = slot.p[p.fxParam]; found = true; } });
+  return found;
+}
+
+void SetMixerValue(dgg::MixerState& m, const dgg::HostParam& p, double v)
+{
+  using T = dgg::HostParam::Target;
+  using F = dgg::HostParam::Field;
+  if (p.target == T::Fx) { ForEachFxSlot(m, p.channel, [&](dgg::FxSlotState& slot) { if (slot.type == p.fxType) slot.p[p.fxParam] = v; }); return; }
+  if (p.target == T::Kit) { m.kitGainDb = v; return; }
+  if (p.target == T::ReverbBus || p.target == T::DelayBus)
+  {
+    dgg::BusState& b = p.target == T::ReverbBus ? m.reverbBus : m.delayBus;
+    if (p.field == F::Gain) b.gainDb = v; else if (p.field == F::Pan) b.pan = v; else b.mute = v > 0.5;
+    return;
+  }
+  dgg::ChannelState& c = p.target == T::Master ? m.master : m.channels[p.channel];
+  switch (p.field)
+  {
+    case F::Gain: c.gainDb = v; break;
+    case F::Pan: c.pan = v; break;
+    case F::Mute: c.mute = v > 0.5; break;
+    case F::Solo: c.solo = v > 0.5; break;
+    case F::SendReverb: c.sendReverb = v; break;
+    case F::SendDelay: c.sendDelay = v; break;
+    default: break;
+  }
+}
+
+// The mixer change of one parameter in the shape of the 'mixerState' message (a partial one).
+void AddMixerChange(nlohmann::json& out, const dgg::HostParam& p, double v)
+{
+  using T = dgg::HostParam::Target;
+  using F = dgg::HostParam::Field;
+  if (p.target == T::Kit) { out["kitGainDb"] = v; return; }
+  if (p.target == T::Fx)
+  {
+    const char* id = p.channel == dgg::kHostStripMaster ? "master" : p.channel == dgg::kHostStripReverb ? "reverbBus" : p.channel == dgg::kHostStripDelay ? "delayBus" : kMixerChannelNames[p.channel];
+    out["fx"].push_back({ {"id", id}, {"type", FxTypeName(p.fxType)}, {"index", p.fxParam}, {"value", v} });
+    return;
+  }
+  nlohmann::json& strip = p.target == T::Master ? out["master"] : p.target == T::ReverbBus ? out["reverbBus"]
+    : p.target == T::DelayBus ? out["delayBus"] : out["channels"][kMixerChannelNames[p.channel]];
+  const char* key = p.field == F::Gain ? "gainDb" : p.field == F::Pan ? "pan" : p.field == F::Mute ? "mute" : p.field == F::Solo ? "solo"
+    : p.field == F::SendReverb ? "sendReverb" : "sendDelay";
+  if (p.isBool) strip[key] = v > 0.5; else strip[key] = v;
+}
+
+constexpr double kHostValueTolerance = 0.0002;   // the parameters have a step of 0.0001
+bool SameValue(double a, double b) { return std::abs(a - b) <= kHostValueTolerance; }
+
 DrumGroover::DrumGroover(const InstanceInfo& info)
-: Plugin(info, MakeConfig(kNumParams, 1))
+: Plugin(info, MakeConfig(static_cast<int>(HostParamList().size()), 1))
 , mTracks(DemoTracks())
 , mMidiExport(mTracks)
 {
@@ -1164,9 +1335,22 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   // A project load later overrides this via HandleMixerState().
   ApplyDefaultMixerForEngine(static_cast<int>(EngineMode::Internal));   // the 808 default mixer (kit gain +4 dB)
 
-  GetParam(kKickDensity)->InitPercentage("Kick Density", 50.);
-  GetParam(kSnareDensity)->InitPercentage("Snare Density", 50.);
-  GetParam(kSnareGhostDensity)->InitPercentage("Snare Ghost", 30.);
+  {
+    const auto& list = HostParamList();
+    const int n = static_cast<int>(list.size());
+    for (int i = 0; i < n; ++i)
+    {
+      const dgg::HostParam& p = list[i];
+      if (p.isBool) GetParam(i)->InitBool(p.name.c_str(), p.def > 0.5, "", 0, p.group.c_str());
+      else GetParam(i)->InitDouble(p.name.c_str(), p.def, p.min, p.max, p.step, "", 0, p.group.c_str());
+    }
+    mHostDirty.reset(new std::atomic<bool>[n]());
+    mHostGesture.reset(new std::atomic<bool>[n]());
+    mUiValue.resize(n);
+    mUiPrevValue.resize(n);
+    mGestureMs.resize(n);
+    for (int i = 0; i < n; ++i) mUiValue[i] = mUiPrevValue[i] = GetParam(i)->Value();
+  }
 
 #if IPLUG_DSP
   // Set sample rate for all voice pools.
@@ -1326,6 +1510,7 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   };
 #endif
 
+  SyncParamsFromState(false);   // the parameters start with the values of the voices and the mixer
   DGG_Log("Constructor end");
 }
 
@@ -1480,15 +1665,10 @@ bool DrumGroover::ConstrainEditorResize(int& w, int& h) const
 // --- Mixer state (see dsp/Mixer.h). ----------------------------------------
 // Channel id strings must stay in sync with FIXED_CHANNELS in
 // resources/web/mixer-tab.js (same order, same ids).
-static const char* kMixerChannelNames[dgg::kMixerNumChannels] = {
-  "kick", "snare", "hihat",
-  "rackTom1", "rackTom2", "rackTom3", "floorTom1", "floorTom2",
-  "cymbal1", "cymbal2", "cymbal3", "cymbal4", "cymbal5",
-  "ride", "custom"
-};
-
 void DrumGroover::OnIdle()
 {
+  ServiceHostParams();
+
   // Deferred refresh after UnserializeState.
   if (mPendingStateRefresh.exchange(false, std::memory_order_relaxed))
   {
@@ -1744,6 +1924,15 @@ nlohmann::json DrumGroover::BuildVoiceParamsJson() const
   ForEachRidePool([&](const dgg::InstrumentDef& d, const auto& pool) {
     for (auto& v : pool.Voices()) { voiceParams["ride:" + std::to_string(d.paramIndex)] = RideVoiceParamsToJson(v); break; }
   });
+  for (int i = 0; i < dgg::kNumInstruments; ++i)   // the pots of the 909 voice of a kit row are knobs of its card
+  {
+    const dgg::InstrumentDef& d = dgg::kInstruments[i];
+    dgg::Voice909 v909;
+    if (!dgg::VoiceForInstrument909(d, v909) || m909Pools[i].Voices().empty()) continue;
+    nlohmann::json& card = voiceParams[std::string(d.family) + ":" + std::to_string(d.paramIndex)];
+    for (auto& [key, value] : CustomParamsToJson909(m909Pools[i].Voices()[0]).items())
+      if (dgg::CachedVoice909::IsPotName(key)) card[key] = value;
+  }
   return voiceParams;
 }
 
@@ -1910,6 +2099,10 @@ bool DrumGroover::OnMessage(int msgTag, int ctrlTag, int dataSize, const void* p
       DGG_Log("OnMessage: unrecognized type='" + type + "'");
       return false;
     }
+
+    if (type == "setVoiceParam" || type == "mixerState" || type == "setAccentAmount" || type == "setArticulationLevel" || type == "setCustomPreviewGain"
+        || type == "setEngineMode" || type == "mixerPresetLoad" || type == "mixerPresetDefault" || type == "setCustomInstruments")
+      SyncParamsFromState(true);
   }
   catch (const std::exception& ex)
   {
@@ -2236,10 +2429,14 @@ void DrumGroover::HandleCacheState(const nlohmann::json& payload)
 {
   std::string json = payload.value("json", "");
   const size_t size = json.size();
+  bool changed = false;
   {
     std::lock_guard<std::mutex> lock(mStateMutex);
+    changed = json != mCachedProjectJson;
     mCachedProjectJson = std::move(json);
   }
+  if (changed && mProjectJsonSeen) MarkProjectDirty();
+  mProjectJsonSeen = true;
   DGG_Log("HandleCacheState: cached " + std::to_string(size) + " bytes");
 }
 
@@ -2621,7 +2818,6 @@ void DrumGroover::HandleRegenerateFillBlock(const nlohmann::json& payload)
   DGG_Log("HandleRegenerateFillBlock: blockId='" + block.id + "'");
 }
 
-namespace { constexpr int kUiPreviewMidiChannel = 14; }   // MIDI channel 15: UI auditioning of the kit notes; accented only if the payload says so (live MIDI uses velocity >= 100)
 
 void DrumGroover::HandleMidiNoteOn(const nlohmann::json& payload)
 {
@@ -2638,7 +2834,7 @@ void DrumGroover::HandleMidiNoteOn(const nlohmann::json& payload)
     msg.MakeNoteOnMsg(note, velocity, 0, kUiPreviewMidiChannel);
   }
   else msg.MakeNoteOnMsg(note, velocity, 0);
-  SendMidiMsgFromUI(msg);
+  if (!GetBypassed()) mPreviewQueue.Push(msg);
   DGG_Log("HandleMidiNoteOn: note=" + std::to_string(note) + " velocity=" + std::to_string(velocity));
 }
 
@@ -2686,6 +2882,8 @@ void DrumGroover::HandleSetPolyphony(const nlohmann::json& payload)
 {
   const std::string family = payload.value("family", "");
   const int value = payload.value("value", 1);
+  const int before = family == "snare" ? mSnareSdPools[0].GetPolyphony() : family == "tom" ? mTomPools[0].GetPolyphony() : family == "ride" ? mRidePools[0].GetPolyphony() : value;
+  if (before != value) MarkProjectDirty();
 
   if (family == "snare")
   {
@@ -2698,11 +2896,24 @@ void DrumGroover::HandleSetPolyphony(const nlohmann::json& payload)
   DGG_Log("HandleSetPolyphony: family='" + family + "' value=" + std::to_string(value));
 }
 
+void DrumGroover::GetBusName(ERoute direction, int busIdx, int nBuses, WDL_String& str) const
+{
+  if (direction == ERoute::kOutput && busIdx >= 0 && busIdx <= dgg::kMixerNumChannels) str.Set(busIdx == 0 ? "Main" : dgg::kHostChannelNames[busIdx - 1]);
+  else Plugin::GetBusName(direction, busIdx, nBuses, str);
+}
+
+void DrumGroover::MarkProjectDirty()
+{
+#ifdef VST3_API
+  if (!mLoadingState) setDirty(true);   // IComponentHandler2; hosts without it ignore it
+#endif
+}
+
 void DrumGroover::HandleSetEngineMode(const nlohmann::json& payload)
 {
   const std::string engine = payload.value("engine", "internal");
   const int mode = EngineModeFromName(engine);
-  mEngineMode.store(mode, std::memory_order_relaxed);
+  if (mEngineMode.exchange(mode, std::memory_order_relaxed) != mode) MarkProjectDirty();
   Prepare909Rim();
 
   DGG_Log("HandleSetEngineMode: engine='" + engine + "' (global, whole kit)");
@@ -2730,7 +2941,7 @@ void DrumGroover::HandleSetEngineMode(const nlohmann::json& payload)
 void DrumGroover::HandleSetMuted(const nlohmann::json& payload)
 {
   const bool muted = payload.value("muted", false);
-  mUserMuted.store(muted, std::memory_order_relaxed);
+  if (mUserMuted.exchange(muted, std::memory_order_relaxed) != muted) MarkProjectDirty();
 
   DGG_Log("HandleSetMuted: muted=" + std::string(muted ? "true" : "false"));
 }
@@ -2765,15 +2976,6 @@ static int FxTypeFromName(const std::string& name)
   return -1;
 }
 
-static const char* FxTypeName(int type)
-{
-  switch (type)
-  {
-    case 0: return "eq";     case 1: return "comp";   case 2: return "sat";
-    case 3: return "ts";     case 4: return "lim";    case 5: return "reverb";
-    case 6: return "delay";  default: return "";
-  }
-}
 
 static void ParseMixerSlot(const nlohmann::json& j, dgg::FxSlotState& out)
 {
@@ -2829,10 +3031,12 @@ void DrumGroover::HandleMixerState(const nlohmann::json& payload)
   if (payload.contains("delayBus") && payload["delayBus"].is_object())
     ParseMixerBus(payload["delayBus"], st.delayBus);
 
+  const std::string before = BuildMixerStateJson().dump();
   {
     std::lock_guard<std::mutex> lk(mMixerMutex);
     mMixerState = st;
   }
+  if (BuildMixerStateJson().dump() != before) MarkProjectDirty();   // FX slots, bypass and Auto targets are not parameters
   DGG_Log("HandleMixerState: applied (" + std::to_string(payload.dump().size()) + " bytes)");
 }
 
@@ -2890,47 +3094,7 @@ nlohmann::json DrumGroover::BuildMixerStateJson() const
 
 void DrumGroover::ApplyDefaultMixerForEngine(int engineMode)
 {
-  dgg::MixerState st;
-  st.ApplyDefaults();   // per-engine defaults go below
-  if (engineMode != static_cast<int>(EngineMode::LoFi))   // 808 (and the 909 mode, whose other instruments are 808 voices): kit gain and the channel faders (dB)
-  {
-    st.kitGainDb = 0.0;
-    auto fader = [&st](dgg::MixerChannel c, double db) { st.channels[static_cast<int>(c)].gainDb = db; };
-    fader(dgg::MixerChannel::Kick, 8.0);
-    fader(dgg::MixerChannel::Snare, 9.0);
-    fader(dgg::MixerChannel::HiHat, -2.0);
-    fader(dgg::MixerChannel::RackTom1, -2.0);
-    fader(dgg::MixerChannel::RackTom2, 2.0);
-    fader(dgg::MixerChannel::RackTom3, 1.0);
-    fader(dgg::MixerChannel::FloorTom1, 3.0);
-    fader(dgg::MixerChannel::FloorTom2, -3.0);
-    fader(dgg::MixerChannel::Cymbal1, 9.0);
-    fader(dgg::MixerChannel::Cymbal2, 13.0);
-    fader(dgg::MixerChannel::Cymbal3, 12.0);
-    fader(dgg::MixerChannel::Cymbal4, 11.0);
-    fader(dgg::MixerChannel::Cymbal5, 10.0);
-    fader(dgg::MixerChannel::Ride, 15.0);
-    fader(dgg::MixerChannel::Custom, -7.6);
-    // Auto gain target peaks (fader values relative to the kick, source: Valgaray): Kick 0, Snare -2.5, all others -10.
-    // Hand Clap shares the Custom channel with Cowbell, Claves, Rim Shot, Maracas and PC-2, so Custom gets -10.
-    for (int i = 0; i < static_cast<int>(dgg::MixerChannel::Count); ++i) st.channels[i].autoTargetDb = -10.0;
-    st.channels[static_cast<int>(dgg::MixerChannel::Kick)].autoTargetDb = 0.0;
-    st.channels[static_cast<int>(dgg::MixerChannel::Snare)].autoTargetDb = -2.5;
-    // Stereo placement from the drummer's seat (right-handed kit), at most 50 % to either side (-1 = left, +1 = right).
-    auto pan = [&st](dgg::MixerChannel c, double p) { st.channels[static_cast<int>(c)].pan = p; };
-    pan(dgg::MixerChannel::HiHat, -0.35);
-    pan(dgg::MixerChannel::RackTom1, -0.30);
-    pan(dgg::MixerChannel::RackTom2, -0.10);
-    pan(dgg::MixerChannel::RackTom3, 0.10);
-    pan(dgg::MixerChannel::FloorTom1, 0.30);
-    pan(dgg::MixerChannel::FloorTom2, 0.50);
-    pan(dgg::MixerChannel::Cymbal1, -0.45);
-    pan(dgg::MixerChannel::Cymbal2, -0.225);
-    pan(dgg::MixerChannel::Cymbal3, 0.0);
-    pan(dgg::MixerChannel::Cymbal4, 0.225);
-    pan(dgg::MixerChannel::Cymbal5, 0.45);
-    pan(dgg::MixerChannel::Ride, 0.35);
-  }
+  const dgg::MixerState st = DefaultMixerForEngine(engineMode);
   std::lock_guard<std::mutex> lk(mMixerMutex);
   mMixerState = st;
 }
@@ -3018,6 +3182,138 @@ void DrumGroover::HandleMixerPresetDefault(const nlohmann::json&)
   SendBridgeMessage("mixerPresetLoaded", { {"name", ""} });
 }
 
+void DrumGroover::OnParamChange(int paramIdx, EParamSource source, int)
+{
+  if (source != kHost || paramIdx < 0 || paramIdx >= NParams()) return;
+  mHostDirty[paramIdx].store(true, std::memory_order_release);
+  mAnyHostDirty.store(true, std::memory_order_release);
+}
+
+void DrumGroover::ApplyHostParamsToAudio()
+{
+  if (!mAnyHostDirty.exchange(false, std::memory_order_acquire)) return;
+  const auto& list = HostParamList();
+  for (int i = 0; i < static_cast<int>(list.size()); ++i)
+  {
+    if (!mHostDirty[i].exchange(false, std::memory_order_acquire)) continue;
+    if (mHostGesture[i].load(std::memory_order_relaxed)) continue;   // the user holds the knob
+    const dgg::HostParam& p = list[i];
+    const double v = GetParam(i)->Value();
+    if (IsMixerParam(p)) { std::lock_guard<std::mutex> lk(mMixerMutex); SetMixerValue(mMixerState, p, v); }
+    else if (p.target == dgg::HostParam::Target::Accent) mAccentAmount.store(v, std::memory_order_relaxed);
+    else if (p.target == dgg::HostParam::Target::Voice) ApplyVoiceValue(p.family, p.key, v, p.index, false);
+    else
+    {
+      auto* gains = mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::LoFi) ? mArticulationGainLoFi : mArticulationGain;
+      const int note = p.note >= 0 ? p.note : mCustomNote[p.channel].load(std::memory_order_relaxed);
+      if (note >= 0 && note < 128) gains[note].store(v, std::memory_order_relaxed);
+      else mCustomPreviewGain[p.channel].store(v, std::memory_order_relaxed);
+    }
+  }
+}
+
+void DrumGroover::SyncParamsFromState(bool fromUser)
+{
+  const auto& list = HostParamList();
+  const nlohmann::json voices = BuildVoiceParamsJson();
+  dgg::MixerState mix;
+  { std::lock_guard<std::mutex> lk(mMixerMutex); mix = mMixerState; }
+  const bool loFi = mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::LoFi);
+  for (int i = 0; i < static_cast<int>(list.size()); ++i)
+  {
+    const dgg::HostParam& p = list[i];
+    double cur = 0.0;
+    if (IsMixerParam(p)) { if (!MixerValue(mix, p, cur)) continue; }
+    else if (p.target == dgg::HostParam::Target::Accent) cur = mAccentAmount.load(std::memory_order_relaxed);
+    else if (p.target == dgg::HostParam::Target::Voice)
+    {
+      const auto card = voices.find(p.family + ":" + std::to_string(p.index));
+      if (card == voices.end() || !card->contains(p.key)) continue;
+      cur = (*card)[p.key].get<double>();
+    }
+    else
+    {
+      const int note = p.note >= 0 ? p.note : mCustomNote[p.channel].load(std::memory_order_relaxed);
+      cur = note >= 0 && note < 128 ? (loFi ? mArticulationGainLoFi : mArticulationGain)[note].load(std::memory_order_relaxed)
+                                     : mCustomPreviewGain[p.channel].load(std::memory_order_relaxed);
+    }
+
+    IParam* param = GetParam(i);
+    if (!fromUser)
+    {
+      param->Set(cur);
+      mUiValue[i] = mUiPrevValue[i] = param->Value();
+      continue;
+    }
+    if (SameValue(cur, param->Value())) continue;
+    if (SameValue(cur, mUiValue[i]) || SameValue(cur, mUiPrevValue[i]))
+    {
+      // Not edited by the user: the host moved it and the UI had not seen that yet. A full mixer state of the UI must not undo it.
+      if (IsMixerParam(p)) { std::lock_guard<std::mutex> lk(mMixerMutex); SetMixerValue(mMixerState, p, param->Value()); }
+      continue;
+    }
+    if (!mHostGesture[i].exchange(true, std::memory_order_relaxed)) BeginInformHostOfParamChangeFromUI(i);
+    SendParameterValueFromUI(i, param->ToNormalized(cur));
+    mGestureMs[i] = NowMs();
+    mUiValue[i] = mUiPrevValue[i] = param->Value();
+  }
+}
+
+void DrumGroover::ServiceHostParams()
+{
+  constexpr int64_t kGestureEndMs = 500;   // no edit of the UI for this long: the gesture is over
+  constexpr int64_t kCommitRestMs = 400;   // a card the host moves is committed (cache bake) once it rests this long
+  const auto& list = HostParamList();
+  const int64_t now = NowMs();
+  nlohmann::json voice = nlohmann::json::array(), mixer = nlohmann::json::object(), gains = nlohmann::json::object();
+  for (int i = 0; i < static_cast<int>(list.size()); ++i)
+  {
+    if (mHostGesture[i].load(std::memory_order_relaxed))
+    {
+      if (now - mGestureMs[i] < kGestureEndMs) continue;
+      EndInformHostOfParamChangeFromUI(i);
+      mHostGesture[i].store(false, std::memory_order_relaxed);
+    }
+    const double v = GetParam(i)->Value();
+    if (SameValue(v, mUiValue[i])) continue;
+    const dgg::HostParam& p = list[i];
+    if (IsMixerParam(p))
+    {
+      { std::lock_guard<std::mutex> lk(mMixerMutex); SetMixerValue(mMixerState, p, v); }
+      AddMixerChange(mixer, p, v);
+    }
+    else if (p.target == dgg::HostParam::Target::Accent)
+    {
+      mAccentAmount.store(v, std::memory_order_relaxed);
+      SendBridgeMessage("accentAmount", { {"value", v} });
+    }
+    else if (p.target == dgg::HostParam::Target::Voice)
+    {
+      HandleSetVoiceParam({ {"family", p.family}, {"param", p.key}, {"value", v}, {"index", p.index} });
+      mHostCommitMs[{p.family, p.index}] = now;
+      voice.push_back({ {"family", p.family}, {"index", p.index}, {"key", p.key}, {"value", v} });
+    }
+    else
+    {
+      const int note = p.note >= 0 ? p.note : mCustomNote[p.channel].load(std::memory_order_relaxed);
+      if (note >= 0 && note < 128) { HandleSetArticulationLevel({ {"note", note}, {"value", v} }); gains[std::to_string(note)] = v; }
+      else HandleSetCustomPreviewGain({ {"index", p.channel}, {"value", v} });
+    }
+    mUiPrevValue[i] = mUiValue[i];
+    mUiValue[i] = v;
+  }
+  if (!voice.empty()) SendBridgeMessage("hostVoiceValues", voice);
+  if (!mixer.empty()) SendBridgeMessage("hostMixerValues", mixer);
+  if (!gains.empty()) SendBridgeMessage("hostVolumeValues", gains);
+
+  for (auto it = mHostCommitMs.begin(); it != mHostCommitMs.end();)
+  {
+    if (now - it->second < kCommitRestMs) { ++it; continue; }
+    HandleCommitVoiceParam({ {"family", it->first.first}, {"index", it->first.second} });
+    it = mHostCommitMs.erase(it);
+  }
+}
+
 void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
 {
   const std::string family = payload.value("family", "");
@@ -3035,6 +3331,12 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     mParamDragging.store(true, std::memory_order_relaxed);
   }
 
+  ApplyVoiceValue(family, param, value, index, true);
+  Apply909DirtyReference(GetSampleRate());
+}
+
+void DrumGroover::ApplyVoiceValue(const std::string& family, const std::string& param, double value, int index, bool fromUi)
+{
   if (family == "kick")
   {
     const int target = dgg::FindInstrument("kick", index) ? index : 0;   // an index outside the instances is the first one
@@ -3042,7 +3344,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
       if (d.paramIndex != target) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
       dgg::Voice909 v909;
-      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 kick of the row follows the card
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value, fromUi);   // the 909 kick of the row follows the card
     });
   }
   else if (family == "snare")
@@ -3052,7 +3354,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
       if (d.paramIndex != target) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
       dgg::Voice909 v909;
-      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 snare of the row follows the card
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value, fromUi);   // the 909 snare of the row follows the card
       if (dgg::RimLiveForInstrument909(d)) for (auto& v : m909RimPools[d.poolSlot].Voices()) Set909RimParam(v, param, value);   // the 909 Rim Shot of the row follows the card
     });
   }
@@ -3063,7 +3365,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
       if (d.paramIndex != target) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
       dgg::Voice909 v909;
-      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 hi-hat of the row follows the card (Level, Decay)
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value, fromUi);   // the 909 hi-hat of the row follows the card (Level, Decay)
     });
   }
   else if (family == "tom")
@@ -3072,7 +3374,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
       if (index >= 0 && index != d.paramIndex) return;
       for (auto& v : pool.Voices()) SetParamOn(v, param, value);
       dgg::Voice909 v909;
-      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);   // the 909 tom of the row follows the card (Level, Tuning, Pitch)
+      if (dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value, fromUi);   // the 909 tom of the row follows the card (Level, Tuning, Pitch)
     });
   }
   else if (family == "custom")
@@ -3080,7 +3382,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     for (int k = 0; k < dgg::kNumCustomInstruments; k++)
     {
       if (index >= 0 && index != k) continue;
-      if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909) { for (auto& v : m909CustomPools[k].Voices()) SetCustomParam909(v, param, value); continue; }
+      if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909) { for (auto& v : m909CustomPools[k].Voices()) SetCustomParam909(v, param, value, fromUi); continue; }
       if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Conga) { for (auto& v : mCustomPools[k].Voices()) SetTomVoiceParam(v, param, value); }
       else if (IsHcKind(dgg::CustomInstrument(k).kind)) { for (auto& v : mCustomHcPools[k].Voices()) SetHcVoiceParam(v, param, value); }
       else if (IsCbKind(dgg::CustomInstrument(k).kind)) { for (auto& v : mCustomCbPools[k].Voices()) SetCbVoiceParam(v, param, value); }
@@ -3094,7 +3396,7 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     for (auto& v : mCymbalPools[idx].Voices()) SetRideVoiceParam(v, param, value);
     ForEachCymbalPool([&](const dgg::InstrumentDef& d, auto&) {   // the 909 Crash of the row follows the card (Level)
       dgg::Voice909 v909;
-      if ((index < 0 || d.paramIndex == index) && dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);
+      if ((index < 0 || d.paramIndex == index) && dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value, fromUi);
     });
   }
   else if (family == "ride")
@@ -3103,14 +3405,13 @@ void DrumGroover::HandleSetVoiceParam(const nlohmann::json& payload)
     for (auto& v : mRidePools[idx].Voices()) SetRideVoiceParam(v, param, value);
     ForEachRidePool([&](const dgg::InstrumentDef& d, auto&) {   // the 909 Ride of the row follows the card (Level)
       dgg::Voice909 v909;
-      if ((index < 0 || d.paramIndex == index) && dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value);
+      if ((index < 0 || d.paramIndex == index) && dgg::VoiceForInstrument909(d, v909)) for (auto& v : m909Pools[&d - dgg::kInstruments].Voices()) SetCustomParam909(v, param, value, fromUi);
     });
   }
   else
   {
-    DGG_Log("HandleSetVoiceParam: unknown family='" + family + "'");
+    DGG_Log("ApplyVoiceValue: unknown family='" + family + "'");
   }
-  Apply909DirtyReference(GetSampleRate());
 }
 
 // ---------------------------------------------------------------------
@@ -3181,7 +3482,7 @@ namespace { void Enqueue909FactoryDefaults(double sr, int target, uint64_t cance
 void DrumGroover::HandleSetCacheVariantCount(const nlohmann::json& payload)
 {
   const int value = std::clamp(payload.value("value", 7), 1, 20);
-  mCacheVariantCount.store(value, std::memory_order_relaxed);
+  if (mCacheVariantCount.exchange(value, std::memory_order_relaxed) != value) MarkProjectDirty();
   dgg::RideVariantPool808::Instance().SetTargetVariantCount(value);
   dgg::HiHatVariantPool808::Instance().SetTargetVariantCount(value);
   SendBridgeMessage("cacheVariantCount", { {"value", value} });
@@ -4210,7 +4511,6 @@ void DrumGroover::DrainCacheMisses()
 
 // The UI tells which track each custom instrument is assigned to (Add Track dialog): {"assignments":[{"instrument":id,"trackId":..,"gm":..}]}
 // (an instrument without an entry is unassigned). A bake of the instrument follows, so its set is resident for the first hit.
-namespace { constexpr int kCustomPreviewMidiChannel = 15; }   // MIDI channel 16: reserved for the UI preview of custom instruments
 
 void DrumGroover::HandleSetCustomInstruments(const nlohmann::json& payload)
 {
@@ -4250,7 +4550,7 @@ void DrumGroover::HandleSetCustomInstruments(const nlohmann::json& payload)
   if (gainsChanged) SendBridgeMessage("articulationLevelState", BuildArticulationGainsJson(mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::LoFi)));
 }
 
-// Preview of a custom instrument from the UI (knobs of its Drum Engine card, no track needed): the note-on travels the same MIDI path as
+// Preview of a custom instrument from the UI (knobs of its Drum Engine card, no track needed): the note-on takes the preview queue like
 // every preview, on a channel of its own (kCustomPreviewMidiChannel) with the registry index as note number.
 void DrumGroover::HandleCustomPreview(const nlohmann::json& payload)
 {
@@ -4260,7 +4560,7 @@ void DrumGroover::HandleCustomPreview(const nlohmann::json& payload)
   const int vel = std::clamp(payload.value("velocity", 127), 1, 127);   // the volume knob is applied to the output, not to the velocity
   mUiPreviewAccent.store(payload.value("accent", false), std::memory_order_relaxed);
   msg.MakeNoteOnMsg(k, vel, 0, kCustomPreviewMidiChannel);
-  SendMidiMsgFromUI(msg);
+  if (!GetBypassed()) mPreviewQueue.Push(msg);
   DGG_Log("HandleCustomPreview: instrument=" + std::string(dgg::CustomInstrument(k).name));
 }
 
@@ -4347,6 +4647,8 @@ void DrumGroover::HandleSetPadPos(const nlohmann::json& payload)
   pos.y = payload.value("y", 0.5);
   pos.synced = payload.value("synced", true);
   std::lock_guard<std::mutex> lock(mStateMutex);
+  const auto old = mPadPositions.find(key);
+  if (old == mPadPositions.end() || old->second.x != pos.x || old->second.y != pos.y || old->second.synced != pos.synced) MarkProjectDirty();
   mPadPositions[key] = pos;
 }
 
@@ -4505,24 +4807,65 @@ void DrumGroover::Trigger909(const dgg::InstrumentDef& inst, double velocity01, 
     }
 }
 
+// Runs on the audio thread before ProcessBlock of the same block; msg.mOffset is the position inside that block.
 void DrumGroover::ProcessMidiMsg(const IMidiMsg& msg)
 {
-  dgg::NoiseStream909::SetTriggerSample(mStreamBlockStart + static_cast<uint64_t>(std::max(0, msg.mOffset)));   // trigger position in the shared 909 noise stream
-  if (msg.StatusMsg() == IMidiMsg::kNoteOn && msg.Velocity() > 0)
+  if (GetBypassed()) { mMidiQueue.Clear(); return; }   // ProcessBlock does not run: nothing may pile up
+  const IMidiMsg::EStatusMsg status = msg.StatusMsg();
+  if ((status == IMidiMsg::kNoteOn && msg.Velocity() > 0) || status == IMidiMsg::kPolyAftertouch
+      || (status == IMidiMsg::kControlChange && msg.ControlChangeIdx() == IMidiMsg::kFootController))
+    mMidiQueue.Add(msg);
+}
+
+void DrumGroover::HandleMidiEvent(const IMidiMsg& msg)
+{
+  if (msg.StatusMsg() == IMidiMsg::kNoteOn)
   {
-    if (msg.Channel() == kCustomPreviewMidiChannel)   // UI preview of a custom instrument, note = registry index
-    {
-      if (msg.NoteNumber() >= 0 && msg.NoteNumber() < dgg::kNumCustomInstruments && mActive.load(std::memory_order_relaxed) && !mUserMuted.load(std::memory_order_relaxed))
-        TriggerCustom(msg.NoteNumber(), msg.Velocity() / 127.0, mCustomPreviewGain[msg.NoteNumber()].load(std::memory_order_relaxed), mUiPreviewAccent.load(std::memory_order_relaxed));
-      return;
-    }
-    if (msg.Channel() == kUiPreviewMidiChannel)   // Drum Engine auditioning: accent by the switch, not by velocity
-    {
-      TriggerGmNote(msg.NoteNumber(), msg.Velocity() / 127.0, mUiPreviewAccent.load(std::memory_order_relaxed));
-      return;
-    }
     TriggerGmNote(msg.NoteNumber(), msg.Velocity() / 127.0, msg.Velocity() >= 100);   // live MIDI has no Accent lane: a loud note is accented (Yocto manual: velocity >= 100)
+    return;
   }
+  if (msg.StatusMsg() == IMidiMsg::kPolyAftertouch)   // e-drum cymbal grab: full pressure on the note of the cymbal
+  {
+    if (msg.PolyAfterTouch() >= 64) GrabCymbal(msg.NoteNumber());
+    return;
+  }
+  // Hi-hat pedal, CC4: 0 open, 127 closed. Two thresholds, a pedal resting near one of them does not toggle.
+  const int position = static_cast<int>(std::lround(msg.ControlChange(IMidiMsg::kFootController) * 127.0));
+  if (!mPedalClosed && position >= 90)
+  {
+    mPedalClosed = true;
+    mHiHatCircuit.ChokeOpen(mHiHatPools);
+    for (int i = 0; i < dgg::kNumInstruments; ++i)
+    {
+      dgg::Voice909 v;
+      if (dgg::VoiceForInstrument909(dgg::kInstruments[i], v) && v == dgg::Voice909::Ho) m909Pools[i].ChokeAll();
+    }
+  }
+  else if (position < 64) mPedalClosed = false;
+}
+
+void DrumGroover::GrabCymbal(int note)
+{
+  for (int k = 0; k < dgg::kNumCustomInstruments; ++k) if (note == mCustomNote[k].load(std::memory_order_relaxed)) return;
+  const dgg::InstrumentDef* inst = dgg::FindInstrumentByNote(note);
+  if (!inst || (inst->kind != dgg::EngineKind::Cymbal && inst->kind != dgg::EngineKind::Ride)) return;
+  auto same = [inst](const dgg::InstrumentDef& d) { return d.kind == inst->kind && (inst->kind == dgg::EngineKind::Ride || d.cymbalPos == inst->cymbalPos); };
+  ForEachCymbalPool([&](const dgg::InstrumentDef& d, auto& pool) { if (same(d)) pool.ChokeAll(); });
+  ForEachRidePool([&](const dgg::InstrumentDef& d, auto& pool) { if (same(d)) pool.ChokeAll(); });
+  for (int i = 0; i < dgg::kNumInstruments; ++i)
+    if (same(dgg::kInstruments[i])) for (auto& v : m909Pools[i].Voices()) v.Grab();
+}
+
+void DrumGroover::TriggerPreviewNote(const IMidiMsg& msg)
+{
+  if (msg.Channel() == kCustomPreviewMidiChannel)   // custom instrument, note = registry index
+  {
+    if (msg.NoteNumber() >= 0 && msg.NoteNumber() < dgg::kNumCustomInstruments && mActive.load(std::memory_order_relaxed) && !mUserMuted.load(std::memory_order_relaxed))
+      TriggerCustom(msg.NoteNumber(), msg.Velocity() / 127.0, mCustomPreviewGain[msg.NoteNumber()].load(std::memory_order_relaxed), mUiPreviewAccent.load(std::memory_order_relaxed));
+    return;
+  }
+  const bool accent = msg.Channel() == kUiPreviewMidiChannel ? mUiPreviewAccent.load(std::memory_order_relaxed) : msg.Velocity() >= 100;   // Drum Engine auditioning: accent by the switch
+  TriggerGmNote(msg.NoteNumber(), msg.Velocity() / 127.0, accent);
 }
 
 // The host reports its sample rate after construction (and again when it changes). The voices must follow it: the cache keys of
@@ -4541,6 +4884,7 @@ void DrumGroover::OnReset()
   for (auto& pool : mTomPools) pool.SetSampleRate(sr);
   Setup909Pools(sr);
   Prepare909Rim();
+  { std::lock_guard<std::mutex> lk(mMixerMutex); SetTailSize(static_cast<int>(mMixerState.TailSeconds() * sr)); }
   for (auto& pool : mCustomPools) pool.SetSampleRate(sr);
   for (auto& pool : mCustomRmPools) pool.SetSampleRate(sr);
   for (auto& pool : mCustomHcPools) pool.SetSampleRate(sr);
@@ -4627,6 +4971,7 @@ int DrumGroover::UnserializeState(const IByteChunk& chunk, int startPos)
   }
 
   DGG_Log("UnserializeState: restoring " + std::to_string(str.GetLength()) + " bytes");
+  struct Loading { bool& flag; Loading(bool& f) : flag(f) { flag = true; } ~Loading() { flag = false; } } loading(mLoadingState);
 
   if (state.contains("projectJson") && state["projectJson"].is_string())
   {
@@ -4682,6 +5027,8 @@ int DrumGroover::UnserializeState(const IByteChunk& chunk, int startPos)
   if (state.contains("mixer") && state["mixer"].is_object())
     HandleMixerState(state["mixer"]);
 
+  SyncParamsFromState(false);
+  mProjectJsonSeen = false;
   mPendingStateRefresh.store(true, std::memory_order_relaxed);
 
   return startPos;
@@ -4743,20 +5090,21 @@ void DrumGroover::WaitForCacheBeforeOfflineRender()
 
 void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 {
-  const int nChans = NOutChansConnected();
-  for (int s = 0; s < nFrames; s++)
-  {
-    for (int c = 0; c < nChans; c++)
-    {
-      outputs[c][s] = 0.0;
-    }
-  }
+  // Every output channel is cleared (an unconnected one points to a scratch buffer of the framework).
+  for (int c = 0; c < MaxNChannels(ERoute::kOutput); c++) std::fill(outputs[c], outputs[c] + nFrames, 0.0);
 
-  if (!mActive.load(std::memory_order_relaxed) || mUserMuted.load(std::memory_order_relaxed)) return;
+  ApplyHostParamsToAudio();
+
+  if (!mActive.load(std::memory_order_relaxed) || mUserMuted.load(std::memory_order_relaxed))
+  {
+    mMidiQueue.Clear();
+    for (IMidiMsg dropped; mPreviewQueue.Pop(dropped);) {}
+    return;
+  }
 
   WaitForCacheBeforeOfflineRender();
 
-  const uint64_t streamBlockStart = mStreamBlockStart; mStreamBlockStart += static_cast<uint64_t>(nFrames);   // clock of the shared noise stream; ProcessMidiMsg of this block ran before with the block start
+  const uint64_t streamBlockStart = mStreamBlockStart; mStreamBlockStart += static_cast<uint64_t>(nFrames);   // clock of the shared noise stream
   const std::vector<dgg::DueEvent> dueEvents = mScheduler.Advance(
     GetPPQPos(), GetTempo(), GetTransportIsRunning(),
     nFrames, GetSampleRate(),
@@ -4790,12 +5138,25 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
     std::lock_guard<std::mutex> lk(mMixerMutex);
     mix = mMixerState;
   }
+  SetTailSize(static_cast<int>(mix.TailSeconds() * GetSampleRate()));   // the host renders this long past the last note
 
   {
     int pos = 0;
     size_t evIdx = 0;
+    for (IMidiMsg preview; mPreviewQueue.Pop(preview);)
+    {
+      dgg::NoiseStream909::SetTriggerSample(streamBlockStart);
+      TriggerPreviewNote(preview);
+    }
     while (pos < nFrames)
     {
+      while (!mMidiQueue.Empty() && mMidiQueue.Peek().mOffset <= pos)
+      {
+        dgg::NoiseStream909::SetTriggerSample(streamBlockStart + static_cast<uint64_t>(pos));   // trigger position in the shared 909 noise stream
+        HandleMidiEvent(mMidiQueue.Peek());
+        mMidiQueue.Remove();
+      }
+
       while (evIdx < mergedDueEvents.size() && mergedDueEvents[evIdx].sampleOffset == pos)
       {
         const dgg::DueEvent& ev = mergedDueEvents[evIdx];
@@ -4819,6 +5180,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
 
       int nextOffset = nFrames;
       if (evIdx < mergedDueEvents.size()) nextOffset = std::min(nextOffset, mergedDueEvents[evIdx].sampleOffset);
+      if (!mMidiQueue.Empty()) nextOffset = std::min(nextOffset, mMidiQueue.Peek().mOffset);
 
       const int segLen = nextOffset - pos;
       if (segLen > 0)
@@ -4879,6 +5241,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
       pos = nextOffset;
     }
   }
+  mMidiQueue.Flush(nFrames);
   dgg::LiveSynth909::Instance().Advance(mStreamBlockStart);   // live 909 hits that nobody plays any more run on with the block (the end of this block)
   dgg::LiveBank909::Instance().Advance(mStreamBlockStart);
 
@@ -4912,19 +5275,20 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
   // master chain/fader -> output. Stereo; mono hosts get an equal-power
   // downmix.
   dgg::MixerProcessor::Peaks mpk;
-  if (nChans >= 2)
+  double* direct[2 * dgg::kMixerNumChannels] = {};   // the direct outputs the host has switched on
+  for (int c = 2; c < std::min(MaxNChannels(ERoute::kOutput), 2 + 2 * dgg::kMixerNumChannels); ++c)
+    if (IsChannelConnected(ERoute::kOutput, c)) direct[c - 2] = outputs[c];
+  if (IsChannelConnected(ERoute::kOutput, 1))
   {
-    mMixerProc.Process(chanIn, outputs[0], outputs[1], nFrames, GetSampleRate(), mix, &mpk);
+    mMixerProc.Process(chanIn, outputs[0], outputs[1], nFrames, GetSampleRate(), mix, &mpk, direct);
   }
   else
   {
     std::vector<double> tmpR(nFrames, 0.0);
-    mMixerProc.Process(chanIn, outputs[0], tmpR.data(), nFrames, GetSampleRate(), mix, &mpk);
+    mMixerProc.Process(chanIn, outputs[0], tmpR.data(), nFrames, GetSampleRate(), mix, &mpk, direct);
     for (int s = 0; s < nFrames; ++s)
       outputs[0][s] = (outputs[0][s] + tmpR[s]) * 0.7071067811865476;
   }
-  for (int c = 2; c < nChans; ++c)
-    for (int s = 0; s < nFrames; ++s) outputs[c][s] = outputs[0][s];
 
   // Mixer meter peaks -> atomics, read by OnIdle() in 'mixerLevels'.
   auto casPeak = [](std::atomic<double>& dst, double v)

@@ -615,6 +615,8 @@
       });
     });
 
+    s.syncSettingsBtns = () => s.fxSelects.forEach((_, i) => syncSettingsBtn(i));
+
     strip.querySelectorAll('[data-fx-settings]').forEach(btn => {
       btn.addEventListener('click', () => {
         if (btn.classList.contains('hidden')) return;
@@ -732,11 +734,13 @@
       def.params.forEach(p => {
         const step = (p.max - p.min) / 100;
         const fmt = v => (step >= 1 ? String(Math.round(v)) : v.toFixed(1)) + (p.unit || '');
-        items.appendChild(neCreateDial({
+        const dial = neCreateDial({
           label: p.label, min: p.min, max: p.max, step, value: s.fx[fxKey].params[p.k],
           format: fmt, def: p.def, title: (FX_PARAM_TIPS[fxKey] || {})[p.k],
           onInput: v => { s.fx[fxKey].params[p.k] = v; updateFxSlotValues(chId); commitMixer(); },
-        }));
+        });
+        dial.slider.dataset.fxk = p.k;
+        items.appendChild(dial);
       });
       const row = document.createElement('div'); row.className = 'ne-ctl-group ne-dial-row';
       row.appendChild(items); body.appendChild(row);
@@ -841,6 +845,7 @@
       const fw = document.createElement('div'); fw.className = 'fader-wrap eq-fader';
       const inp = document.createElement('input'); inp.type = 'range'; inp.min = '-18'; inp.max = '18'; inp.step = '0.1'; inp.value = String(p[band + 'Gain']);
       inp.dataset.tooltip = FX_PARAM_TIPS.eq.gain;
+      inp.dataset.fxk = band + 'Gain';
       const val = document.createElement('div'); val.className = 'eq-gain-val'; val.textContent = (p[band + 'Gain'] >= 0 ? '+' : '') + (+p[band + 'Gain']).toFixed(1);
       inp.addEventListener('input', () => { p[band + 'Gain'] = +inp.value; val.textContent = (+inp.value >= 0 ? '+' : '') + (+inp.value).toFixed(1); refresh(); });
       fw.appendChild(inp); col.appendChild(lab); col.appendChild(fw); col.appendChild(val); gains.appendChild(col);
@@ -855,8 +860,10 @@
       [['Freq', v => String(Math.round(v))], ['Q', v => v.toFixed(2)]].forEach(([suffix, fmt]) => {
         const pr = def.params.find(x => x.k === band + suffix);
         const step = (pr.max - pr.min) / 100;
-        col.appendChild(neCreateDial({ label: '', min: pr.min, max: pr.max, step, value: p[band + suffix], def: pr.def,
-          title: FX_PARAM_TIPS.eq[suffix.toLowerCase()], format: fmt, onInput: v => { p[band + suffix] = v; refresh(); } }));
+        const dial = neCreateDial({ label: '', min: pr.min, max: pr.max, step, value: p[band + suffix], def: pr.def,
+          title: FX_PARAM_TIPS.eq[suffix.toLowerCase()], format: fmt, onInput: v => { p[band + suffix] = v; refresh(); } });
+        dial.slider.dataset.fxk = pr.k;
+        col.appendChild(dial);
       });
       knobs.appendChild(col);
     });
@@ -1056,11 +1063,13 @@
     def.params.forEach(pr => {
       const step = pr.step != null ? pr.step : (pr.max - pr.min) / 100;
       const fmt = v => (step >= 1 ? String(Math.round(v)) : v.toFixed(1)) + (pr.unit || '');
-      knobs.appendChild(neCreateDial({
+      const dial = neCreateDial({
         label: pr.label, min: pr.min, max: pr.max, step, value: p[pr.k], format: fmt, def: pr.def,
         title: FX_PARAM_TIPS.lim[pr.k],
         onInput: v => { p[pr.k] = v; if (pr.k === 'ceiling') widget.setCeiling(v); refresh(); },
-      }));
+      });
+      dial.slider.dataset.fxk = pr.k;
+      knobs.appendChild(dial);
     });
 
     wrap.appendChild(scopeHost); wrap.appendChild(knobsRow);
@@ -1544,7 +1553,9 @@
   }
 
   // Coalesce rapid changes (fader/knob drags fire many events) into one send.
+  let hostWriting = false;   // a control is following host automation: nothing to send back
   function commitMixer() {
+    if (hostWriting) return;
     presetNoteChanged();
     if (!HAS_HOST) return;
     if (_pushTimer) return;
@@ -1579,13 +1590,33 @@
         }
       }
       updateFxSlotValues(id);
+      if (s.syncSettingsBtns) s.syncSettingsBtns();   // a loaded slot has its settings button
     }
   }
 
-  function applyHostState(json) {
+  // One FX parameter moved by the host: the module's state (kept even while no slot holds it), then its visible controls.
+  function applyHostFx(c) {
+    const s = state[c.id], def = FX_DEFS[c.type];
+    const p = def && def.params[c.index];
+    if (!s || !p) return;
+    if (!s.fx[c.type]) Object.assign(s.fx, makeFxState([c.type], FX_DEFS));
+    s.fx[c.type].params[p.k] = c.value;
+    hostWriting = true;
+    const busKnob = s['busKnob_' + p.k];
+    if (busKnob && (c.type === 'reverb' || c.type === 'delay')) busKnob.set(c.value);
+    const panel = openFxPanels.get(c.id + '::' + c.type);
+    const input = panel && panel.el.querySelector(`[data-fxk="${p.k}"]`);
+    if (input) { input.value = String(c.value); input.dispatchEvent(new Event('input', { bubbles: true })); }
+    hostWriting = false;
+    updateFxSlotValues(c.id);
+  }
+
+  function applyHostState(json, automation) {
     if (!json) return;
-    autoCancelAll(); // a loaded state replaces the fader the run was measuring against
-    autoUndoStack.length = 0;
+    if (!automation) {
+      autoCancelAll(); // a loaded state replaces the fader the run was measuring against
+      autoUndoStack.length = 0;
+    }
     if (typeof json.kitAutoTargetDb === 'number') { kitState.autoTargetDb = json.kitAutoTargetDb; updateAutoTargetLabel(kitState); }
     if (typeof json.kitGainDb === 'number') {
       kitState.gainDb = json.kitGainDb;
@@ -1650,6 +1681,21 @@
           );
         }
       }
+    });
+    // Mixer values the host moved (automation): a partial 'mixerState'. Solo is set as sent, the host may solo several channels.
+    hostBridge.on('hostMixerValues', (msg) => {
+      if (!msg) return;
+      if (typeof msg.kitGainDb === 'number') applyHostState({ kitGainDb: msg.kitGainDb }, true);
+      const strips = Object.assign({}, msg.channels);
+      for (const id of ['master', 'reverbBus', 'delayBus']) if (msg[id]) strips[id] = msg[id];
+      for (const id in strips) {
+        const s = state[id]; if (!s) continue;
+        const { solo, ...rest } = strips[id];
+        applyHostChannel(id, rest);
+        if (typeof solo === 'boolean' && s.soloBtn) { s.solo = solo; s.soloBtn.classList.toggle('active', solo); }
+      }
+      for (const c of msg.fx || []) applyHostFx(c);
+      mixerUndoRebase();
     });
     hostBridge.on('songPosition', (msg) => { hostPlaying = !!(msg && msg.playing); });
     hostBridge.on('mixerState', (payload) => { applyHostState(payload); presetState.name = ''; presetBaseline(); mixerUndoRebase(); });

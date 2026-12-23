@@ -15,7 +15,8 @@
 #define BUNDLE_MFR "ReinerProkein"
 #define BUNDLE_DOMAIN "com"
 
-#define PLUG_CHANNEL_IO "0-2"
+// Main stereo mix, then one stereo direct output per mixer channel (15, dsp/Mixer.h): a copy behind the channel's effects, fader and pan.
+#define PLUG_CHANNEL_IO "0-2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2"
 #define SHARED_RESOURCES_SUBPATH "DrumGroover"
 
 #define PLUG_LATENCY 0
@@ -23,6 +24,9 @@
 #define PLUG_DOES_MIDI_IN 1
 #define PLUG_DOES_MIDI_OUT 0
 #define PLUG_DOES_MPE 0
+// MIDI input on all 16 channels, controllers included (the hi-hat pedal of an e-drum kit sends CC4, mostly on channel 10).
+#define VST3_NUM_MIDI_IN_CHANS 16
+#define VST3_NUM_CC_CHANS 16
 // Required: without state chunks the host never calls SerializeState/UnserializeState and only saves the 3 EParams,
 // so a project would lose its blocks, song and all Drum Engine / mixer settings.
 #define PLUG_DOES_STATE_CHUNKS 1

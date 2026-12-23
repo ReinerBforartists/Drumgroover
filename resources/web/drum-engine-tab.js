@@ -252,6 +252,32 @@ if (typeof hostBridge !== 'undefined' && hostBridge.on) {
     for (const key in deInstanceSyncCallbacks) deInstanceSyncCallbacks[key]();
     deUndoRebase();   // a host load is not an edit
   });
+  // Knobs the host moved (automation): only these are written, nothing is sent back and it is no undo step.
+  hostBridge.on('hostVoiceValues', (list) => {
+    deVoiceParamStateCache = deVoiceParamStateCache || {};
+    deKickIsWritingSliders = true;
+    deSuppressSend = true;
+    for (const c of list || []) {
+      const card = c.family + ':' + c.index;
+      deVoiceParamStateCache[card] = Object.assign({}, deVoiceParamStateCache[card], { [c.key]: c.value });
+      document.querySelectorAll(`[data-family="${c.family}"][data-param-key="${c.key}"]`).forEach((el) => {
+        const index = Number(el.dataset.index);
+        if (index !== c.index && !(index === -1 && c.index === 0)) return;
+        const input = el.slider || el;
+        input.value = String(c.value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    }
+    deKickIsWritingSliders = false;
+    deSuppressSend = false;
+    deUndoRebase();
+  });
+  hostBridge.on('hostVolumeValues', (gains) => {
+    deHostGainWrite = true;
+    for (const note in gains || {}) deApplyArticulationGain(Number(note), gains[note]);
+    deHostGainWrite = false;
+    deUndoRebase();
+  });
   hostBridge.on('padPositionsState', (payload) => {
     dePadPositionsCache = payload || {};
     for (const key in dePadResyncCallbacks) {
@@ -335,6 +361,8 @@ function deVolumeDefaultOf(inst) {
   return (inst && inst.defaults && typeof inst.defaults.volume === 'number') ? inst.defaults.volume : DE_LEVEL_DEFAULT;
 }
 
+let deHostGainWrite = false;   // a Volume knob is following host automation: nothing to send back
+
 function deBuildArticulationLevelKnob(note, name, defVal) {
   const defaultVolume = (typeof defVal === 'number') ? defVal : DE_LEVEL_DEFAULT;
   const dial = neCreateDial({
@@ -344,7 +372,7 @@ function deBuildArticulationLevelKnob(note, name, defVal) {
     def: defaultVolume,
     format: deFormatKnobVal({ step: 0.01 }),
     title: 'Volume\nSets the volume of this articulation.',
-    onInput: (v) => { deArticulationGainCache[note] = v; deSendArticulationLevel(note, v); },
+    onInput: (v) => { deArticulationGainCache[note] = v; if (!deHostGainWrite) deSendArticulationLevel(note, v); },
   });
   dial.dataset.note = String(note);
   dial.classList.add('de-artic-vol-knob');

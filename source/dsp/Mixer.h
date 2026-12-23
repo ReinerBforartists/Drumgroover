@@ -139,6 +139,10 @@ inline void FxSlotDefaultEq(FxSlotState& s)   {
 }
 inline void FxSlotDefaultLim(FxSlotState& s)  { s.type = static_cast<int>(FxType::Lim);  s.on = true; s.p[FxParam::LimCeilingDb] = -0.3; s.p[FxParam::LimAttackMs] = 0.5; s.p[FxParam::LimReleaseMs] = 50; }
 
+// The bus modules with the defaults of the UI (FX_DEFS.reverb / FX_DEFS.delay).
+inline void FxSlotDefaultReverb(FxSlotState& s) { s.type = static_cast<int>(FxType::Reverb); s.on = true; s.p[FxParam::RevSizePct] = 50; s.p[FxParam::RevDecaySec] = 2; s.p[FxParam::RevDampingPct] = 40; s.p[FxParam::RevMixPct] = 100; }
+inline void FxSlotDefaultDelay(FxSlotState& s)  { s.type = static_cast<int>(FxType::Delay);  s.on = true; s.p[FxParam::DelTimeMs] = 250; s.p[FxParam::DelFeedbackPct] = 30; s.p[FxParam::DelMixPct] = 25; s.p[FxParam::DelMode] = 1; }
+
 struct MixerState
 {
   double kitAutoTargetDb = 0.0; // UI only (Auto gain target peak of the Kit Gain strip); stored with the mixer state, not used by the DSP
@@ -147,6 +151,25 @@ struct MixerState
   ChannelState master;      // master strip: fader + Pan + FX chain (no sends)
   BusState reverbBus;
   BusState delayBus;
+
+  // Upper bound of the sound after the last hit: the longest voice (cap 8 s of model time, at the lowest Pitch 0.67), then the longer of the
+  // two effect tails down to -60 dB while a strip sends into them.
+  double TailSeconds() const
+  {
+    constexpr double kVoiceSec = 8.0 / 0.67;
+    bool reverb = false, delay = false;
+    for (const ChannelState& c : channels) { reverb = reverb || c.sendReverb > 0.0; delay = delay || c.sendDelay > 0.0; }
+    double fx = 0.0;
+    if (reverb) fx = std::clamp(reverbBus.fx[0].p[FxParam::RevDecaySec], 0.05, 12.0);
+    const FxSlotState& d = delayBus.fx[0];
+    if (delay && static_cast<int>(std::lround(d.p[FxParam::DelMode])) != 3)   // 3 = Off
+    {
+      const double fb = std::clamp(d.p[FxParam::DelFeedbackPct], 0.0, 95.0) / 100.0;
+      const double repeats = fb > 0.001 ? std::ceil(std::log(0.001) / std::log(fb)) : 1.0;
+      fx = std::max(fx, repeats * (std::clamp(d.p[FxParam::DelTimeMs], 1.0, 1000.0) + 8.0) * 1e-3);
+    }
+    return kVoiceSec + fx;
+  }
 
   bool AnySolo() const
   {
@@ -168,6 +191,9 @@ struct MixerState
     FxSlotDefaultLim(master.fx[1]);  // Limiter
     master.fx[2] = FxSlotState();    // empty
     master.fx[3] = FxSlotState();    // empty
+
+    FxSlotDefaultReverb(reverbBus.fx[0]);
+    FxSlotDefaultDelay(delayBus.fx[0]);
   }
 };
 
@@ -749,8 +775,10 @@ public:
 
   // Process one block. chanIn[i] may be nullptr (treated as silence).
   void Process(const double* const* chanIn, double* outL, double* outR, int nFrames,
-               double sr, const MixerState& st, Peaks* peaks)
+               double sr, const MixerState& st, Peaks* peaks, double* const* direct = nullptr)
   {
+    // direct: optional 2 * kMixerNumChannels buffers (L, R per channel), nullptr entries are not written. Each gets the channel behind its
+    // effects, fader and pan, in front of the master.
     // --- Parameter refresh (once per block). ---
     for (int i = 0; i < kMixerNumChannels; ++i)
       UpdateChain(mChains[i], st.channels[i].fx, 4, sr);
@@ -835,6 +863,11 @@ public:
 
         const double xl = x * panL[i];
         const double xr = x * panR[i];
+        if (direct)
+        {
+          if (direct[2 * i]) direct[2 * i][s] = xl;
+          if (direct[2 * i + 1]) direct[2 * i + 1][s] = xr;
+        }
         sumL += xl;
         sumR += xr;
         revIn += x * c.sendReverb;

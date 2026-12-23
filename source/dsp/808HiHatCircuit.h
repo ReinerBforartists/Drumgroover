@@ -14,6 +14,14 @@ public:
   // Time passes: call after the pools have rendered `seconds` of audio.
   void Advance(double seconds) { mClosedAgeSec += seconds; }
 
+  // The pedal closes without a hit: the open hats are choked as by a closed hit.
+  template <typename Pools>
+  void ChokeOpen(Pools& pools)
+  {
+    for (const InstrumentDef& d : kInstruments) if (d.kind == EngineKind::HiHat && StrEq(d.circuitFamily, "Open")) pools[d.poolSlot].ChokeAll();
+    mClosedAgeSec = 0.0;
+  }
+
   // pools: one VoicePool per hi-hat instance, indexed by InstrumentDef::poolSlot.
   template <typename Pools>
   void Trigger(Pools& pools, const InstrumentDef& inst, double velocity01, double gain, double accent01)

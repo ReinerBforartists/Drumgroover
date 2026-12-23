@@ -94,8 +94,8 @@ const hostBridge = (() => {
   };
 
   window.SPVFD = function (/* paramIdx, normalizedValue */) {
-    // Intentionally empty: host parameter automation is not implemented
-    // (no IParam behind most knobs).
+    // Intentionally empty: host automation reaches the UI as 'hostVoiceValues' / 'hostMixerValues' /
+    // 'hostVolumeValues' / 'accentAmount' bridge messages, not by parameter index.
   };
   window.SCVFD = function (/* ctrlTag, normalizedValue */) {};
   window.SCMFD = function (/* ctrlTag, msgTag, dataSize, base64Data */) {};

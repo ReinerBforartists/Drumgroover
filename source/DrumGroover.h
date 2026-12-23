@@ -28,6 +28,7 @@
 #include "dsp/808RideVoice.h"
 #include "dsp/LoFiVoice.h"
 #include "dsp/Mixer.h"
+#include "dsp/HostParams.h"
 #include "dsp/VoicePool.h"
 #include <array>
 #include <atomic>
@@ -37,15 +38,6 @@
 
 using namespace iplug;
 using namespace igraphics;
-
-// These IParams are for host automation and preset recall; the WebView UI uses separate JS‑side controls.
-enum EParams
-{
-  kKickDensity = 0,
-  kSnareDensity,
-  kSnareGhostDensity,
-  kNumParams
-};
 
 // Global routing switch: Internal -> native 808 voices, LoFi -> placeholder synthesis (see LoFiVoice.h).
 // Affects all families; it is a routing choice, not a per‑family sound selection.
@@ -76,6 +68,12 @@ public:
 
   // Hands the host's sample rate to every voice pool.
   void OnReset() override;
+
+  // Names of the output buses: the main mix and one direct output per mixer channel.
+  void GetBusName(ERoute direction, int busIdx, int nBuses, WDL_String& str) const override;
+
+  // Marks a parameter the host changed (audio thread).
+  void OnParamChange(int paramIdx, EParamSource source, int sampleOffset) override;
 
   // Overrides to save/load full plugin state (beyond IParams) via host project:
   // includes cached project JSON, voice params, gains, polyphony, engine mode, and mute.
@@ -432,6 +430,29 @@ private:
   // Active flag set by host OnActivate; if false, ProcessBlock skips processing.
   std::atomic<bool> mActive{true};
   uint64_t mStreamBlockStart = 0;   // sample position of the start of the current block since the start of processing: the clock of the shared 909 noise stream (dsp/909NoiseStream.h); audio thread
+  // Host automation (dsp/HostParams.h). The plugin state is the source of truth, the parameters mirror it: a value the host changed is
+  // written into the state by the audio thread (sample blocks) and then taken over by the main thread (UI, cache bakes); an edit of the UI
+  // is reported to the host. mUiValue is the value UI, state and host last agreed on.
+  void ApplyHostParamsToAudio();                 // audio thread
+  void ServiceHostParams();                      // main thread, OnIdle
+  void SyncParamsFromState(bool fromUser);       // after the UI or a load changed the state; fromUser: report the changes to the host
+  void ApplyVoiceValue(const std::string& family, const std::string& param, double value, int index, bool fromUi);
+  std::unique_ptr<std::atomic<bool>[]> mHostDirty, mHostGesture;
+  std::atomic<bool> mAnyHostDirty{false};
+  std::vector<double> mUiValue, mUiPrevValue;    // main thread
+  std::vector<int64_t> mGestureMs;               // main thread
+  std::map<std::pair<std::string, int>, int64_t> mHostCommitMs;   // cards the host moved: committed like a released knob once they rest
+
+  void MarkProjectDirty();           // tells the host that saved state changed outside of the parameters (parameter edits report themselves)
+  bool mLoadingState = false;        // UnserializeState runs: what it sets is the saved state
+  bool mProjectJsonSeen = false;     // the first project JSON of the UI after a load is the loaded one, re-serialized: no change
+
+  IMidiQueue mMidiQueue;            // host note-ons, hi-hat pedal and cymbal grabs, applied at their sample offset inside ProcessBlock; audio thread
+  void HandleMidiEvent(const IMidiMsg& msg);
+  void GrabCymbal(int note);        // choke: every sounding hit of the cymbal of this note
+  bool mPedalClosed = false;        // hi-hat pedal (CC4); audio thread
+  IPlugQueue<IMidiMsg> mPreviewQueue{64};   // auditioning of the UI (not host MIDI: its channels carry a meaning), triggered at the next block
+  void TriggerPreviewNote(const IMidiMsg& msg);
 
   // User‑controlled mute flag, independent of host activation.
   std::atomic<bool> mUserMuted{false};
