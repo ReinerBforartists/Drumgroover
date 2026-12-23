@@ -403,7 +403,10 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
       // from render) against the viewport, which would jump the note to the
       // window's top-left. Pin it at its current position first, in the same
       // .app-relative coordinates pointermove writes.
-      const rowInfo = rowRects.find(r => r.trackId === f.trackId);
+      // By element, not by trackId: an expanded group's header row carries the
+      // same trackId as its articulation row.
+      const own = f.el.closest('.ne-row');
+      const rowInfo = f.row = rowRects.find(r => r.el === own);
       if (!rowInfo) return;
       f.el.style.position = 'fixed';
       f.el.style.left = (originRowLeft + NE_LEFT_PAD + f.origBeat*pxPerBeat) + 'px';
@@ -416,7 +419,6 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
   });
   const totalBeats = (block.length || 1) * numerator;
   const rowAtY = (y) => rowRects && rowRects.find(r => y >= r.top && y < r.bottom);
-  const rowFor = (tid) => rowRects && rowRects.find(r => r.trackId === tid);
   dia.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const scale = currentUIScale();
@@ -435,7 +437,7 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
     const deltaBeat = newBeat - origBeat;
     followEls.forEach(f => {
       const beat = Math.max(0, Math.min(totalBeats-0.01, f.origBeat + deltaBeat));
-      const rowInfo = hit || rowFor(f.trackId);
+      const rowInfo = hit || f.row;
       if (!rowInfo) return;
       f.el.style.left = (originRowLeft + NE_LEFT_PAD + beat*pxPerBeat) + 'px';
       f.el.style.top = ((rowInfo.localTop+rowInfo.localBottom)/2) + 'px';
