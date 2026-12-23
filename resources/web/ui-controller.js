@@ -1160,6 +1160,8 @@ function updateGroupLockUI() {
     { group: 'cymbals', knobs: ['cymbalsSubdivision','cymbalsDensity','cymbalsVariation','cymbalsPhrase'], icon: 'cymbalsLockIcon' },
   ];
   const fillBlockActive = isFillGeneratedBlock(block);
+  // Intro, Outro and Break blocks have no use for the group clusters (CSS hides them).
+  document.querySelector('.ne-editing-toolbar .controls')?.classList.toggle('ne-fill-block', fillBlockActive);
   clusters.forEach(({ group, knobs, icon }) => {
     const locked = fillBlockActive || !!(block && block.lockedGroups && block.lockedGroups[group]);
     knobs.forEach(id => {

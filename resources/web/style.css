@@ -394,6 +394,8 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .knob-cluster input:disabled { opacity:.35; cursor:not-allowed; }
 .ne-sidebar-heading { color:color-mix(in srgb, var(--acc) 35%, #fff); font-size:13px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
 .ne-fill-cluster.ne-ctl-locked .cluster-knobs { opacity:.45; cursor:not-allowed; }
+/* Intro/Outro/Break: only Reroll and the fill clusters remain (the custom cluster sets an inline display). */
+.ne-editing-toolbar .controls.ne-fill-block > .knob-cluster:not(#mainKnobCluster) { display:none !important; }
 .ctrl.knob-disabled .knob-visual { opacity:.35; cursor:not-allowed; }
 /* Locked groups dim only the interactive elements — never the label or the lock
    icon, which must stay visible and clickable. */
