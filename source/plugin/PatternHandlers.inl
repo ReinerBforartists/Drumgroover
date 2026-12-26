@@ -17,12 +17,12 @@ std::vector<VariantPoolTarget> NoteToVariantPoolTargets(int note)
 }
 }  // namespace
 
-void DrumGroover::HandleSyncPlaybackPattern(const nlohmann::json& payload)
+void DrumGroover::HandleSyncPlaybackPattern(const nlohmann::json& payload, bool rebake)
 {
   dgg::FullPattern fp = FullPatternFromJson(payload.at("fullPattern"));
   const size_t eventCount = fp.events.size();
   const double totalBeats = fp.totalBeats;
-  RebakeRequiredVariantPools(fp);  // before the move below -- reads fp.events
+  if (rebake) RebakeRequiredVariantPools(fp);  // before the move below -- reads fp.events
   mScheduler.SetPattern(std::move(fp));
 
   const double loopStart = (payload.contains("loopStart") && !payload["loopStart"].is_null())
@@ -31,6 +31,10 @@ void DrumGroover::HandleSyncPlaybackPattern(const nlohmann::json& payload)
     ? payload["loopEnd"].get<double>() : -1.0;
   mLoopStartBeat.store(loopStart, std::memory_order_relaxed);
   mLoopEndBeat.store(loopEnd, std::memory_order_relaxed);
+  {
+    std::lock_guard<std::mutex> lock(mStateMutex);
+    mPlaybackPatternJson = payload.dump();
+  }
 
   DGG_Log("HandleSyncPlaybackPattern: " + std::to_string(eventCount) + " events, totalBeats="
     + std::to_string(totalBeats) + " loopStart=" + std::to_string(loopStart)

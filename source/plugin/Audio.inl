@@ -244,6 +244,7 @@ bool DrumGroover::SerializeState(IByteChunk& chunk) const
     std::lock_guard<std::mutex> lock(mStateMutex);
     state["projectJson"] = mCachedProjectJson;
     projectJsonSize = mCachedProjectJson.size();
+    state["playbackPattern"] = mPlaybackPatternJson;
     for (const auto& kv : mPadPositions) {
       padPos[kv.first] = { {"x", kv.second.x}, {"y", kv.second.y}, {"synced", kv.second.synced} };
     }
@@ -353,6 +354,13 @@ int DrumGroover::UnserializeState(const IByteChunk& chunk, int startPos)
       HandleSetAccentAmount({ {"value", engine.value("accentAmount", 0.0)} });
     if (engine.contains("cacheVariantCount"))
       HandleSetCacheVariantCount({ {"value", engine.value("cacheVariantCount", 7)} });
+  }
+
+  // The host plays the saved pattern right away; the editor sends it again when it opens. No bake here: the sample rate may not be set yet.
+  if (state.contains("playbackPattern") && state["playbackPattern"].is_string())
+  {
+    try { HandleSyncPlaybackPattern(nlohmann::json::parse(state["playbackPattern"].get<std::string>()), false); }
+    catch (const std::exception& e) { DGG_Log(std::string("UnserializeState: no playback pattern: ") + e.what()); }
   }
 
   // Mixer state (newer saves carry it; old saves keep the defaults).

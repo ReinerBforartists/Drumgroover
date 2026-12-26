@@ -148,8 +148,8 @@ private:
   void HandleRequestLoadProject();
   void HandleProjectIoGo();
 
-  // Updates the host‑sync scheduler with fullPattern JSON from JS; loopStart/End optional.
-  void HandleSyncPlaybackPattern(const nlohmann::json& payload);
+  // Updates the host‑sync scheduler with fullPattern JSON from JS; loopStart/End optional. Also used to restore the pattern of a host project (rebake false).
+  void HandleSyncPlaybackPattern(const nlohmann::json& payload, bool rebake = true);
 
   // Handles internal preview play/stop; uses PreviewScheduler with host tempo.
   // Pattern JSON same as sync scheduler.
@@ -314,6 +314,8 @@ private:
 
   // Cached project JSON from JS; survives editor recreation.
   std::string mCachedProjectJson;
+  // The last syncPlaybackPattern payload; part of the host state, so a reloaded project plays without the editor being opened.
+  std::string mPlaybackPatternJson;
 
   // Stores pad cursor positions (x,y) and synced flag per family:index.
   struct PadPos { double x = 0.5, y = 0.5; bool synced = true; };

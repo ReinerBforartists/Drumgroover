@@ -1957,7 +1957,10 @@ Object.entries(sliderMap).forEach(([id,[valId,fmt]]) => {
   document.getElementById(id)?.addEventListener('input', e => { document.getElementById(valId).textContent = fmt(e.target.value); });
 });
 
-['numerator','subdivision'].forEach(id => document.getElementById(id).addEventListener('change', () => generateSequence(true)));
+// The numerator has its own handler (neApplyTimeSignature). A new grid never adds blocks or clips: an empty song stays empty.
+document.getElementById('subdivision').addEventListener('change', () => {
+  rebuildFullFromEditedBlocks(); renderNoteEditor(); renderTimeline(); renderStats(readParams(), readGrid());
+});
 document.getElementById('denominator')?.addEventListener('change', () => renderStats(readParams(), readGrid()));
 
 
