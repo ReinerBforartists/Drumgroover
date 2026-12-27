@@ -81,7 +81,7 @@
   --bg-a35:rgba(27,27,31,.35);
   /* mixer / keyboard hardware parts */
   --fader-edge:#0a0d12;
-  --fader-tint:45%;   /* share of the instrument color in the fader cap (instrument strips only) */
+  --fader-tint:80%;   /* share of the instrument color in the fader cap (instrument strips only) */
   --fader-cap-1:#454c5c; --fader-cap-2:#626a7c; --fader-cap-3:#87909f;
   --key-white:#e8e8ec;
   --key-black:#20232a;
@@ -96,24 +96,24 @@
   --white-a15:rgba(255,255,255,.15);
   --progress-fill:#66aacc;
   /* instrument families: hue, saturation (%) and lightness per use — see DGInstrument in tokens.js */
-  --inst-kick-h:1;          --inst-kick-s:83;
-  --inst-snare-h:24;        --inst-snare-s:86;
-  --inst-hihat-closed-h:58; --inst-hihat-closed-s:56;
-  --inst-hihat-open-h:60;   --inst-hihat-open-s:95;
-  --inst-tom-h:160;         --inst-tom-s:88;
-  --inst-cymbal-h:204;      --inst-cymbal-s:94;
-  --inst-ride-h:284;        --inst-ride-s:95;
-  --inst-custom-h:330;      --inst-custom-s:20;
+  --inst-kick-h:352;        --inst-kick-s:95;
+  --inst-snare-h:24;        --inst-snare-s:100;
+  --inst-hihat-closed-h:47; --inst-hihat-closed-s:100;
+  --inst-hihat-open-h:58;   --inst-hihat-open-s:95;
+  --inst-tom-h:145;         --inst-tom-s:75;
+  --inst-cymbal-h:193;      --inst-cymbal-s:95;
+  --inst-ride-h:272;        --inst-ride-s:95;
+  --inst-custom-h:322;      --inst-custom-s:90;
   --inst-none-h:220;        --inst-none-s:6;
-  --inst-l-mixer:55;  --inst-l-legend:68;
+  --inst-l-mixer:62;  --inst-l-legend:72;
   --inst-l-white-min:62; --inst-l-white-max:84;
   --inst-l-black-min:20; --inst-l-black-max:42;
   --inst-l-note-min:60;  --inst-l-note-max:88;
   --inst-note-hue-spread:10;   /* articulations of one group drift by up to ±this many degrees */
   /* song blocks, assigned by block position */
-  /* dark enough for white text */
-  --block-1:#5A64FA; --block-2:#46780A; --block-3:#AA1482; --block-4:#005A64; --block-5:#DC281E;
-  --block-6:#821EB4; --block-7:#823C32; --block-8:#965ABE; --block-9:#2832E6; --block-10:#B45A64;
+  /* candy colors, carry white text */
+  --block-1:#3D7BFF; --block-2:#27A84A; --block-3:#EC3D94; --block-4:#0C9DB0; --block-5:#F4483F;
+  --block-6:#9D4BEB; --block-7:#EE7316; --block-8:#C44BD0; --block-9:#5E60EE; --block-10:#C98A00;
   /* value readouts: larger and bolder than their labels */
   --fs-value:11.5px;
   --fw-value:600;
