@@ -42,6 +42,7 @@
   --cyan-dim:#0b4060;
   --cyan-strong:#0c4a6e;
   --green:#72B01D;
+  --on-fill:#2E7D32;   /* fill of a switched-on button or a selected chip, white text */
   --red:#E74C3C;
   --red-soft:#f87171;
   --red-strong:#dc2626;
@@ -226,7 +227,7 @@ body.ne-hand-mode .ne-gen-only { display:none !important; }
   flex-shrink:0;
   display:flex;
   flex-direction:column;
-  gap:9px;
+  gap:4px;
   margin-bottom:8px;
   padding:10px 10px 10px 18px;
   transition:width .15s ease, padding .15s ease, border-color .15s ease;
@@ -857,7 +858,7 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
    or a Fill dial row above its instrument picker): same gap, no dividing line. */
 .ne-sidebar .ne-ctl-group.ne-ctl-nosep:not(:last-child) { padding-bottom:0; border-bottom:none; }
 /* Framed sections of the sidebar, like the cards of the Drum Engine */
-.ne-section { display:flex; flex-direction:column; gap:9px; padding:9px 10px 10px 18px; }
+.ne-section { display:flex; flex-direction:column; gap:4px; padding:8px 10px 8px 18px; }
 .ne-section > .ne-sidebar-heading { margin-bottom:1px; }
 /* The content of a card sits a little further in than its heading */
 .ne-section > :not(.ne-sidebar-heading), .ne-sidebar-top > :not(.ne-sidebar-heading) { margin-left:10px; }
@@ -1261,9 +1262,9 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-card-col { display:flex; flex-direction:column; align-items:stretch; gap:3px; }
 .de-card-col.flat { flex-direction:row; gap:6px; }
 .de-card-group { padding:0 4px 2px; font-size:var(--fs-sm); font-weight:600; letter-spacing:.03em; text-transform:uppercase; color:color-mix(in srgb, var(--acc) 35%, #fff); white-space:nowrap; }
-.de-card-item { flex:0 0 auto; display:flex; align-items:center; gap:10px; height:30px; padding:0 12px; background:transparent; border:1px solid transparent; border-radius:var(--r); color:var(--text); font:inherit; font-size:var(--fs-lg); text-align:left; white-space:nowrap; cursor:pointer; }
-.de-card-item:hover:not(.selected) { border-color:var(--border2); color:var(--text-bright); }
-.de-card-item.selected { border-color:var(--accent); background:var(--accent-dim); color:var(--text-bright); }
+.de-card-item { flex:0 0 auto; display:flex; align-items:center; gap:10px; height:30px; padding:0 12px; background:transparent; border:0; border-radius:var(--r); color:var(--text); font:inherit; font-size:var(--fs-lg); text-align:left; white-space:nowrap; cursor:pointer; }
+.de-card-item:hover:not(.selected) { background:rgba(255,255,255,.10); color:var(--text-bright); }
+.de-card-item.selected { background:var(--on-fill); color:#fff; }
 .de-card-swatch { width:14px; height:14px; border-radius:3px; flex:0 0 auto; }
 .de-md > .de-instance-cards { flex:1 1 auto; align-items:center; }
 .de-instance-cards > .de-instance-card:not(.de-card-selected) { display:none; }
@@ -1286,7 +1287,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-instance-card-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .de-instance-card-reset { flex-shrink:0; }
 
-.de-instance-card-reset .btn-refresh { padding:5px 10px; font-size:var(--fs-sm); }
+.de-instance-card-reset .btn-refresh { border:0; padding:5px 10px; font-size:var(--fs-sm);}
 /* In the card, the .de-kick-pad-vol child is center-aligned, overriding the
    flex-end alignment used by Kick's side-by-side layout. */
 .de-instance-card-vol { flex-shrink:0; display:flex; align-items:center; justify-content:center; }
@@ -1755,5 +1756,14 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .hotkeys-panel-close { width:18px; height:18px; line-height:15px; padding:0; border-radius:4px; border:1px solid var(--border2); background:var(--raised); color:var(--muted); font-size:var(--fs-lg); cursor:pointer; }
 .hotkeys-panel-close:hover { color:var(--white); border-color:var(--red); background:var(--red-a15); }
 
-#dePreviewAccent { align-self:center; white-space:nowrap; font-family:var(--font-ui); font-size:12px; letter-spacing:0; text-transform:none; border:1px solid var(--border); border-radius:4px; padding:4px 8px; }
-#dePreviewAccent.active { color:#E4FFC8; border-color:var(--green); }
+#noteAccentBtn { border:0; background:transparent; }
+#noteAccentBtn:hover { background:rgba(255,255,255,.10); }
+/* Audition switches next to the Accent amount: no frame; off = bare text, on = green fill. */
+#deStrongGroup { display:flex; flex-direction:column; align-items:flex-start; margin-top:10px; }
+#dePreviewAccent { align-self:center; }
+.tab-btn.de-preview-toggle { white-space:nowrap; font-family:var(--font-ui); font-size:12px; letter-spacing:0; text-transform:none; border:0; border-radius:4px; padding:4px 8px; }
+.tab-btn.de-preview-toggle:hover { background:rgba(255,255,255,.10); }
+.tab-btn.de-preview-toggle.active { color:#fff; background:var(--on-fill); }
+/* 909 engine only: instrument accent (switch, button of the selected notes, white centre of a strong note) */
+body:not(.engine-909) #deStrongGroup, body:not(.engine-909) #noteAccentCtrl { display:none; }
+body.engine-909 .ne-note-strong::after { content:''; position:absolute; inset:2px; background:#fff; border-radius:1px; pointer-events:none; }

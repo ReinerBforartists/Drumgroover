@@ -118,7 +118,7 @@ void DrumGroover::Prepare909Rim()
   for (auto& p : m909RimPools) for (auto& v : p.Voices()) v.Prepare();
 }
 
-// The accent of a 909 hit comes from the velocity alone (the MIDI path of the Nava firmware: velocity = DAC code), spread over the validated codes of the voice.
+// The accent of a 909 hit is the DAC code: step value by the velocity plus Total Accent, or the velocity itself for MIDI input (SetTotalAccent909).
 void DrumGroover::Trigger909(const dgg::InstrumentDef& inst, double velocity01, double gain)
 {
   const int i = static_cast<int>(&inst - dgg::kInstruments);
@@ -150,6 +150,7 @@ void DrumGroover::HandleMidiEvent(const IMidiMsg& msg)
 {
   if (msg.StatusMsg() == IMidiMsg::kNoteOn)
   {
+    SetTotalAccent909(0, false, true);   // 909: MIDI input writes the velocity as the DAC code, without Total Accent (Nava)
     TriggerGmNote(msg.NoteNumber(), msg.Velocity() / 127.0, msg.Velocity() >= 100);   // live MIDI has no Accent lane: a loud note is accented (Yocto manual: velocity >= 100)
     return;
   }
@@ -189,12 +190,21 @@ void DrumGroover::TriggerPreviewNote(const IMidiMsg& msg)
 {
   if (msg.Channel() == kCustomPreviewMidiChannel)   // custom instrument, note = registry index
   {
+    SetTotalAccent909(dgg::TotalAccSteps909(mAccentAmount.load(std::memory_order_relaxed)), mUiPreviewAccent.load(std::memory_order_relaxed));
     if (msg.NoteNumber() >= 0 && msg.NoteNumber() < dgg::kNumCustomInstruments && mActive.load(std::memory_order_relaxed) && !mUserMuted.load(std::memory_order_relaxed))
       TriggerCustom(msg.NoteNumber(), msg.Velocity() / 127.0, mCustomPreviewGain[msg.NoteNumber()].load(std::memory_order_relaxed), mUiPreviewAccent.load(std::memory_order_relaxed));
     return;
   }
   const bool accent = msg.Channel() == kUiPreviewMidiChannel ? mUiPreviewAccent.load(std::memory_order_relaxed) : msg.Velocity() >= 100;   // Drum Engine auditioning: accent by the switch
+  // Drum Engine auditioning: its Total Accent knob and switch. Note Editor auditioning: the value of the open block, not accented.
+  if (msg.Channel() == kUiPreviewMidiChannel) SetTotalAccent909(dgg::TotalAccSteps909(mAccentAmount.load(std::memory_order_relaxed)), accent);
+  else SetTotalAccent909(mUiPreviewTotalAcc.load(std::memory_order_relaxed), false);
   TriggerGmNote(msg.NoteNumber(), msg.Velocity() / 127.0, accent);
+}
+
+void DrumGroover::SetTotalAccent909(int steps, bool accented, bool dacDirect)
+{
+  dgg::NextTotalAccent909() = { accented ? dgg::TotalAccentAdd909(steps) : 0, dacDirect };
 }
 
 // The host reports its sample rate after construction (and again when it changes). The voices must follow it: the cache keys of
@@ -497,6 +507,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
       {
         const dgg::DueEvent& ev = mergedDueEvents[evIdx];
         dgg::NoiseStream909::SetTriggerSample(streamBlockStart + static_cast<uint64_t>(pos));
+        SetTotalAccent909(ev.totalAcc, ev.accent);
         auto trackIt = std::find_if(mTracks.begin(), mTracks.end(),
           [&](const dgg::Track& t) { return t.id == *ev.trackId; });
         if (trackIt != mTracks.end())

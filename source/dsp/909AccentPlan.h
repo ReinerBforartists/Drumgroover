@@ -47,6 +47,22 @@ inline int AccentCode909(double volts) { return std::clamp(static_cast<int>(std:
 // The models keep the open node behind a 1 Gohm source at this value; its remaining influence on the output is below -85 dB.
 constexpr double kPcmAccentInputVolts909 = 5.0;
 
+// Accent values of the Nava firmware. A sequencer step writes the DAC code of its instrument (normal 25, strong 50), plus 4 x totalAcc (0..13) on a step of the Total Accent row: at most 102.
+// MIDI input writes the velocity as the DAC code.
+constexpr int kNormalCode909 = 25, kStrongCode909 = 50, kTotalAccSteps909 = 13;
+constexpr double kStrongVelocity909 = 113.5 / 127.0;   // from this velocity on a note of the pattern is the strong step value
+inline int TotalAccSteps909(double amount01) { return static_cast<int>(std::lround(std::clamp(amount01, 0.0, 1.0) * kTotalAccSteps909)); }
+inline int TotalAccentAdd909(int steps) { return 4 * std::clamp(steps, 0, kTotalAccSteps909); }
+// How the next triggers get their code, set by the audio thread before it triggers.
+struct TotalAccent909 { int add = 0; bool dacDirect = false; };   // add: Total Accent on top of the step value; dacDirect: MIDI input, the velocity is the code
+inline TotalAccent909& NextTotalAccent909() { static thread_local TotalAccent909 t; return t; }   // per audio thread (several plugin instances)
+inline int HitCode909(double velocity01, const TotalAccent909& t)
+{
+  const double v = std::clamp(velocity01, 0.0, 1.0);
+  if (t.dacDirect) return static_cast<int>(std::lround(v * kMaxAccentCode909));
+  return (v >= kStrongVelocity909 ? kStrongCode909 : kNormalCode909) + t.add;
+}
+
 // Anchors whose models exist (accent 0.8, 1.6, 2.4, 3.2, 4.064 V as codes 25, 50, 75, 100, 127).
 constexpr int kAnchors909[] = {25, 50, 75, 100, 127};
 constexpr int kAnchorCount909 = 5;
@@ -89,8 +105,8 @@ inline AccentPlan909 PlanAccent909(Voice909 v, int code)
   return p;
 }
 
-// The model runs a bake has to perform for an accent code: 1 (exact anchor), 2 (blend of the neighbour anchors with weights summing to 1) or 0
-// when the accent is not validated. A bake must take its runs from here; there is no other way to obtain a blend weight.
+// The runs of the anchor models for an accent code: 1 (exact anchor), 2 (blend of the neighbour anchors with weights summing to 1) or 0
+// when the accent is not validated. There is no other way to obtain a blend weight.
 struct AccentRun909 { int anchorCode = 0; double weight = 0.0; };
 inline int AccentRuns909(Voice909 v, int code, AccentRun909 out[2])
 {
@@ -108,6 +124,14 @@ enum class NoisePath909 : int { Reference5us = 0, Fast20us = 1 };
 inline bool CircuitCovers909(Voice909 v, NoisePath909 n)
 {
   return n == NoisePath909::Reference5us && (v == Voice909::Bd || v == Voice909::Sd || v == Voice909::Lt || v == Voice909::Mt || v == Voice909::Ht || v == Voice909::Hc);
+}
+
+// The model runs a bake performs for an accent code: the circuit renders every DAC code itself (one run), the other voices and noise paths take the anchor runs.
+inline int BakeRuns909(Voice909 v, NoisePath909 n, int code, AccentRun909 out[2])
+{
+  if (!CircuitCovers909(v, n)) return AccentRuns909(v, code, out);
+  out[0] = { std::clamp(code, 0, kMaxAccentCode909), 1.0 };
+  return 1;
 }
 
 

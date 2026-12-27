@@ -1108,7 +1108,11 @@ void DrumGroover::HandleMidiNoteOn(const nlohmann::json& payload)
     mUiPreviewAccent.store(payload.value("accent", false), std::memory_order_relaxed);
     msg.MakeNoteOnMsg(note, velocity, 0, kUiPreviewMidiChannel);
   }
-  else msg.MakeNoteOnMsg(note, velocity, 0);
+  else
+  {
+    mUiPreviewTotalAcc.store(std::clamp(payload.value("ta", 0), 0, dgg::kTotalAccSteps909), std::memory_order_relaxed);
+    msg.MakeNoteOnMsg(note, velocity, 0);
+  }
   if (!GetBypassed()) mPreviewQueue.Push(msg);
   DGG_Log("HandleMidiNoteOn: note=" + std::to_string(note) + " velocity=" + std::to_string(velocity));
 }

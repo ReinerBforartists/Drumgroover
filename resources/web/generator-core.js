@@ -423,6 +423,13 @@ async function generateSequence(regenGenerated = true) {
 // differs from a normal hit.
 const ACCENT_MATCH_TOL = 0.02;   // beats: a note counts as being on a marker when it lies this close to it
 
+// Total Accent of the 909 engine (0..13 like the hardware), saved per block; a Break without its own value takes the one of its parent block.
+function neBlockTotalAccent(block) {
+  if (!block) return 0;
+  const parent = breakParentOf(block);
+  return block.totalAccent ?? (parent && parent.totalAccent) ?? 0;
+}
+
 // A test function for the accent markers of a block (null when it has none): is there a marker at this beat?
 function neAccentMatcher(block) {
   const list = block && block.data && block.data.accent;
@@ -449,10 +456,12 @@ function assembleFullPattern(p, g, rng) {
     if (!block) return;
     const src = block.data;
     const isAccent = neAccentMatcher(block);
+    const ta = neBlockTotalAccent(block);
     trackList.forEach(t => {
       (src[t.id]||[]).forEach(note => {
         const ev = { trackId: t.id, beatAbs: startBeat + note.beat, vel: note.vel };
         if (isAccent && isAccent(note.beat)) ev.accent = true;
+        if (ta > 0) ev.ta = ta;
         events.push(ev);
       });
     });

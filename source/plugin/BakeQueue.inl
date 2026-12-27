@@ -273,7 +273,7 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
     if (baker.CancelGeneration() != cancelGen) return;
     dgg::AccentRun909 runs[2];
     const std::string baseName = dgg::SetBaseName909(key);
-    if (dgg::AccentRuns909(key.voice, key.accentCode, runs) == 0)
+    if (dgg::BakeRuns909(key.voice, key.noise, key.accentCode, runs) == 0)
     {
       DGG_Log("Enqueue909Sets: " + baseName + " not validated, not baked");
       continue;
@@ -412,11 +412,12 @@ void Apply909KnobReference(const dgg::SetKey909& key)
 void Enqueue909Preview(const dgg::SetKey909& key)
 {
   dgg::AccentRun909 runs[2];
-  const int nRuns = dgg::AccentRuns909(key.voice, key.accentCode, runs);
+  const int nRuns = dgg::BakeRuns909(key.voice, key.noise, key.accentCode, runs);
   if (nRuns == 0) return;
   // A voice with its reference hits ready needs no preview render: the sample composed from them is the sound of this pot state. The render below serves a voice
   // whose library is not ready.
-  if (key.noise == dgg::NoisePath909::Reference5us && dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz)) { Apply909KnobReference(key); return; }
+  dgg::AccentRun909 anchorRuns[2];   // the reference hits cover the accent codes their anchor blend is validated for
+  if (key.noise == dgg::NoisePath909::Reference5us && dgg::AccentRuns909(key.voice, key.accentCode, anchorRuns) > 0 && dgg::KnobReference909::Instance().Bank(key.voice, key.sampleRateHz)) { Apply909KnobReference(key); return; }
   const int v = static_cast<int>(key.voice);
   {
     std::lock_guard<std::mutex> lock(gPreview909Mutex);

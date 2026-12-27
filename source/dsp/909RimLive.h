@@ -22,9 +22,7 @@ class RimLiveVoice909 : public DrumVoice
 {
 public:
   using Host = rmfast::FullLevelHost<RmFullLevels>;
-  // Accent from the velocity alone (the MIDI path of the Nava firmware: velocity = DAC code), spread over the codes 25 (0.8 V) .. 127 (4.064 V), the range the model is validated for.
-  static constexpr int kMinAccentCode = 25;
-  static int AccentCodeForVelocity(double velocity01) { return std::clamp(static_cast<int>(std::lround(kMinAccentCode + std::clamp(velocity01, 0.0, 1.0) * (kMaxAccentCode909 - kMinAccentCode))), kMinAccentCode, kMaxAccentCode909); }
+  static constexpr int kMinAccentCode = 25;   // lowest code the model is validated for (a lower MIDI velocity plays this one)
 
   RimLiveVoice909() = default;
   RimLiveVoice909(const RimLiveVoice909&) = delete;
@@ -48,7 +46,7 @@ public:
   {
     Host* h = HostIfReady();
     if (!h) { ++mMisses; return; }
-    h->SetAccent(AccentVolts909(AccentCodeForVelocity(velocity01)));
+    h->SetAccent(AccentVolts909(std::max(HitCode909(velocity01, NextTotalAccent909()), kMinAccentCode)));
     ApplyLevel(h);
     h->Trigger();
   }

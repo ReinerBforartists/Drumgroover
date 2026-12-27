@@ -476,7 +476,29 @@ function neShadeGridNote(trackId, note) {
   const track = trackList.find(t => t.id === trackId);
   if (!els || !track) return;
   const bg = fadedColor(track.color, note.vel / 127);
-  els.forEach(el => { if (!el.classList.contains('ne-note-locked')) el.style.background = bg; });
+  els.forEach(el => { el.classList.toggle('ne-note-strong', neIsStrong(note.vel)); if (!el.classList.contains('ne-note-locked')) el.style.background = bg; });
+}
+
+// Instrument accent (909): two velocities of a note. A note at or above NE_STRONG_MIN is shown as strong (class ne-note-strong).
+const NE_STRONG_VEL = 127, NE_NORMAL_VEL = 100, NE_STRONG_MIN = 114;
+function neIsStrong(vel) { return vel >= NE_STRONG_MIN; }
+
+// Makes the selected notes strong, or normal again if all of them are strong already (909 engine only).
+function neToggleNoteAccent() {
+  if (deEngineMode !== '909') return;
+  const block = findBlock(activeBlockId);
+  if (!block) return;
+  const items = neResolveSelection(block);
+  if (!items.length) { const st = document.getElementById('statusText'); if (st) st.textContent = 'Select a note first to accent it'; return; }
+  const vel = items.every(it => neIsStrong(it.note.vel)) ? NE_NORMAL_VEL : NE_STRONG_VEL;
+  neUndoable('Note accent', () => {
+    const byTrack = new Map();
+    items.forEach(it => { it.note.vel = vel; (byTrack.get(it.trackId) || byTrack.set(it.trackId, []).get(it.trackId)).push(it.note); });
+    byTrack.forEach((notes, trackId) => markTrackManuallyEdited(block, trackId, notes));
+    block.generated = false;
+    rebuildFullFromEditedBlocks();
+    renderNoteEditor();
+  });
 }
 
 // Accent amount of the Drum Engine (0..1, mirrored from the host): 0 = the Accent lane has no audible effect.

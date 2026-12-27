@@ -84,7 +84,7 @@ inline BakeResult909 BakeVariant909(const SetKey909& key, int variantIndex, Mode
 {
   out.clear();
   AccentRun909 runs[2];
-  const int n = AccentRuns909(key.voice, key.accentCode, runs);
+  const int n = BakeRuns909(key.voice, key.noise, key.accentCode, runs);
   if (n == 0) return BakeResult909::AccentNotValidated;
   std::vector<float> y[2];
   for (int i = 0; i < n; ++i)
@@ -103,7 +103,7 @@ public:
   bool Add(const SetKey909& key, int variantIndex)
   {
     AccentRun909 acc[2];
-    const int n = AccentRuns909(key.voice, key.accentCode, acc);
+    const int n = BakeRuns909(key.voice, key.noise, key.accentCode, acc);
     if (n == 0) return false;
     outputs_.emplace_back();
     Output& o = outputs_.back();

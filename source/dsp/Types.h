@@ -147,6 +147,7 @@ struct PatternEvent {
   double      beatAbs;
   int         vel;
   bool        accent = false;   // the Accent lane has a marker at this position (it applies to every instrument there)
+  int         totalAcc = 0;     // 909 Total Accent of the block of this event, 0..13
 };
 
 // A complete pattern (song or block) as a flat list of events and total duration.

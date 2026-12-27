@@ -112,14 +112,21 @@ function dePreviewAccentOn() {
   return !!(el && el.classList.contains('active'));
 }
 
+// 909 engine: the instrument accent of an audition is its velocity (switch "Accent": strong note, else normal note).
+function dePreviewVelocity() {
+  if (deEngineMode !== '909') return {};
+  const el = document.getElementById('dePreviewStrong');
+  return { velocity: el && el.classList.contains('active') ? NE_STRONG_VEL : NE_NORMAL_VEL };
+}
+
 function deSendMidi(type, note) {
   if (typeof hostBridge === 'undefined' || !hostBridge.send) return;
   // A custom instrument is previewed by its registry index (no track needed): the host plays it on its own MIDI preview channel.
   if (note !== null && typeof note === 'object') {
-    if (type === 'midiNoteOn') hostBridge.send('customPreview', { index: note.custom, accent: dePreviewAccentOn() });
+    if (type === 'midiNoteOn') hostBridge.send('customPreview', { index: note.custom, accent: dePreviewAccentOn(), ...dePreviewVelocity() });
     return;
   }
-  if (type === 'midiNoteOn') hostBridge.send(type, { note, accent: dePreviewAccentOn() });
+  if (type === 'midiNoteOn') hostBridge.send(type, { note, accent: dePreviewAccentOn(), ...dePreviewVelocity() });
   else hostBridge.send(type, { note });
 }
 
@@ -302,7 +309,7 @@ function deSendVoiceParam(family, param, value, index) {
 // EnqueueVariantBake).
 function deSendVoiceParamCommit(family, param, value, index) {
   if (typeof hostBridge === 'undefined' || !hostBridge.send) return;
-  const payload = { family, param, value, accent: dePreviewAccentOn() };   // the host bakes the normal set and, with Preview accent on, the accented set as well
+  const payload = { family, param, value, accent: dePreviewAccentOn() };   // the host bakes the normal set and, with the Accent switch on, the accented set as well
   if (index !== undefined) payload.index = index;
   hostBridge.send('commitVoiceParam', payload);
 }
@@ -2116,6 +2123,21 @@ function deApplyCacheMenuVisibility() {
 function deApplyAccentAvailability() {
   const cluster = document.getElementById('deAccentCluster');
   if (cluster) cluster.style.display = deEngineMode === 'lofi' ? 'none' : '';
+  // 909: the amount is the Total Accent, the instrument accent is a property of the note (body class: see style.css).
+  const is909 = deEngineMode === '909';
+  document.body.classList.toggle('engine-909', is909);
+  const title = document.getElementById('deAccentTitle');
+  if (title) title.textContent = is909 ? 'Total Accent' : 'Accent';
+  const preview = document.getElementById('dePreviewAccent');
+  if (preview) preview.textContent = is909 ? 'Total Accent' : 'Accent';
+  deShowAccentAmount();
+  const amount = document.getElementById('deAccentAmount')?.closest('.ctrl');
+  if (amount) {
+    amount.dataset.tooltip808 = amount.dataset.tooltip808 || amount.dataset.tooltip;
+    amount.dataset.tooltip = is909
+      ? 'Total Accent (audition)\nThe Total Accent you hear when auditioning in this tab, 0 to 13 like the hardware encoder. Patterns use the value of each block, set at the left of the accent row in the Note Editor. Hi-hats and cymbals do not respond, as in the hardware.'
+      : amount.dataset.tooltip808;
+  }
   if (typeof neRefreshAccentReadout === 'function') neRefreshAccentReadout();
 }
 
@@ -2481,23 +2503,27 @@ window.initDrumEngineTab = initDrumEngineTab;
 // Accent amount (Drum Engine slider, mirrored in the Note Editor's Accent lane): how far an unaccented hit sits below an accented one,
 // 0 = no difference. Wired at load and not with the tab, because the Note Editor's box and the host's state push need it before the Drum
 // Engine tab was ever opened.
+// The amount next to the knob: 909 in the hardware's Total Accent steps 0..13, otherwise percent.
+function deShowAccentAmount() {
+  const val = document.getElementById('deAccentAmountVal');
+  if (val) val.textContent = deEngineMode === '909' ? String(Math.round(dggAccentAmount * 13)) : Math.round(dggAccentAmount * 100) + '%';
+}
+
 (function initAccentAmount() {
   const slider = document.getElementById('deAccentAmount');
-  const val = document.getElementById('deAccentAmountVal');
   if (!slider) return;
-  const previewBtn = document.getElementById('dePreviewAccent');
-  if (previewBtn) previewBtn.addEventListener('click', () => {
-    const on = !previewBtn.classList.contains('active');
-    previewBtn.classList.toggle('active', on);
-    previewBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-  });
+  document.querySelectorAll('.de-preview-toggle').forEach((btn) => btn.addEventListener('click', () => {
+    const on = !btn.classList.contains('active');
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }));
   wireKnob(slider);
   const ctrl = slider.closest('.ctrl');
   if (ctrl) ctrl.dataset.def = '0';
   slider.addEventListener('input', () => {
     const pct = Number(slider.value);
-    if (val) val.textContent = pct + '%';
     dggAccentAmount = pct / 100;
+    deShowAccentAmount();
     neRefreshAccentReadout();
     if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('setAccentAmount', { value: pct / 100 });
   });
@@ -2506,8 +2532,8 @@ window.initDrumEngineTab = initDrumEngineTab;
       if (!payload || typeof payload.value !== 'number') return;
       const pct = Math.round(payload.value * 100);
       slider.value = String(pct);
-      if (val) val.textContent = pct + '%';
       dggAccentAmount = payload.value;
+      deShowAccentAmount();
       neRefreshAccentReadout();
       if (typeof deUndoRebase === 'function') deUndoRebase();
     });

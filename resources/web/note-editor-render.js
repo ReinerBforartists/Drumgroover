@@ -722,7 +722,7 @@ function neRenderGroupHeader(t, ctx, refs) {
         const dot = document.createElement('div');
         const selKey = gt.id+'|'+note.beat;
         const noteLocked = breakLocked && note.beat < grooveBeats;
-        dot.className = 'ne-note ne-note-summary' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '');
+        dot.className = 'ne-note ne-note-summary' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '') + (neIsStrong(note.vel) ? ' ne-note-strong' : '');
         dot.dataset.selKey = selKey;
         dot.dataset.tooltip = '';
         dot.style.left = (NE_LEFT_PAD + note.beat*pxPerBeat)+'px';
@@ -1115,7 +1115,7 @@ function neRenderTrackLeafRow(t, ctx, refs) {
     const dia = document.createElement('div');
     const selKey = t.id+'|'+note.beat;
     const noteLocked = breakLocked && note.beat < grooveBeats;
-    dia.className = 'ne-note' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '');
+    dia.className = 'ne-note' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '') + (neIsStrong(note.vel) ? ' ne-note-strong' : '');
     dia.dataset.selKey = selKey;
     dia.dataset.tooltip = '';
     dia.style.left = (NE_LEFT_PAD + note.beat*pxPerBeat)+'px';
@@ -1309,16 +1309,39 @@ function neBuildVelGrayCanvas(items, pxPerBeat, velLane) {
   return canvas;
 }
 
-// Updates the lane's amount readout when the Drum Engine's Accent amount changes (no re-render needed).
+// The amount the lane's box shows: 909 the Total Accent of the block (0..13), otherwise the global Accent amount (percent).
+function neLaneAmount(block) { return deEngineMode === '909' ? neBlockTotalAccent(block) : Math.round(dggAccentAmount * 100); }
+
+function neSetAmountRange(input) {
+  const is909 = deEngineMode === '909';
+  input.max = is909 ? '13' : '100';
+  input.step = is909 ? '1' : '5';
+  const unit = input.parentNode.querySelector('.ne-accent-pct');
+  if (unit) unit.style.display = is909 ? 'none' : '';
+}
+
+// Updates the lane's amount readout when the Drum Engine's Accent amount or the engine changes (no re-render needed).
 function neRefreshAccentReadout() {
   const wrap = document.querySelector('.ne-accent-wrap');
   if (!wrap) return;
-  wrap.classList.toggle('ne-accent-off', !(dggAccentAmount > 0));
+  const amount = neLaneAmount(findBlock(activeBlockId));
+  wrap.classList.toggle('ne-accent-off', !(amount > 0));
   const noAccent = deEngineMode === 'lofi';   // the Lo-Fi engine has no accent: lane greyed out and inert
   wrap.classList.toggle('ne-accent-disabled', noAccent);
+  const title = wrap.querySelector('.ne-accent-title');
+  if (title) title.textContent = deEngineMode === '909' ? 'Total Acc' : 'Accent';
+  const labels = wrap.querySelector('.ne-accent-labels');
+  if (labels) labels.dataset.tooltip = neAccentLaneTip();
   const t = wrap.querySelector('.ne-accent-amount');
   if (t) t.disabled = noAccent;
-  if (t && document.activeElement !== t) t.value = String(Math.round(dggAccentAmount * 100));
+  if (t && document.activeElement !== t) t.value = String(amount);
+  if (t) neSetAmountRange(t);
+}
+
+function neAccentLaneTip() {
+  return deEngineMode === '909'
+    ? 'Total Accent\nMarks positions where every drum gets the Total Accent on top of its note (hi-hats and cymbals do not respond). Its amount is the box here, 0 to 13 like the hardware encoder, and belongs to this block (0 = no effect). The accent of a single note is separate: select it and press A.'
+    : 'Accent\nMarks positions where every instrument plays accented, like the accent row of the 808 sequencer. How much an accent differs from a normal hit is set by "Accent" in the Drum Engine tab; the box here sets the same amount (0% = accents have no effect).';
 }
 
 // Accent lane: one row of markers above the velocity lane, like the ACCENT row of the 808 sequencer. A marker at a position makes every
@@ -1327,12 +1350,13 @@ function neRefreshAccentReadout() {
 function neBuildAccentLane(ctx) {
   const { block, g, totalBeats, pxPerBeat, totalW, blockBeats } = ctx;
   const wrap = document.createElement('div');
-  wrap.className = 'ne-accent-wrap' + (dggAccentAmount > 0 ? '' : ' ne-accent-off') + (deEngineMode === 'lofi' ? ' ne-accent-disabled' : '');
+  wrap.className = 'ne-accent-wrap' + (neLaneAmount(block) > 0 ? '' : ' ne-accent-off') + (deEngineMode === 'lofi' ? ' ne-accent-disabled' : '');
   const labels = document.createElement('div');
   labels.className = 'ne-accent-labels';
-  const amountPct = Math.round(dggAccentAmount * 100);
-  labels.innerHTML = '<span class="ne-accent-title">Accent</span><span class="ne-accent-amount-wrap"><input type="number" class="ne-accent-amount" min="0" max="100" step="5" value="' + amountPct + '"><span class="ne-accent-pct">%</span></span>';
-  labels.dataset.tooltip = 'Accent\nMarks positions where every instrument plays accented, like the accent row of the 808 sequencer. How much an accent differs from a normal hit is set by "Accent" in the Drum Engine tab; the box here sets the same amount (0% = accents have no effect).';
+  const amountPct = neLaneAmount(block);
+  labels.innerHTML = '<span class="ne-accent-title">' + (deEngineMode === '909' ? 'Total Acc' : 'Accent') + '</span><span class="ne-accent-amount-wrap"><input type="number" class="ne-accent-amount" min="0" value="' + amountPct + '"><span class="ne-accent-pct">%</span></span>';
+  labels.dataset.tooltip = neAccentLaneTip();
+  neSetAmountRange(labels.querySelector('.ne-accent-amount'));
   const lane = document.createElement('div');
   lane.className = 'ne-accent-lane';
   const inner = document.createElement('div');
@@ -1353,15 +1377,22 @@ function neBuildAccentLane(ctx) {
   lane.appendChild(inner);
   wrap.appendChild(labels); wrap.appendChild(lane);
 
-  // The amount box: the same setting as Accent -> Amount in the Drum Engine tab.
+  // The amount box: 909 the Total Accent of this block, otherwise the same setting as Accent -> Amount in the Drum Engine tab.
   const amountInput = labels.querySelector('.ne-accent-amount');
   const commitAmount = () => {
-    const before = Math.round(dggAccentAmount * 100);
+    const before = neLaneAmount(block);
     let v = parseInt(amountInput.value, 10);
     if (isNaN(v)) { amountInput.value = String(before); return; }
-    v = Math.max(0, Math.min(100, v));
+    v = Math.max(0, Math.min(Number(amountInput.max), v));
     amountInput.value = String(v);
     if (v === before) return;
+    if (deEngineMode === '909') {
+      const own = block.totalAccent;
+      const set = (value) => { if (value === undefined) delete block.totalAccent; else block.totalAccent = value; rebuildFullFromEditedBlocks(); renderNoteEditor(); };
+      set(v);
+      pushUndo('Total Accent', () => set(own), () => set(v));
+      return;
+    }
     dggSetAccentPercent(v);
     if (typeof deUndoRebase === 'function') deUndoRebase();
     pushUndo('Accent amount',

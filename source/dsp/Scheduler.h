@@ -33,6 +33,7 @@ struct DueEvent {
   int         vel;
   int         sampleOffset; // offset within this block (0..nFrames-1)
   bool        accent = false;
+  int         totalAcc = 0;      // see PatternEvent
 };
 
 // The beat range of one block, walked in segments that end at the loop boundaries; both schedulers use it.

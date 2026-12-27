@@ -110,7 +110,7 @@ function triggerInstrument(ctx, track, t, vel) {
   if (typeof hostBridge !== 'undefined' && hostBridge.isEmbedded) {
     const note = track.customInstrument ? track.gm : dggGmNoteOfTrackId(track.id);
     if (note != null) {
-      hostBridge.send('midiNoteOn', { note, velocity: Math.max(1, Math.min(127, Math.round(vel))) });
+      hostBridge.send('midiNoteOn', { note, velocity: Math.max(1, Math.min(127, Math.round(vel))), ta: neBlockTotalAccent(findBlock(activeBlockId)) });
       return;
     }
     // Unmapped id — fall through to the local synth as a safety net.
@@ -200,7 +200,7 @@ function buildFullPatternPayload(getEvents, totalBeats) {
   const events = getEvents();
   return {
     totalBeats,
-    events: events.map(e => (e.accent ? { trackId: e.trackId, beatAbs: e.beatAbs, vel: e.vel, accent: true } : { trackId: e.trackId, beatAbs: e.beatAbs, vel: e.vel }))
+    events: events.map(e => ({ trackId: e.trackId, beatAbs: e.beatAbs, vel: e.vel, ...(e.accent ? { accent: true } : {}), ...(e.ta ? { ta: e.ta } : {}) }))
   };
 }
 
@@ -413,11 +413,13 @@ function playActiveBlock() {
     const b = findBlock(activeBlockId) || block;
     const evts = [];
     const isAccent = neAccentMatcher(b);
+    const ta = neBlockTotalAccent(b);
     trackList.forEach(t => {
       if (!isTrackAudible(t.id)) return;   // the Note Editor's Mute/Solo
       (b.data[t.id]||[]).forEach(note => {
         const ev = { trackId:t.id, beatAbs:note.beat, vel:note.vel };
         if (isAccent && isAccent(note.beat)) ev.accent = true;
+        if (ta > 0) ev.ta = ta;
         evts.push(ev);
       });
     });

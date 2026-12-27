@@ -40,26 +40,8 @@ public:
 // Voltage of the circuit output to sample value: the working scale of the project is reference dBFS = deck dBV.
 constexpr double kVoltToSample909 = 1.0;
 
-// Accent codes of a voice whose accent is validated (AccentRuns909 gives runs), ascending; returns how many.
-inline int ValidCodes909(Voice909 v, int out[kMaxAccentCode909 + 1])
-{
-  int n = 0; AccentRun909 r[2];
-  for (int c = 0; c <= kMaxAccentCode909; ++c) if (AccentRuns909(v, c, r) > 0) out[n++] = c;
-  return n;
-}
-
-// The accent codes a voice plays are spread over its validated codes, not over 0..127: the velocity range 0..1 covers exactly the supported
-// accent range (the quietest hit is the lowest validated code, the loudest code 127) and the level rises steadily with the velocity, without a
-// jump into a range that has no model. The velocity is quantised to kVelocityLevels909 levels, so a voice uses at most that many sets.
-// The PCM voices do not depend on the code (kPcmAccentInputVolts909): every velocity plays the one set at code 127.
-constexpr int kVelocityLevels909 = 8;
-inline int CodeForVelocity909(Voice909 v, double velocity01)
-{
-  if (IsPcmVoice909(v)) return kMaxAccentCode909;
-  int codes[kMaxAccentCode909 + 1]; const int n = ValidCodes909(v, codes);
-  const int level = static_cast<int>(std::lround(std::clamp(velocity01, 0.0, 1.0) * (kVelocityLevels909 - 1)));
-  return codes[static_cast<int>(std::lround(static_cast<double>(level) * (n - 1) / (kVelocityLevels909 - 1)))];
-}
+// The DAC code a hit of a voice plays (HitCode909). The PCM voices do not depend on the code (kPcmAccentInputVolts909): every hit plays the one set at code 127.
+inline int CodeForVelocity909(Voice909 v, double velocity01, const TotalAccent909& t = {}) { return IsPcmVoice909(v) ? kMaxAccentCode909 : HitCode909(velocity01, t); }
 
 // Sets that a hit found missing: written by the audio thread, read by the cache drain (one producer, one consumer, no locks).
 class MissQueue909
@@ -237,7 +219,7 @@ public:
     std::vector<float> carry; if (mBankSrc && mPos < mLiveBuf.size()) carry.assign(mLiveBuf.begin() + static_cast<std::ptrdiff_t>(mPos), mLiveBuf.end());   // samples this voice had computed but not played: a retrigger of the same voice keeps them
     EndHit(); mAge = 0; mFadeIn = false; mFadeOutFrom = -1; mGrabFrom = -1;
     SetKey909 k; k.voice = mVoice; k.params = Params(); k.noise = mNoise; k.sampleRateHz = static_cast<int>(std::lround(mSampleRate));
-    k.accentCode = CodeForVelocity909(mVoice, velocity01);
+    k.accentCode = CodeForVelocity909(mVoice, velocity01, NextTotalAccent909());
     { LastHit909& lh = LastHitOf909(mVoice); lh.accentCode.store(k.accentCode, std::memory_order_relaxed); lh.noise.store(static_cast<int>(k.noise), std::memory_order_relaxed); lh.sampleRateHz.store(k.sampleRateHz, std::memory_order_relaxed); }
     if (IsPcmVoice909(mVoice))   // hi-hats, crash, ride: computed live by a source of the bank, no cache (falls back to the cache path while the bank is not ready or all its sources are busy)
     {

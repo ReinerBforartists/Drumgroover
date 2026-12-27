@@ -202,7 +202,8 @@ dgg::FullPattern FullPatternFromJson(const nlohmann::json& j)
   if (j.contains("events"))
   {
     for (auto& e : j["events"])
-      fp.events.push_back({ e.value("trackId", ""), e.value("beatAbs", 0.0), e.value("vel", 100), e.value("accent", false) });
+      fp.events.push_back({ e.value("trackId", ""), e.value("beatAbs", 0.0), e.value("vel", 100), e.value("accent", false),
+        std::clamp(e.value("ta", 0), 0, dgg::kTotalAccSteps909) });
   }
   return fp;
 }

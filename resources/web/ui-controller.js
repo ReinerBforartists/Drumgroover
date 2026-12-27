@@ -978,7 +978,8 @@ function createEmptyOrDuplicateBlock(duplicate) {
   const g = readGrid();
   const data = {};
   trackList.forEach(t => { data[t.id] = src ? (src.data[t.id]||[]).map(s=>({...s})) : []; });
-  blocksList.push({ id, name, generated:false, numerator:g.numerator, length: src ? (src.length||1) : 1, turnaroundInterval: src ? (src.turnaroundInterval||0) : 0, velocityBuild: src ? (src.velocityBuild||0) : 0, data });
+  if (src && src.data.accent) data.accent = src.data.accent.map(s=>({...s}));
+  blocksList.push({ id, name, generated:false, numerator:g.numerator, length: src ? (src.length||1) : 1, turnaroundInterval: src ? (src.turnaroundInterval||0) : 0, velocityBuild: src ? (src.velocityBuild||0) : 0, totalAccent: src ? neBlockTotalAccent(src) : 0, data });
   activeBlockId = id;
   renderBlockTabs(); renderNoteEditor();
 }
@@ -1260,6 +1261,8 @@ function updateGroupLockUI() {
   });
   const nudgeCtrl = document.getElementById('nudgeCtrl');
   if (nudgeCtrl) nudgeCtrl.classList.toggle('knob-disabled', noSelection);
+  const accentCtrl = document.getElementById('noteAccentCtrl');
+  if (accentCtrl) accentCtrl.classList.toggle('knob-disabled', noSelection);
 }
 
 // Sets the Custom cluster's slider values from the focused custom track's per-block
@@ -2673,6 +2676,10 @@ document.addEventListener('keydown', e => {
       toggleNeSidebar();
     }
   }
+  if (e.code === 'KeyA' && !e.ctrlKey && !e.metaKey && !e.altKey && !inField && document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active')) {
+    e.preventDefault();
+    neToggleNoteAccent();
+  }
   if (e.key === 'f' && !inField) {
     const timelineActive = document.querySelector('.tab-panel[data-tab-panel="timeline"]')?.classList.contains('active');
     const noteEditorActiveForFit = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
@@ -2913,6 +2920,7 @@ function updateNudgeDisplay() {
   if (val) val.textContent = (neNudgeSteps > 0 ? '+' : '') + neNudgeSteps;
 }
 function wireNudgeButtons() {
+  document.getElementById('noteAccentBtn')?.addEventListener('click', neToggleNoteAccent);
   const back = document.getElementById('nudgeBackBtn');
   const fwd = document.getElementById('nudgeFwdBtn');
   if (!back || !fwd) return;
