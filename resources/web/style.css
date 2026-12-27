@@ -55,7 +55,7 @@
   --accent-dim:var(--cyan-dim);
   --accent-strong:var(--cyan-strong);
   --value:#FFD756;                 /* numeric readouts and value markers (fader line, slider thumb) */
-  --info:#3498DB;
+  --info:#4AA6E6;
   --select:var(--amber);           /* editor highlights: selected notes, loop / range markers, focused row, solo */
   --title:#5cc8ff;                 /* panel titles (sidebar sections, FX panels, hotkeys): colored so they set the blocks apart */
   --label:var(--amber);            /* category labels and channel names (CIRCUIT, OUTPUT, mixer strip names, hotkey names) */
@@ -95,24 +95,24 @@
   --white-a15:rgba(255,255,255,.15);
   --progress-fill:#66aacc;
   /* instrument families: hue, saturation (%) and lightness per use — see DGInstrument in tokens.js */
-  --inst-kick-h:4;          --inst-kick-s:70;
-  --inst-snare-h:24;        --inst-snare-s:85;
-  --inst-hihat-closed-h:52; --inst-hihat-closed-s:85;
-  --inst-hihat-open-h:52;   --inst-hihat-open-s:32;
-  --inst-tom-h:130;         --inst-tom-s:45;
-  --inst-cymbal-h:205;      --inst-cymbal-s:62;
-  --inst-ride-h:275;        --inst-ride-s:48;
-  --inst-custom-h:330;      --inst-custom-s:70;
+  --inst-kick-h:1;          --inst-kick-s:83;
+  --inst-snare-h:24;        --inst-snare-s:86;
+  --inst-hihat-closed-h:58; --inst-hihat-closed-s:56;
+  --inst-hihat-open-h:60;   --inst-hihat-open-s:95;
+  --inst-tom-h:160;         --inst-tom-s:88;
+  --inst-cymbal-h:204;      --inst-cymbal-s:94;
+  --inst-ride-h:284;        --inst-ride-s:95;
+  --inst-custom-h:330;      --inst-custom-s:20;
   --inst-none-h:220;        --inst-none-s:6;
   --inst-l-mixer:55;  --inst-l-legend:68;
-  --inst-l-white-min:55; --inst-l-white-max:84;
+  --inst-l-white-min:62; --inst-l-white-max:84;
   --inst-l-black-min:20; --inst-l-black-max:42;
   --inst-l-note-min:60;  --inst-l-note-max:88;
   --inst-note-hue-spread:10;   /* articulations of one group drift by up to ±this many degrees */
   /* song blocks, assigned by block position */
   /* dark enough for white text */
-  --block-1:#1F6EA7; --block-2:#7C5F00; --block-3:#A8336E; --block-4:#437A0F; --block-5:#A44908;
-  --block-6:#813E9E; --block-7:#BA372A; --block-8:#0E7480; --block-9:#56691A; --block-10:#5B55B8;
+  --block-1:#5A64FA; --block-2:#46780A; --block-3:#AA1482; --block-4:#005A64; --block-5:#DC281E;
+  --block-6:#821EB4; --block-7:#823C32; --block-8:#965ABE; --block-9:#2832E6; --block-10:#B45A64;
   /* value readouts: larger and bolder than their labels */
   --fs-value:11.5px;
   --fw-value:600;
@@ -180,10 +180,10 @@ body { overflow:hidden; }
 .btn:active:not(:disabled) { background:rgba(255,255,255,.18); }
 .btn:disabled { opacity:.35; cursor:default; }
 .btn.primary { padding:5px 14px; min-width:0; justify-content:center; }
-/* Play is an on/off button: green key with a status LED, lit while the preview plays. */
-#playBtn { border-color:#72B01D; color:#C1E4B2; background:#243818; min-width:92px; height:30px; align-self:center; padding:0 14px; gap:8px; font-size:12.5px; }
+/* Play is an on/off button: flat like the other keys, with a status LED that is lit while the preview plays. */
+#playBtn { min-width:92px; height:30px; align-self:center; padding:0 14px; gap:8px; font-size:12.5px; }
 #playBtn:hover:not(:disabled) { background:rgba(255,255,255,.10); color:#fff; }
-#playBtn:disabled { opacity:1; color:#D3D4D7; border-color:var(--border); background:var(--panel); }
+#playBtn:disabled { opacity:1; color:#D3D4D7; background:transparent; }
 #playBtn .led { width:8px; height:8px; border-radius:50%; background:#6A707C; flex:none; }
 #playBtn.on .led { background:#9BE15D; box-shadow:0 0 8px #9BE15D; }
 /* Auto All (Mixer tab only) is not a transport control: set it apart with a gap and a divider. */
@@ -567,7 +567,7 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 .add-block-menu-item:hover { background:var(--cyan-a12); }
 .pattern-mode-item { justify-content:flex-start; white-space:pre; }
 .pattern-mode-item.active { color:var(--accent); font-weight:700; }
-.menu-hotkey { color:var(--border2); font-size:var(--fs-md); flex-shrink:0; }
+.menu-hotkey { color:var(--text-dim); font-size:var(--fs-md); flex-shrink:0; }
 .add-block-menu-sep { height:1px; background:var(--border2); margin:4px 2px; }
 /* Submenu flyout. It is a DOM descendant of its parent row, so moving the pointer into it does not trigger the toolbar
    menu's mouseleave close timer (registerToolbarMenu in ui-controller.js). */
@@ -942,7 +942,7 @@ select.ne-len-input { height:22px; padding:0 4px; } /* "Turnaround Every" reuses
 }
 .ne-row-label:hover { color:var(--text-bright); }
 .ne-row-label.focused { color:var(--select); background:var(--amber-a06); }
-.ne-row-label.muted { color:var(--red); text-decoration:line-through; opacity:.6; }
+.ne-row-label.muted { color:var(--red-soft); text-decoration:line-through; opacity:.85; }
 .ne-row-label.soloed { color:var(--green); }
 .ne-row-label.solo-silenced { opacity:.45; }
 .ne-row-label.custom { color:var(--text-bright); justify-content:flex-start; }
@@ -991,7 +991,7 @@ select.ne-len-input { height:22px; padding:0 4px; } /* "Turnaround Every" reuses
 }
 .ne-mute-btn:hover { color:var(--text-bright); border-color:var(--text-bright); }
 .ne-solo-btn:hover { color:var(--green); border-color:var(--green); }
-.ne-delete-btn:hover { color:var(--red); border-color:var(--red); }
+.ne-delete-btn:hover { color:var(--red-soft); border-color:var(--red); }
 .ne-row-label.soloed .ne-solo-btn { color:var(--green); border-color:var(--green); background:var(--green-a12); }
 .ne-preview-btn { line-height:1; }
 .ne-preview-btn:hover { color:var(--accent); border-color:var(--accent); }
@@ -1337,7 +1337,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
   align-items:flex-end;
   justify-content:center;
   padding-bottom:4px;
-  font-size:9.5px;
+  font-size:var(--fs-2xs);
   letter-spacing:.02em;
   color:var(--bg);
   text-align:center;
@@ -1347,7 +1347,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 }
 .de-key:hover { filter:brightness(1.15); }
 .de-key.active { filter:brightness(1.4); }
-.de-key-white { height:110px; background:var(--key-white); z-index:1; }
+.de-key-white { height:110px; background:var(--key-white); z-index:1; writing-mode:sideways-lr; white-space:nowrap; justify-content:flex-start; align-items:center; }
 .de-key-black { height:66px; background:var(--key-black); color:var(--text); z-index:2; }
 /* Family/articulation colors are set per key inline by drum-engine-tab.js
    (deArticulationColor/deFamilyLegendColor): the family sets hue + saturation,
@@ -1464,6 +1464,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .strip:not(.is-bus) .strip-fx { padding-bottom:6px; }
 
 .fx-slot-select {
+  border:0;
   flex:1;
   min-width:0;
   font-size:var(--fs-xs);
@@ -1481,7 +1482,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .fx-slot-top { display:flex; align-items:center; gap:3px; }
 
-.fx-settings-btn { flex:0 0 auto; width:18px; height:18px; padding:0; display:flex; align-items:center; justify-content:center; background:var(--raised); border-radius:2px; color:var(--muted); cursor:pointer; }
+.fx-settings-btn { flex:0 0 auto; width:18px; height:18px; padding:0; display:flex; align-items:center; justify-content:center; background:var(--raised); border:0; border-radius:2px; color:var(--muted); cursor:pointer; }
 
 .fx-settings-btn svg { width:12px; height:12px; display:block; }
 
@@ -1489,7 +1490,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .fx-settings-btn.hidden { display:none; }
 
-.fx-slot-select.off { box-shadow:inset 0 0 0 999px var(--panel); }
+.strip.is-kit .fx-slot-select { visibility:hidden; }
 
 .strip-knobs-row { display:flex; justify-content:center; gap:4px; min-height:44px; }
 
@@ -1500,7 +1501,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .strip.is-bus { --acc:var(--bus); }
 .strip.is-kit { --acc:#8E99A8; }
 .strip { --acc:var(--strip-color, var(--amber)); }
-.mixer-rack > .strip { border-left:1px solid var(--border); border-right:1px solid var(--border); border-bottom:1px solid var(--border); border-radius:var(--r-card); }
+.mixer-rack > .strip { border-radius:var(--r-card); }
 
 .knob-label { font-size:var(--fs-3xs); color:var(--muted); letter-spacing:.02em; }
 .knob-value { font-size:var(--fs-value); font-weight:var(--fw-value); color:color-mix(in srgb, var(--acc) 35%, #fff); min-width:26px; text-align:center; white-space:nowrap; line-height:1.1; }
@@ -1547,7 +1548,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 /* Auto gain row (instrument strips): button + target peak. Every strip carries
    the row (empty on master/buses) so all faders stay aligned. */
 .strip-auto-row { display:flex; align-items:center; justify-content:center; gap:3px; height:18px; margin-top:4px; }
-.auto-btn { font-size:var(--fs-2xs); font-weight:700; padding:3px 4px; border-radius:2px; cursor:pointer; background:var(--raised); border:1px solid var(--border2); color:var(--muted); line-height:1; }
+.auto-btn { font-size:var(--fs-2xs); font-weight:700; padding:3px 4px; border-radius:2px; cursor:pointer; background:var(--raised); border:0; color:var(--muted); line-height:1; }
 .auto-btn:hover:not(:disabled) { border-color:var(--accent); color:var(--text); }
 .auto-btn.active { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 .auto-btn:disabled { opacity:.35; cursor:default; }
@@ -1643,11 +1644,11 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .strip-btns { display:flex; gap:3px; }
 
-.strip-btns button { flex:1; font-size:var(--fs-2xs); font-weight:700; padding:4px 0; border-radius:2px; cursor:pointer; background:var(--raised); border:1px solid var(--border2); color:var(--muted); }
+.strip-btns button { flex:1; font-size:var(--fs-2xs); font-weight:700; padding:4px 0; border-radius:2px; cursor:pointer; background:var(--raised); border:0; color:var(--muted); }
 
-.strip-btns button.mute.active { background:var(--red); border-color:var(--red); color:var(--white); }
+.strip-btns button.mute.active { background:var(--red); color:var(--white); }
 
-.strip-btns button.solo.active { background:var(--select); border-color:var(--select); color:var(--on-amber); }
+.strip-btns button.solo.active { background:var(--select); color:var(--on-amber); }
 
 .strip-name {
   font-size:var(--fs-xs);
