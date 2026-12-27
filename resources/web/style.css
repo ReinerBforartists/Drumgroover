@@ -634,7 +634,7 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 .palette-item-trigger:hover { background:var(--accent); color:var(--on-accent); }
 
 /* Timeline (bottom) — DAW-style arrangement view */
-.tl-wrap { display:flex; gap:0; border:1px solid var(--border); border-radius:var(--r); overflow:hidden; }
+.tl-wrap { display:flex; flex:0 0 auto; gap:0; border:1px solid var(--border); border-radius:var(--r); overflow:hidden; }
 .tl-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 
 .tl-main { flex:1; overflow-x:auto; padding-bottom:3px; }
@@ -686,6 +686,7 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 .tl-track { position:relative; height:80px; }
 /* Small centered grip (three lines), same look as .ne-sidebar-toggle. */
 .tl-resize-handle {
+  flex-shrink:0;
   width:30px;
   height:16px;
   margin:3px auto 0;
