@@ -85,9 +85,8 @@ public:
 
   double pitchRatio = 1.0;   // digital transpose of the stream (not a circuit knob)
   double levelKnob = 0.7;    // the output pot of the circuit (R 17-18 = level x 100 kOhm), 0..1
-  // Output trim after the model, not a circuit knob: the raw model output (volts, working scale reference dBFS = deck dBV) is 24.3 dB above the 808 rim shot of the plugin at the same
-  // level knob and velocity (peaks), so the 909 rim shot is matched to it: 10^(-24.3 / 20).
-  double outputGain = 0.0610;
+  // Output gain after the model, not a circuit knob: the level normalization of the 909 rim shot (LevelNorm.h), peak 0 dB at level 0.7 and full pattern velocity.
+  double outputGain = 1.425;
 
 private:
   static constexpr int kChunk = 256;

@@ -501,6 +501,7 @@ double DrumGroover::AccentFor(bool accent) const
 
 void DrumGroover::TriggerCustom(int k, double velocity01, double gain, bool accent)
 {
+  gain *= dgg::LevelNormCustom(dgg::CustomInstrument(k));
   if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909)   // a 909 instrument: its accent comes from the velocity alone
   {
     auto& pool = m909CustomPools[k];

@@ -13,6 +13,7 @@
 #include "dsp/909ModelRunner.h"
 #include "dsp/909CircuitBake.h"
 #include "dsp/909KnobAsset.h"
+#include "dsp/LevelNorm.h"
 #include "dsp/BakeAbort.h"
 
 #include <fstream>

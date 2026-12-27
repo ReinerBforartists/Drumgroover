@@ -31,27 +31,14 @@ dgg::MixerState DefaultMixerForEngine(int engineMode)
   if (engineMode != static_cast<int>(EngineMode::LoFi))   // 808 (and the 909 mode, whose other instruments are 808 voices): kit gain and the channel faders (dB)
   {
     st.kitGainDb = 0.0;
-    auto fader = [&st](dgg::MixerChannel c, double db) { st.channels[static_cast<int>(c)].gainDb = db; };
-    fader(dgg::MixerChannel::Kick, 8.0);
-    fader(dgg::MixerChannel::Snare, 9.0);
-    fader(dgg::MixerChannel::HiHat, -2.0);
-    fader(dgg::MixerChannel::RackTom1, -2.0);
-    fader(dgg::MixerChannel::RackTom2, 2.0);
-    fader(dgg::MixerChannel::RackTom3, 1.0);
-    fader(dgg::MixerChannel::FloorTom1, 3.0);
-    fader(dgg::MixerChannel::FloorTom2, -3.0);
-    fader(dgg::MixerChannel::Cymbal1, 9.0);
-    fader(dgg::MixerChannel::Cymbal2, 13.0);
-    fader(dgg::MixerChannel::Cymbal3, 12.0);
-    fader(dgg::MixerChannel::Cymbal4, 11.0);
-    fader(dgg::MixerChannel::Cymbal5, 10.0);
-    fader(dgg::MixerChannel::Ride, 15.0);
-    fader(dgg::MixerChannel::Custom, -7.6);
-    // Auto gain target peaks (fader values relative to the kick, source: Valgaray): Kick 0, Snare -2.5, all others -10.
+    // Every instrument is normalized to a peak of 0 dB (LevelNorm.h), so the faders are the balance itself (source: Valgaray): Kick 0, Snare -2.5, all others -10.
+    // The same values are the auto gain target peaks.
     // Hand Clap shares the Custom channel with Cowbell, Claves, Rim Shot, Maracas and PC-2, so Custom gets -10.
-    for (int i = 0; i < static_cast<int>(dgg::MixerChannel::Count); ++i) st.channels[i].autoTargetDb = -10.0;
-    st.channels[static_cast<int>(dgg::MixerChannel::Kick)].autoTargetDb = 0.0;
-    st.channels[static_cast<int>(dgg::MixerChannel::Snare)].autoTargetDb = -2.5;
+    for (int i = 0; i < static_cast<int>(dgg::MixerChannel::Count); ++i)
+    {
+      const auto c = static_cast<dgg::MixerChannel>(i);
+      st.channels[i].gainDb = st.channels[i].autoTargetDb = c == dgg::MixerChannel::Kick ? 0.0 : c == dgg::MixerChannel::Snare ? -2.5 : -10.0;
+    }
     // Stereo placement from the drummer's seat (right-handed kit), at most 50 % to either side (-1 = left, +1 = right).
     auto pan = [&st](dgg::MixerChannel c, double p) { st.channels[static_cast<int>(c)].pan = p; };
     pan(dgg::MixerChannel::HiHat, -0.35);
@@ -70,7 +57,8 @@ dgg::MixerState DefaultMixerForEngine(int engineMode)
   return st;
 }
 
-// Built-in mixer preset of the 909 mode.
+// Built-in mixer presets: the 808 mode has its default mixer, the 909 mode the same levels with the panorama of the TR-909.
+constexpr const char* kPreset808 = "TR-808";
 constexpr const char* kPreset909Stereo = "TR-909 Stereo";
 
 // The default mixer with the pan positions of the TR-909 MIX OUT: each voice feeds the left and the right bus over one
@@ -92,6 +80,13 @@ dgg::MixerState Mixer909Stereo()
     pan(c, 10.0, 12.0);                           // Crash
   pan(dgg::MixerChannel::Ride, 15.0, 8.2);
   return st;
+}
+
+// Name of the built-in preset of an engine; nullptr: none (LoFi).
+const char* BuiltinMixerPreset(int engineMode)
+{
+  if (engineMode == static_cast<int>(EngineMode::Kit909)) return kPreset909Stereo;
+  return engineMode == static_cast<int>(EngineMode::LoFi) ? nullptr : kPreset808;
 }
 
 // The host parameters (dsp/HostParams.h), built once from the instrument table and the default mixer of the 808 engine.

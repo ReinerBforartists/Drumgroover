@@ -9,6 +9,7 @@
 void DrumGroover::TriggerInstrument(const dgg::InstrumentDef& inst, double velocity01, double gain, bool accent)
 {
   const double accent01 = AccentFor(accent);
+  gain *= dgg::LevelNorm808(inst.channel);
   switch (inst.kind)
   {
     case dgg::EngineKind::SnareSd: mSnareSdPools[inst.poolSlot].SetNextGain(gain); mSnareSdPools[inst.poolSlot].SetNextAccent(accent01); mSnareSdPools[inst.poolSlot].Trigger(velocity01); break;
@@ -123,12 +124,13 @@ void DrumGroover::Trigger909(const dgg::InstrumentDef& inst, double velocity01, 
 {
   const int i = static_cast<int>(&inst - dgg::kInstruments);
   if (i < 0 || i >= dgg::kNumInstruments) return;
-  m909Pools[i].SetNextGain(gain);
-  const int hit = m909Pools[i].Trigger(velocity01);
   dgg::Voice909 v;
-  if (dgg::VoiceForInstrument909(inst, v))   // the rows of one voice are one circuit
+  const bool is909 = dgg::VoiceForInstrument909(inst, v);
+  m909Pools[i].SetNextGain(is909 ? gain * dgg::LevelNorm909(v) : gain);
+  const int hit = m909Pools[i].Trigger(velocity01);
+  if (is909)   // the rows of one voice are one circuit
     dgg::HandOver909(m909Pools[i], hit, [&](auto&& f) { for (int j = 0; j < dgg::kNumInstruments; ++j) { dgg::Voice909 w; if (dgg::VoiceForInstrument909(dgg::kInstruments[j], w) && w == v) f(m909Pools[j]); } });
-  if (dgg::VoiceForInstrument909(inst, v) && v == dgg::Voice909::Hh)   // a closed hit chokes every open hi-hat (as in the 808 path)
+  if (is909 && v == dgg::Voice909::Hh)   // a closed hit chokes every open hi-hat (as in the 808 path)
     for (int j = 0; j < dgg::kNumInstruments; ++j)
     {
       dgg::Voice909 w;

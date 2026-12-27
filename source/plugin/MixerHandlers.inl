@@ -159,10 +159,11 @@ void DrumGroover::SendMixerPresetList()
   }
   std::sort(names.begin(), names.end());
   nlohmann::json builtin = nlohmann::json::array();
-  if (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
+  const int mode = mEngineMode.load(std::memory_order_relaxed);
+  if (const char* own = BuiltinMixerPreset(mode))
   {
-    builtin.push_back(kPreset909Stereo);
-    names.erase(std::remove(names.begin(), names.end(), std::string(kPreset909Stereo)), names.end());
+    builtin.push_back(own);
+    names.erase(std::remove(names.begin(), names.end(), std::string(own)), names.end());
   }
   SendBridgeMessage("mixerPresetList", { {"engine", engine}, {"presets", names}, {"builtin", builtin} });
 }
@@ -191,9 +192,10 @@ void DrumGroover::HandleMixerPresetLoad(const nlohmann::json& payload)
   const std::string name = SanitizeMixerPresetName(payload.value("name", ""));
   if (name.empty()) return;
   const std::string engine = MixerPresetEngineName(mEngineMode.load(std::memory_order_relaxed));
-  if (name == kPreset909Stereo && mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
+  const int mode = mEngineMode.load(std::memory_order_relaxed);
+  if (const char* own = BuiltinMixerPreset(mode); own && name == own)
   {
-    const dgg::MixerState st = Mixer909Stereo();
+    const dgg::MixerState st = own == kPreset909Stereo ? Mixer909Stereo() : DefaultMixerForEngine(mode);
     {
       std::lock_guard<std::mutex> lk(mMixerMutex);
       mMixerState = st;
