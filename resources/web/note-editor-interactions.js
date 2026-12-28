@@ -506,22 +506,21 @@ function attachVelDrag(myRef, allRefs, block) {
     myRef.handle.style.cursor='grabbing';
     myRef.handle.setPointerCapture(e.pointerId);
     neVelPreviewStart(myRef.trackId, myRef.note);   // the grabbed note is the one that plays
+    window.dggShowValueTip && window.dggShowValueTip('Vel ' + myRef.note.vel, e.clientX, e.clientY);
   });
   myRef.handle.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const dy = (startY - e.clientY) / currentUIScale();
     const delta = dy*1.4;
-    let lastV = null;
     allRefs.forEach((r, i) => {
       const v = Math.round(Math.max(1, Math.min(127, origVels[i] + delta)));
       r.note.vel = v;
-      lastV = v;
       const h = (v/127)*(NE_VEL_H-14);
       r.line.style.height = h+'px';
       r.handle.style.bottom = (h-5.5)+'px';
       neVelocityLive(r.trackId, r.note);
     });
-    window.dggShowValueTip && window.dggShowValueTip('Vel ' + lastV, e.clientX, e.clientY);
+    window.dggShowValueTip && window.dggShowValueTip('Vel ' + myRef.note.vel, e.clientX, e.clientY);
   });
   const finish = (e) => {
     if (!dragging) return;
@@ -642,7 +641,10 @@ function attachVelLanePaint(velInner, velRefs, block) {
     if (gesture.mode === 'paint') {
       let nearest = null;
       velRefs.forEach(r => { if (!nearest || Math.abs(r.cx - x) < Math.abs(nearest.cx - x)) nearest = r; });
-      if (nearest && Math.abs(nearest.cx - x) < 14) { applyVel(nearest, y); gesture.touched.add(nearest); }
+      if (nearest && Math.abs(nearest.cx - x) < 14) {
+        applyVel(nearest, y); gesture.touched.add(nearest);
+        window.dggShowValueTip && window.dggShowValueTip('Vel ' + y, e.clientX, e.clientY);
+      }
     }
   });
 
@@ -651,6 +653,7 @@ function attachVelLanePaint(velInner, velRefs, block) {
       const dx = e.clientX - rectDrag.sx, dy = e.clientY - rectDrag.sy;
       if (!rectDrag.moved && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
         rectDrag.moved = true;
+        window.dggHideValueTip && window.dggHideValueTip();   // a press on a gray bar turned into a rectangle
         rectDrag.el = document.createElement('div');
         rectDrag.el.className = 'ne-select-rect' + (rectDrag.deselect ? ' delete-mode' : '');
         document.body.appendChild(rectDrag.el);

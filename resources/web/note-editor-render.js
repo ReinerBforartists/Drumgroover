@@ -1297,6 +1297,16 @@ function neBuildVelGrayCanvas(items, pxPerBeat, velLane) {
     pressed = e.button === 0 ? hitAt(e) : null;
     // A click on a bar selects it; with Ctrl/Alt it must not start a paint gesture. A plain press may still start a rectangle.
     if (pressed && (e.ctrlKey || e.metaKey || e.altKey)) e.stopPropagation();
+    if (pressed && window.dggShowValueTip) {   // the value shows for as long as the button is held
+      window.dggShowValueTip('Vel ' + pressed.vel, e.clientX, e.clientY);
+      const hide = () => {
+        window.removeEventListener('pointerup', hide, true);
+        window.removeEventListener('pointercancel', hide, true);
+        window.dggHideValueTip();
+      };
+      window.addEventListener('pointerup', hide, true);
+      window.addEventListener('pointercancel', hide, true);
+    }
   });
   canvas.addEventListener('click', (e) => {
     const it = pressed; pressed = null;
