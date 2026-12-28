@@ -1262,7 +1262,7 @@ function updateGroupLockUI() {
   const nudgeCtrl = document.getElementById('nudgeCtrl');
   if (nudgeCtrl) nudgeCtrl.classList.toggle('knob-disabled', noSelection);
   const accentCtrl = document.getElementById('noteAccentCtrl');
-  if (accentCtrl) accentCtrl.classList.toggle('knob-disabled', noSelection);
+  if (accentCtrl) accentCtrl.classList.toggle('knob-disabled', noSelection || ![...selectedNotes].some(k => neAccentable(k.split('|')[0])));
 }
 
 // Sets the Custom cluster's slider values from the focused custom track's per-block

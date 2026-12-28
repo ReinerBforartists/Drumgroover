@@ -722,7 +722,7 @@ function neRenderGroupHeader(t, ctx, refs) {
         const dot = document.createElement('div');
         const selKey = gt.id+'|'+note.beat;
         const noteLocked = breakLocked && note.beat < grooveBeats;
-        dot.className = 'ne-note ne-note-summary' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '') + (neIsStrong(note.vel) ? ' ne-note-strong' : '');
+        dot.className = 'ne-note ne-note-summary' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '') + (neShowsStrong(gt.id, note.vel) ? ' ne-note-strong' : '');
         dot.dataset.selKey = selKey;
         dot.dataset.tooltip = '';
         dot.style.left = (NE_LEFT_PAD + note.beat*pxPerBeat)+'px';
@@ -1115,7 +1115,7 @@ function neRenderTrackLeafRow(t, ctx, refs) {
     const dia = document.createElement('div');
     const selKey = t.id+'|'+note.beat;
     const noteLocked = breakLocked && note.beat < grooveBeats;
-    dia.className = 'ne-note' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '') + (neIsStrong(note.vel) ? ' ne-note-strong' : '');
+    dia.className = 'ne-note' + (selectedNotes.has(selKey) ? ' selected' : '') + (noteLocked ? ' ne-note-locked' : '') + (note.turnaround ? ' ne-note-turnaround' : '') + (neShowsStrong(t.id, note.vel) ? ' ne-note-strong' : '');
     dia.dataset.selKey = selKey;
     dia.dataset.tooltip = '';
     dia.style.left = (NE_LEFT_PAD + note.beat*pxPerBeat)+'px';

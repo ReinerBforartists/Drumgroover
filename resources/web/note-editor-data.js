@@ -476,20 +476,27 @@ function neShadeGridNote(trackId, note) {
   const track = trackList.find(t => t.id === trackId);
   if (!els || !track) return;
   const bg = fadedColor(track.color, note.vel / 127);
-  els.forEach(el => { el.classList.toggle('ne-note-strong', neIsStrong(note.vel)); if (!el.classList.contains('ne-note-locked')) el.style.background = bg; });
+  els.forEach(el => { el.classList.toggle('ne-note-strong', neShowsStrong(trackId, note.vel)); if (!el.classList.contains('ne-note-locked')) el.style.background = bg; });
 }
 
 // Instrument accent (909): two velocities of a note. A note at or above NE_STRONG_MIN is shown as strong (class ne-note-strong).
 const NE_STRONG_VEL = 127, NE_NORMAL_VEL = 100, NE_STRONG_MIN = 114;
-function neIsStrong(vel) { return vel >= NE_STRONG_MIN; }
+function neIsStrong(vel) { return vel >= NE_STRONG_MIN; }
+// The 909 hi-hat, crash and ride are PCM voices without an accent: their notes are never accented or marked.
+// The mute hits play an 808 voice and keep the velocity step.
+function neAccentable(trackId) {
+  const r = INSTRUMENT_TABLE && INSTRUMENT_TABLE.instruments.find(x => x.id === trackId);
+  return !(r && r.controls909 && /^(hihat|cymbal|ride)$/.test(r.family));
+}
+function neShowsStrong(trackId, vel) { return neAccentable(trackId) && neIsStrong(vel); }
 
 // Makes the selected notes strong, or normal again if all of them are strong already (909 engine only).
 function neToggleNoteAccent() {
   if (deEngineMode !== '909') return;
   const block = findBlock(activeBlockId);
   if (!block) return;
-  const items = neResolveSelection(block);
-  if (!items.length) { const st = document.getElementById('statusText'); if (st) st.textContent = 'Select a note first to accent it'; return; }
+  const items = neResolveSelection(block).filter(it => neAccentable(it.trackId));
+  if (!items.length) { const st = document.getElementById('statusText'); if (st) st.textContent = 'Select a note first to accent it (hi-hat, crash and ride have no accent)'; return; }
   const vel = items.every(it => neIsStrong(it.note.vel)) ? NE_NORMAL_VEL : NE_STRONG_VEL;
   neUndoable('Note accent', () => {
     const byTrack = new Map();
