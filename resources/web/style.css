@@ -61,8 +61,7 @@
   --title:#5cc8ff;                 /* panel titles (sidebar sections, FX panels, hotkeys): colored so they set the blocks apart */
   --label:var(--amber);            /* category labels and channel names (CIRCUIT, OUTPUT, mixer strip names, hotkey names) */
   --group-main:var(--amber);       /* generator toolbar: main instrument group titles */
-  --pad-link:var(--cyan);          /* knob ring: parameter is controlled by the XY pad */
-  --pad-link-dim:var(--cyan-dim);
+  --pad-link:var(--cyan);          /* knob value arc: parameter is controlled by the XY pad */
   --bus:var(--cyan);               /* bus strip identity */
   /* overlays */
   --black-a40:rgba(0,0,0,.4);   --black-a45:rgba(0,0,0,.45);  --black-a50:rgba(0,0,0,.5);
@@ -464,9 +463,8 @@ body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { 
 .knob-visual::before { content:''; position:absolute; inset:0; border-radius:50%; background:conic-gradient(from 225deg, var(--knob-arc, var(--acc)) 0 calc(var(--p,0) * 270deg), rgba(235,240,248,.16) calc(var(--p,0) * 270deg) 270deg, transparent 270deg); -webkit-mask:radial-gradient(closest-side,transparent 82%,#000 86% 97%,transparent 100%); mask:radial-gradient(closest-side,transparent 82%,#000 86% 97%,transparent 100%); }
 .knob-visual::after { content:''; position:absolute; inset:15%; border-radius:50%; background:radial-gradient(circle at 35% 28%,#3B404A,#1A1C21 74%); border:1px solid #0B0C0F; box-shadow:inset 0 1px 1px rgba(255,255,255,.07), 0 2px 4px rgba(0,0,0,.5); }
 .knob-visual:hover::before, .knob-visual.active::before, .ctrl.active .knob-visual::before { filter:brightness(1.4); }
-/* Knob driven by the instrument's XY pad (DE_FAMILY_PAD_AXIS in drum-engine-tab.js): blue arc and a blue cap. */
+/* Knob driven by an XY pad of its card (DE_FAMILY_PAD_AXIS / DE_FAMILY_PAD909_AXIS in drum-engine-tab.js): blue value arc. */
 .knob-visual.pad-linked { --knob-arc:var(--pad-link); }
-.knob-visual.pad-linked::after { background:radial-gradient(circle at 35% 28%, var(--pad-link-dim), #10151c 74%); border-color:var(--pad-link); }
 .knob-marker { position:absolute; top:0; left:0; width:100%; height:100%; transform-origin:center center; pointer-events:none; z-index:3; }
 .marker-dot { position:absolute; top:16%; left:calc(50% - 1px); width:2px; height:26%; border-radius:1px; background:#E8EAED; box-shadow:0 0 3px rgba(0,0,0,.6); }
 .knob-tick { display:none; }

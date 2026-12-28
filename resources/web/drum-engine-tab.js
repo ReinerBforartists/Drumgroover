@@ -356,7 +356,7 @@ function deArticulationsForFamily(family) {
 }
 
 // The four closed Hi-Hat articulations (Closed Edge, Tight Edge, Closed Tip, Tight Tip) have no pad (their table
-// rows only have Level and Pitch), so their knobs do not carry the blue "pad-linked" ring.
+// rows only have Level and Pitch), so their knobs do not carry the blue "pad-linked" value arc.
 function deIsHiHatClosedNote(note) {
   if (note == null) return false;
   const entry = NATIVE_ENGINE_MAP.find((e) => e.note === note);
@@ -547,9 +547,10 @@ function deBuildParamKnob(family, def, index, note) {
   dial.dataset.family = family;
   dial.dataset.index = String(index === undefined ? -1 : index);
   const padAxis = DE_FAMILY_PAD_AXIS[family];
-  // Closed Hi-Hat cards have no pad -> no blue "pad-linked" ring,
+  const pad909Axis = DE_FAMILY_PAD909_AXIS[family];
+  // Closed Hi-Hat cards have no pad -> no blue "pad-linked" value arc,
   // even if the key is in HIHAT_PAD_AXIS (e.g. 'level').
-  if (padAxis && padAxis[def.key] && !deIsHiHatClosedNote(note)) {
+  if ((padAxis?.[def.key] || pad909Axis?.[def.key]) && !deIsHiHatClosedNote(note)) {
     const visual = dial.querySelector('.knob-visual');
     if (visual) visual.classList.add('pad-linked');
   }
@@ -1346,6 +1347,12 @@ const DE_FAMILY_PAD_AXIS = {
   ride: RIDE_PAD_AXIS,
 };
 
+// Families whose cards carry a second pad for the 909 pots.
+const DE_FAMILY_PAD909_AXIS = {
+  kick: KICK909_PAD_AXIS,
+  snare: SNARE909_PAD_AXIS,
+};
+
 const deSnarePadCornersCache = new Map();
 
 
@@ -1356,7 +1363,7 @@ const DE_INSTANCED_FAMILIES = {
       axisConfig: KICK_PAD_AXIS, logParams: KICK_PAD_LOG_PARAMS,
       cornersCache: deKickPadCornersCache, instanceDefaults: (index) => deInstanceDefaults('kick', index),
       padTooltipCount: 'all 19',
-      pad909: { axisConfig: KICK909_PAD_AXIS, logParams: new Set(), cornersCache: new Map(), padFamily: 'kick909', commitOnRelease: true },
+      pad909: { axisConfig: DE_FAMILY_PAD909_AXIS.kick, logParams: new Set(), cornersCache: new Map(), padFamily: 'kick909', commitOnRelease: true },
     },
   },
   snare: {
@@ -1365,7 +1372,7 @@ const DE_INSTANCED_FAMILIES = {
       axisConfig: SNARE_PAD_AXIS, logParams: SNARE_PAD_LOG_PARAMS,
       cornersCache: deSnarePadCornersCache, instanceDefaults: (index) => deInstanceDefaults('snare', index),
       padTooltipCount: 'all 4',
-      pad909: { axisConfig: SNARE909_PAD_AXIS, logParams: new Set(), cornersCache: new Map(), padFamily: 'snare909', commitOnRelease: true },
+      pad909: { axisConfig: DE_FAMILY_PAD909_AXIS.snare, logParams: new Set(), cornersCache: new Map(), padFamily: 'snare909', commitOnRelease: true },
     },
   },
 };
@@ -1425,12 +1432,17 @@ function deGroupCardControls(card) {
   deWireCardZoom(block);
 }
 
-// The pad's axis legends come from DE_FAMILY_PAD_AXIS: the parameter name between a "-" and a "+" end, under the pad (X) and left of it (Y).
-// An inverted axis (see dePadCornerValue) has its "-" at the far end: Y with invert has "-" at the top.
+// The pad's axis legends come from DE_FAMILY_PAD_AXIS (the 909 pad: DE_FAMILY_PAD909_AXIS): the parameter name between a "-" and a "+" end,
+// under the pad (X) and left of it (Y). An inverted axis (see dePadCornerValue) has its "-" at the far end: Y with invert has "-" at the top.
 function deAddPadAxisCaptions(card, family) {
-  const pad = card.querySelector('.de-kick-pad');
-  const cfg = DE_FAMILY_PAD_AXIS[family];
-  if (!pad || !cfg || card.querySelector('.de-pad-axis')) return;
+  card.querySelectorAll('.de-kick-pad').forEach((pad) => {
+    const axisMap = pad.parentElement.dataset.engine === '909' ? DE_FAMILY_PAD909_AXIS : DE_FAMILY_PAD_AXIS;
+    deAddCaptionsToPad(card, pad, axisMap[family]);
+  });
+}
+
+function deAddCaptionsToPad(card, pad, cfg) {
+  if (!cfg || pad.parentElement.querySelector('.de-pad-axis')) return;
   const axes = { x: { names: [], invert: false }, y: { names: [], invert: false } };
   for (const [key, c] of Object.entries(cfg)) {
     const lab = card.querySelector('[data-param-key="' + key + '"] .ctrl-label');
