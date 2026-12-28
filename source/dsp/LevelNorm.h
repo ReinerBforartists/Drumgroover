@@ -51,9 +51,9 @@ inline double LevelNorm909(Voice909 v)
     case Voice909::Ht: return LevelGainFromDb(10.36);
     case Voice909::Hc: return LevelGainFromDb(-14.53);
     case Voice909::Hh:
-    case Voice909::Ho: return LevelGainFromDb(1.25);    // closed hat
-    case Voice909::Cr: return LevelGainFromDb(-1.30);
-    case Voice909::Ri: return LevelGainFromDb(2.61);
+    case Voice909::Ho: return LevelGainFromDb(-4.01);   // closed hat
+    case Voice909::Cr: return LevelGainFromDb(-2.81);
+    case Voice909::Ri: return LevelGainFromDb(-0.15);
     default:           return 1.0;
   }
 }

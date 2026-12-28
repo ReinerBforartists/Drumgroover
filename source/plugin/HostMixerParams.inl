@@ -57,9 +57,9 @@ dgg::MixerState DefaultMixerForEngine(int engineMode)
   return st;
 }
 
-// Built-in mixer presets: the 808 mode has its default mixer, the 909 mode the same levels with the panorama of the TR-909.
-constexpr const char* kPreset808 = "TR-808";
-constexpr const char* kPreset909Stereo = "TR-909 Stereo";
+// Built-in mixer presets: the 808 mode has its default mixer, the 909 mode the same levels with the panorama of the 909.
+constexpr const char* kPreset808 = "808 Kit";
+constexpr const char* kPreset909Stereo = "909 Stereo";
 
 // The default mixer with the pan positions of the TR-909 MIX OUT: each voice feeds the left and the right bus over one
 // resistor each (Multi Jack Board R501-R529, same values on the Nava), so tan(theta) of the equal-power pan is Rleft / Rright.
