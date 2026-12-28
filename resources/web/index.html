@@ -294,13 +294,6 @@
           <label class="gm-toggle de-cache-check" data-tooltip="Rebake at value change&#10;Bakes a completely new set of variants each time a knob is released and replaces the cached one, even if that setting was baked before.">
             <input type="checkbox" id="deRebakeOnChangeCheck"> Rebake at value change
           </label>
-          <label class="gm-toggle de-cache-check" data-tooltip="Hi-Hat cache off&#10;Nothing is played from or baked into the cache for the hi-hats; every hit is synthesised live. Costs more processor load, every hit gets its own oscillator phase.">
-            <input type="checkbox" id="deCacheOffHiHatCheck"> Hi-Hat: cache off (live)
-          </label>
-          <label class="gm-toggle de-cache-check" data-tooltip="Cymbal / Ride cache off&#10;Nothing is played from or baked into the cache for the cymbals and the ride; every hit is synthesised live. This costs a lot of processor load (the cymbal is the most expensive instrument), every hit gets its own oscillator phase.">
-            <input type="checkbox" id="deCacheOffRideCheck"> Cymbal / Ride: cache off (live)
-          </label>
-          <div class="de-cache-usage" data-tooltip="Instruments without a cache&#10;All other instruments are fast enough to be synthesised live on every hit, so they have no cache and nothing to switch here.">The other instruments have no cache: they always play live.</div>
           <div class="add-block-menu-sep"></div>
           <button class="add-block-menu-item" id="deClearCacheAllBtn" data-tooltip="Clear Cache&#10;Deletes all baked sound variants except the factory defaults. They rebake automatically as needed.">🗑 Clear Cache (keep defaults)…</button>
           <button class="add-block-menu-item" id="deClearDefaultCacheBtn" data-tooltip="Reset Defaults&#10;Deletes the factory-default sound variants and bakes them again. Use only if you suspect they're corrupted.">🗑 Reset Defaults…</button>

@@ -237,11 +237,7 @@ private:
   void SendCacheInfo();
   void HandleSetCacheLimit(const nlohmann::json& payload);
   void HandleSetRebakeOnChange(const nlohmann::json& payload);
-  // Per-instrument cache switch: payload { instrument: "hihat" | "ride" (Ride and Cymbal), disabled } turns that instrument's cache off
-  // (every hit is synthesised live, nothing is baked).
-  void HandleSetCacheDisabled(const nlohmann::json& payload);
-  void ApplyCacheMode(bool hiHatOff, bool rideOff);
-  void SetVoiceCacheFlags(bool hiHatOff, bool rideOff);   // flags only, no state or log (also called from the audio thread)
+  void SetVoiceCacheUse(bool useCache);   // Hi-Hat, Ride and Cymbal voices; flags only (also called from the audio thread)
   void HandleSetRenderCachedSamples(const nlohmann::json& payload);   // Options > Render cached samples
   std::vector<dgg::VariantBakeTarget> CurrentBakeTargets();
   void PollApplyJob();

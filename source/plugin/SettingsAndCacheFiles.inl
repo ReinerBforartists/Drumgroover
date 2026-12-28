@@ -172,20 +172,9 @@ bool ReadRebakeOnChange()
 
 void WriteRebakeOnChange(bool on) { WriteSettingsField("rebakeOnValueChange", on); }
 
-// Per-instrument cache switches (Cache panel): an instrument with its cache off neither plays nor bakes cached sounds, every hit is synthesised live.
-// Ride and Cymbal share one engine and one pool, so they share one switch.
-std::atomic<bool> gCacheOffHiHat{false}, gCacheOffRide{false};
 // Options > "Render cached samples": on = an offline render (song export) plays the cached samples like the DAW does; off = the
 // offline render synthesises Hi-Hat, Ride and Cymbal live from the physics model. The UI pushes the stored value at startup.
 std::atomic<bool> gRenderCachedSamples{false};
-bool ReadBoolSetting(const char* name)
-{
-  std::ifstream f(GetSettingsPath());
-  if (!f) return false;
-  const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
-  return j.is_object() && j.contains(name) && j[name].is_boolean() && j[name].get<bool>();
-}
-
 uintmax_t CacheMaxBytes() { return (uintmax_t)ReadCacheLimitGiB() * 1024ULL * 1024ULL * 1024ULL; }
 
 std::filesystem::path VariantFilePath(const std::string& baseName, int k)

@@ -222,7 +222,6 @@ std::vector<float> TapVariantBake(Voice& voice, Trigger trigger)
 // it) and therefore one key space and one pool.
 void EnqueueRideSet(const char* label, const dgg::VariantKey128808& key, int target, bool loadIfComplete, bool rebakeAll = false)
 {
-  if (gCacheOffRide.load(std::memory_order_relaxed)) return;
   const std::string baseName = dgg::RideVoice808::VariantPoolBaseName(key);
   auto render = [key](double warmupSec) {
     const auto p = dgg::RideVoice808::DecodeVariantPoolKey(key);
@@ -240,7 +239,6 @@ void EnqueueRideSet(const char* label, const dgg::VariantKey128808& key, int tar
 
 void EnqueueHiHatSet(const dgg::VariantKey128808& key, int target, bool loadIfComplete, bool rebakeAll = false)
 {
-  if (gCacheOffHiHat.load(std::memory_order_relaxed)) return;
   const std::string baseName = dgg::HiHat808Voice::VariantPoolBaseName(key);
   auto render = [key](double warmupSec) {
     const auto p = dgg::HiHat808Voice::DecodeVariantPoolKey(key);

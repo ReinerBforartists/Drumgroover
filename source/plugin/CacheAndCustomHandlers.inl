@@ -159,7 +159,7 @@ void DrumGroover::SendCacheInfo()
   const CacheUsage usage = MeasureCache();
   SendBridgeMessage("cacheInfo", {
     {"usedBytes", (double)usage.bytes}, {"files", usage.files}, {"limitGiB", ReadCacheLimitGiB()},
-    {"rebakeOnChange", ReadRebakeOnChange()}, {"cacheOffHiHat", gCacheOffHiHat.load(std::memory_order_relaxed)}, {"cacheOffRide", gCacheOffRide.load(std::memory_order_relaxed)} });
+    {"rebakeOnChange", ReadRebakeOnChange()} });
 }
 
 void DrumGroover::HandleSetRebakeOnChange(const nlohmann::json& payload)
@@ -168,53 +168,22 @@ void DrumGroover::HandleSetRebakeOnChange(const nlohmann::json& payload)
   SendCacheInfo();
 }
 
-// Per instrument: cache on = play the variant pool, report a miss and synthesise it live; cache off = no pool lookup,
-// no miss reports, no baking (the Enqueue*Set functions return), every hit is synthesised live.
-void DrumGroover::SetVoiceCacheFlags(bool hiHatOff, bool rideOff)
+// Hi-Hat, Ride and Cymbal voices: cache on = play the variant pool, report a miss and synthesise it live; off = no pool
+// lookup, no miss reports, every hit is synthesised live (offline render with "Render cached samples" off).
+void DrumGroover::SetVoiceCacheUse(bool useCache)
 {
-  ForEachHiHatPool([hiHatOff](const dgg::InstrumentDef&, auto& pool) {
-    for (auto& v : pool.Voices()) { v.diagUseVariantPool = !hiHatOff; v.cacheOnly = !hiHatOff; }
+  ForEachHiHatPool([useCache](const dgg::InstrumentDef&, auto& pool) {
+    for (auto& v : pool.Voices()) { v.diagUseVariantPool = useCache; v.cacheOnly = useCache; }
   });
   for (auto& p : mRidePools)
-    for (auto& v : p.Voices()) { v.diagUseVariantPool = !rideOff; v.cacheOnly = !rideOff; }
+    for (auto& v : p.Voices()) { v.diagUseVariantPool = useCache; v.cacheOnly = useCache; }
   for (auto& p : mCymbalPools)
-    for (auto& v : p.Voices()) { v.diagUseVariantPool = !rideOff; v.cacheOnly = !rideOff; }
+    for (auto& v : p.Voices()) { v.diagUseVariantPool = useCache; v.cacheOnly = useCache; }
 }
 
 void DrumGroover::HandleSetRenderCachedSamples(const nlohmann::json& payload)
 {
   gRenderCachedSamples.store(payload.value("enabled", false), std::memory_order_relaxed);
-}
-
-void DrumGroover::ApplyCacheMode(bool hiHatOff, bool rideOff)
-{
-  gCacheOffHiHat.store(hiHatOff, std::memory_order_relaxed);
-  gCacheOffRide.store(rideOff, std::memory_order_relaxed);
-  SetVoiceCacheFlags(hiHatOff, rideOff);
-  mOfflineLiveActive.store(false);
-  DGG_Log(std::string("ApplyCacheMode: hihat ") + (hiHatOff ? "live" : "cache") + ", ride/cymbal " + (rideOff ? "live" : "cache"));
-}
-
-void DrumGroover::HandleSetCacheDisabled(const nlohmann::json& payload)
-{
-  const std::string instrument = payload.value("instrument", "");
-  const bool disabled = payload.value("disabled", false);
-  bool hiHatOff = gCacheOffHiHat.load(std::memory_order_relaxed), rideOff = gCacheOffRide.load(std::memory_order_relaxed);
-  if (instrument == "hihat") { hiHatOff = disabled; WriteSettingsField("cacheOffHiHat", disabled); }
-  else if (instrument == "ride") { rideOff = disabled; WriteSettingsField("cacheOffRide", disabled); }
-  else return;
-  ApplyCacheMode(hiHatOff, rideOff);
-  if (!disabled)   // back on: load or bake whatever the current settings need
-  {
-    ApplyFactoryDefaults();
-    if (instrument == "ride")
-    {
-      for (int i = 0; i < (int)mRidePools.size(); ++i) EnqueueRideVariantBake(i);
-      for (int i = 0; i < (int)mCymbalPools.size(); ++i) EnqueueCrashVariantBake(i);
-    }
-    else for (int i = 0; i < (int)mHiHatPools.size(); ++i) EnqueueHiHatVariantBake(i);
-  }
-  SendCacheInfo();
 }
 
 // Stores the machine-wide cache size limit and applies it right away:

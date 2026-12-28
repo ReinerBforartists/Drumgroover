@@ -1861,14 +1861,8 @@ function deInitCacheVariantControls() {
     }
     if (usageLabel) usageLabel.textContent = 'Using ' + formatGiB(cacheInfo.usedBytes) + ' (' + cacheInfo.files + ' files)';
     if (rebakeCheck) rebakeCheck.checked = !!cacheInfo.rebakeOnChange;
-    if (cacheOffHiHat) cacheOffHiHat.checked = !!cacheInfo.cacheOffHiHat;
-    if (cacheOffRide) cacheOffRide.checked = !!cacheInfo.cacheOffRide;
   };
 
-  const cacheOffHiHat = document.getElementById('deCacheOffHiHatCheck');
-  const cacheOffRide = document.getElementById('deCacheOffRideCheck');
-  if (cacheOffHiHat) cacheOffHiHat.addEventListener('change', () => hostBridge.send('setCacheDisabled', { instrument: 'hihat', disabled: cacheOffHiHat.checked }));
-  if (cacheOffRide) cacheOffRide.addEventListener('change', () => hostBridge.send('setCacheDisabled', { instrument: 'ride', disabled: cacheOffRide.checked }));
   const rebakeCheck = document.getElementById('deRebakeOnChangeCheck');
   if (rebakeCheck) {
     rebakeCheck.addEventListener('change', () => {

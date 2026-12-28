@@ -125,14 +125,13 @@ howtoSet('howto-engine', `
 `);
 
 howtoSet('howto-cache', `
-  Hi-hat, cymbal and ride sounds are expensive to compute, so the <b>808 engine</b> renders them in advance and keeps several recorded variants per sound setting; the variants are played in rotation so that repeated hits do not sound identical. All other instruments are computed live on every hit and need no cache. The Lo-Fi engine uses no cache.<br>
+  Sounds that are expensive to compute are rendered in advance and kept in a cache: hi-hat, cymbal and ride in the <b>808 engine</b>, every instrument except the rim shot in the <b>909 engine</b>. All other instruments are computed live on every hit. Where a sound has several variants, they are played in rotation so that repeated hits do not sound identical. The Lo-Fi engine uses no cache.<br>
   <b>Where.</b> The variants are stored on disk, shared by all projects of the computer (on Windows in %APPDATA%\\DrumGroover\\Cache).<br>
   <b>First start.</b> The first time DrumGroover runs it renders its factory defaults; a dialog <i>Preparing the sound cache</i> shows the progress. On a fast computer this takes a few seconds, on slower ones longer. Later, when you release a knob of a cached instrument, the new setting is baked in the background and the status line shows the progress.<br>
-  <b>Cache menu</b> (Drum Engine tab, 808 engine only):<br>
+  <b>Cache menu</b> (Drum Engine tab, 808 and 909 engine):<br>
   <b>Variants per sound</b> — how many variants are baked per setting (1–20). More variants give more variance but need longer baking and more disk space. Type a new count and press <b>Apply</b>; an estimate is shown first, and the new count takes effect when all its samples are baked.<br>
   <b>Cache Size Limit</b> — the maximum disk space (all projects together). When it is exceeded the least recently used sets are deleted; the factory defaults are never deleted.<br>
   <b>Rebake at value change</b> — bakes a completely new set whenever a knob is released, even if that setting was baked before.<br>
-  <b>Hi-Hat cache off / Cymbal / Ride cache off</b> — nothing is played from or baked into the cache for these instruments; every hit is synthesised live. This costs more processor load (the cymbal is the most expensive instrument) and every hit gets its own oscillator phase.<br>
   <b>Clear Cache</b> deletes all variants except the factory defaults; they are baked again as needed. <b>Reset Defaults</b> deletes and rebakes the factory defaults — only needed if you suspect they are damaged.
 `);
 

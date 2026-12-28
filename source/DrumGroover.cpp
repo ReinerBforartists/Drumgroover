@@ -392,7 +392,6 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
 
   // Ride, HiHat and Cymbal play from the variant pool; a hit without a baked variant is reported (DrainCacheMisses() bakes it)
   // and synthesised live with the fast model, so the models are allocated here and not on the audio thread.
-  // With the cache of an instrument switched off (Cache panel) it synthesises every hit live (ApplyCacheMode()).
   ForEachHiHatPool([](const dgg::InstrumentDef&, auto& pool) { for (auto& v : pool.Voices()) v.PrepareLive(); });
   for (auto& p : mRidePools) for (auto& v : p.Voices()) v.PrepareLive();
 
@@ -400,7 +399,7 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   // difference is the pitchRatio knob. Cymbal shares Ride's variant pool; the articulation (Crash/Mute) is part of
   // the key. Background baking runs through EnqueueCrashVariantBake() (pattern sync or knob release).
   for (auto& p : mCymbalPools) for (auto& v : p.Voices()) v.PrepareLive();
-  ApplyCacheMode(ReadBoolSetting("cacheOffHiHat"), ReadBoolSetting("cacheOffRide"));
+  SetVoiceCacheUse(true);
 
   // Variant-pool target size (HandleSetCacheVariantCount): the persisted project value or the default.
   {
@@ -1054,7 +1053,6 @@ bool DrumGroover::OnMessage(int msgTag, int ctrlTag, int dataSize, const void* p
     else if (type == "queryCacheInfo") SendCacheInfo();
     else if (type == "setCacheLimit") HandleSetCacheLimit(payload);
     else if (type == "setRebakeOnChange") HandleSetRebakeOnChange(payload);
-    else if (type == "setCacheDisabled") HandleSetCacheDisabled(payload);
     else if (type == "clearCache") HandleClearCache(payload);
     else if (type == "setFactoryDefaults") HandleSetFactoryDefaults(payload);
     else if (type == "setCustomInstruments") HandleSetCustomInstruments(payload);

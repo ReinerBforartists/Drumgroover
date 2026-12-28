@@ -391,9 +391,9 @@ void DrumGroover::WaitForCacheBeforeOfflineRender()
   if (!GetRenderingOffline())
   {
     mOfflineCachePrepared = false;
-    if (mOfflineLiveActive.load())   // the render ended: back to the cache switches of the Cache panel
+    if (mOfflineLiveActive.load())   // the render ended: back to the cache
     {
-      SetVoiceCacheFlags(gCacheOffHiHat.load(std::memory_order_relaxed), gCacheOffRide.load(std::memory_order_relaxed));
+      SetVoiceCacheUse(true);
       mOfflineLiveActive.store(false);
     }
     return;
@@ -404,14 +404,14 @@ void DrumGroover::WaitForCacheBeforeOfflineRender()
   {
     if (!mOfflineLiveActive.load())
     {
-      SetVoiceCacheFlags(true, true);
+      SetVoiceCacheUse(false);
       mOfflineLiveActive.store(true);
     }
     return;
   }
   if (mOfflineLiveActive.load())   // switched back on during the same render
   {
-    SetVoiceCacheFlags(gCacheOffHiHat.load(std::memory_order_relaxed), gCacheOffRide.load(std::memory_order_relaxed));
+    SetVoiceCacheUse(true);
     mOfflineLiveActive.store(false);
   }
 
