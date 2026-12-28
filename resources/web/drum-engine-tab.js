@@ -473,7 +473,7 @@ function deWireKnobPreview(slider, note) {
   if (note == null) return;
   let previewTimer = null;
   function tick() {
-    if (!deKnobPreviewEnabled()) { stopPreviewLoop(); return; }
+    if (!deKnobPreviewAllowed()) { stopPreviewLoop(); return; }
     deSendMidi('midiNoteOn', note);
   }
   function startPreviewLoop() {
@@ -490,7 +490,7 @@ function deWireKnobPreview(slider, note) {
   const ctrlBox = slider.closest('.ctrl');
   const visual = ctrlBox ? ctrlBox.querySelector('.knob-visual') : null;
   (visual || slider).addEventListener('pointerdown', (e) => {
-    if (slider.disabled || deKickIsWritingSliders || !deKnobPreviewEnabled()) return;
+    if (slider.disabled || deKickIsWritingSliders || !deKnobPreviewAllowed()) return;
     // Ctrl+Click is a reset gesture, not a turn -> do not start a retrigger loop.
     // wireKnob fires its `change` (stop) *before* this handler on Ctrl+Click;
     // if the loop were started here, it would run forever (no second change event).
@@ -498,7 +498,7 @@ function deWireKnobPreview(slider, note) {
     startPreviewLoop();
   });
   slider.addEventListener('input', () => {
-    if (deKickIsWritingSliders || !deKnobPreviewEnabled()) return;
+    if (deKickIsWritingSliders || !deKnobPreviewAllowed()) return;
     startPreviewLoop();
   });
   slider.addEventListener('change', stopPreviewLoop);
@@ -1040,6 +1040,9 @@ let deKickIsWritingSliders = false;
 let deSuppressSend = false;
 
 const DE_KNOB_PREVIEW_KEY = 'dggKnobPreviewSound';
+// The knob preview sounds only when it is switched on and nothing is playing.
+function deKnobPreviewAllowed() { return deKnobPreviewEnabled() && !transportRunning(); }
+
 function deKnobPreviewEnabled() {
   return dggGetItem(DE_KNOB_PREVIEW_KEY) !== '0';
 }
@@ -1175,7 +1178,7 @@ function deBuildInstancePadUnit(cfg) {
 
   function trigger() {
     applyToSliders(x, y);
-    deSendMidi('midiNoteOn', inst.note);
+    if (!transportRunning()) deSendMidi('midiNoteOn', inst.note);
   }
   function startLoop() {
     if (timer) clearInterval(timer);

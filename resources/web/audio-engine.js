@@ -382,6 +382,10 @@ async function playPatternLocal(getEvents, totalBeats, cursorFn, onStop, token, 
 // What the running playback is: 'block' (Note Editor loop) or 'song' (Song Generator / Mixer). The two are separate modes; entering a tab
 // of the other mode stops the running one (see switchToTab in ui-controller.js).
 let playbackMode = null;
+// True while the DAW transport plays (set from 'songPosition').
+let hostTransportPlaying = false;
+// Play or the DAW is running: the Drum Engine makes no preview sound then, the edited sound is heard in the song.
+function transportRunning() { return playing || hostTransportPlaying; }
 // Set when the playhead is moved while playing; the running playback picks it up and continues from that beat.
 let playSeekBeat = null;
 function requestPlaySeek(mode, beat) {
@@ -500,6 +504,7 @@ window.addEventListener('load', () => {
     // Host transport wins: starting it while a Play-button preview runs
     // would layer two patterns on each other — auto-stop the preview.
     // stopPlayback() is idempotent, so re-checking every tick is harmless.
+    hostTransportPlaying = !!msg.playing;
     if (msg.playing && playing) stopPlayback();
 
     // Play button is disabled while the host is playing.

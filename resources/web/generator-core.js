@@ -1427,7 +1427,7 @@ function generateFillBlock(g, id, name, totalLength, fillBeats, anchor, opts) {
   const fillKickHits = feel === 'halftime' ? Math.max(1, Math.round(rawFillKickHits/2)) : rawFillKickHits;
   const kickMask = endAnchoredMask(opts.fillKickMode, fillKickHits, kickSteps, fillKickSeed, fillKickSubdivision);
   if (!data.kick) data.kick = [];
-  kickMask.forEach((on, i) => { if (on) data.kick.push({ beat: warpAbsoluteBeat(fillOffset + i/fillKickSubdivision, feel), vel: 115 }); });
+  kickMask.forEach((on, i) => { if (on) data.kick.push({ beat: warpAbsoluteBeat(fillOffset + i/fillKickSubdivision, feel), vel: 112 }); });
   data.kick.sort((a,b) => a.beat-b.beat);
 
   return { id, name, generated:true, numerator:num, length: totalLength, fillBeats, fillAnchor: anchor, fillInstruments, fillDensity, fillVel, fillSubdivision, fillKickDensity, fillKickSubdivision, fillKickSeed: opts.fillKickSeed, fillSeed, feel, isFillBlock: true, turnaroundInterval:0, velocityBuild:0, data };
@@ -1504,7 +1504,7 @@ function generateBreakBlock(parentType, g, id, totalLength, breakBeats, opts) {
   const kickHits = feel === 'halftime' ? Math.max(1, Math.round(rawKickHits/2)) : rawKickHits;
   const kickMask = endAnchoredMask(opts.breakKickMode, kickHits, kickSteps, breakKickSeed, breakKickSubdivision);
   if (!data.kick) data.kick = [];
-  kickMask.forEach((on, i) => { if (on) data.kick.push({ beat: warpAbsoluteBeat(grooveBeats + i/breakKickSubdivision, feel), vel: 115 }); });
+  kickMask.forEach((on, i) => { if (on) data.kick.push({ beat: warpAbsoluteBeat(grooveBeats + i/breakKickSubdivision, feel), vel: 112 }); });
   data.kick.sort((a,b) => a.beat-b.beat);
   return { id, name: SECTION_LABELS[parentType+'Break'] || (parentType+'Break'), generated:true, numerator:num, length: totalLength, breakBeats, breakInstruments, breakDensity, breakFillVel, breakSubdivision, breakKickDensity, breakKickSubdivision, breakKickSeed: opts.breakKickSeed, breakSeed, breakParentId: parentType, turnaroundInterval:0, velocityBuild:0, data };
 }
@@ -1927,12 +1927,12 @@ function neTurnaroundNotesForBar(block, tid, barIdx, len, num, sourceBar) {
     kickMask.forEach((on, i) => {
       if (!on) return;
       const beat = (kickTotalSteps - kickZoneSteps + i) / kickSubdivision;
-      if (!hasNoteNear(sourceBar, beat)) out.push({ beat: beat + barIdx * num, vel: 115, turnaround: true });
+      if (!hasNoteNear(sourceBar, beat)) out.push({ beat: beat + barIdx * num, vel: 112, turnaround: true });
     });
   }
   if ((block.turnaroundCrash !== false) && tid === 'crash1' && !hasNoteNear(sourceBar, 0)) {
     const targetBarIdx = (barIdx + 1 < len) ? barIdx + 1 : 0;
-    out.push({ beat: targetBarIdx * num, vel: 115, turnaround: true });
+    out.push({ beat: targetBarIdx * num, vel: 112, turnaround: true });
   }
   return out;
 }

@@ -516,7 +516,7 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 #blockPaletteWrap { display:flex; align-items:stretch; gap:10px; height:36px; position:relative; }
 #blockPaletteWrap.mx-timeline-on { height:50px; }
 #blockPaletteWrap.mx-timeline-on .transport-group { align-self:flex-start; height:36px; }
-/* Mixer tab: read-only song timeline in the transport row (ruler on top, clips below). */
+/* Mixer and Drum Engine tabs: read-only song timeline in the transport row (ruler on top, clips below). */
 #mxTimeline { position:relative; flex:1 1 auto; min-width:0; overflow:hidden; background:var(--bg); border:1px solid var(--border); border-radius:var(--r); cursor:pointer; touch-action:none; user-select:none; }
 .mx-tl-ruler { position:absolute; left:0; right:0; top:0; height:16px; border-bottom:1px solid var(--border); }
 .mx-tl-mark { position:absolute; top:0; bottom:0; padding-left:3px; border-left:1px solid var(--border2); font-size:var(--fs-xs); line-height:16px; color:var(--text-bright); font-weight:700; pointer-events:none; }
@@ -1739,7 +1739,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .lim-knobs-inner { display:flex; gap:24px; justify-content:center; }
 
 /* Instrument sub-tabs in the transport row, centered, as a compact segmented control. */
-#blockPaletteWrap .de-inline-tabs { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); flex-wrap:nowrap; gap:6px; display:inline-flex; } /* buttons are .tab-btn, same as the main navigation */
+#deParamTabs { justify-content:center; flex-wrap:nowrap; gap:6px; } /* buttons are .tab-btn, same as the main navigation */
 
 /* Visible "+ Add Track" button in the toolbar corner above the track list */
 .ne-toolbar-corner .ne-add-track-btn { font-size:var(--fs-sm); padding:4px 9px; white-space:nowrap; }

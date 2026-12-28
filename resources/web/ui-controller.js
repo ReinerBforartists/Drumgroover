@@ -2371,7 +2371,7 @@ document.getElementById('rerollAllBlocksBtn').addEventListener('click', rerollAl
 document.getElementById('playBtn').addEventListener('click', () => {
   if (playing) { stopPlayback(); return; }   // Play is an on/off button
   const activeTab = document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab;
-  if (activeTab === 'timeline' || activeTab === 'mixer') playFullSong(); else playActiveBlock();
+  if (activeTab === 'timeline' || activeTab === 'mixer' || activeTab === 'drumEngine') playFullSong(); else playActiveBlock();
 });
 
 const tlZoomSlider = document.getElementById('tlZoomSlider');
@@ -2530,19 +2530,17 @@ function initTabs() {
   function switchToTab(target) {
     const btn = buttons.find(b => b.dataset.tab === target);
     if (!btn) return;
-      // Playback keeps running across tab switches within its own mode (Note Editor = block loop; Song Generator and Mixer = song).
-      // Entering a tab of the other mode stops it; Drum Engine and How To belong to neither and stop it too.
-      const tabPlayMode = target === 'noteEditor' ? 'block' : (target === 'timeline' || target === 'mixer') ? 'song' : null;
+      // Playback keeps running across tab switches within its own mode (Note Editor = block loop; Song Generator, Mixer and
+      // Drum Engine = song). Entering a tab of the other mode stops it; How To belongs to neither and stops it too.
+      const tabPlayMode = target === 'noteEditor' ? 'block' : (target === 'timeline' || target === 'mixer' || target === 'drumEngine') ? 'song' : null;
       if (playbackMode && playbackMode !== tabPlayMode) stopPlayback();
-      // The Drum Engine has no playback of its own: no Play/Stop there, so it is never unclear what would play.
-      { const el = document.getElementById('playBtn'); if (el) el.style.display = (target === 'drumEngine') ? 'none' : ''; }
       buttons.forEach(b => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.tab-panel').forEach(p => {
         p.classList.toggle('active', p.dataset.tabPanel === target);
       });
       refreshUndoRedoButtons();   // the undo buttons follow the history of the tab that is now active
       if (blockPaletteWrap) blockPaletteWrap.style.display = (target === 'howto') ? 'none' : '';
-      // Mixer & Drum Engine tabs: keep the transport row (Play/Stop/master vol),
+      // Mixer & Drum Engine tabs: keep the transport row (Play and the song timeline),
       // but hide the block chips so the tab content gets the space.
       const hidePaletteChips = target === 'mixer' || target === 'drumEngine';
       if (blockPalette) blockPalette.style.display = hidePaletteChips ? 'none' : '';
@@ -2562,11 +2560,12 @@ function initTabs() {
       if (tlOptionsMenuWrap) tlOptionsMenuWrap.style.display = (target === 'timeline') ? '' : 'none';
       if (mxOptionsMenuWrap) mxOptionsMenuWrap.style.display = (target === 'mixer') ? '' : 'none';
       const mxTimelineEl = document.getElementById('mxTimeline');
-      if (mxTimelineEl) mxTimelineEl.style.display = (target === 'mixer') ? '' : 'none';
-      if (blockPaletteWrap) blockPaletteWrap.classList.toggle('mx-timeline-on', target === 'mixer');
+      const showSongTimeline = target === 'mixer' || target === 'drumEngine';
+      if (mxTimelineEl) mxTimelineEl.style.display = showSongTimeline ? '' : 'none';
+      if (blockPaletteWrap) blockPaletteWrap.classList.toggle('mx-timeline-on', showSongTimeline);
       const mxAutoAllBtn = document.getElementById('mxAutoAllBtn');
       if (mxAutoAllBtn) mxAutoAllBtn.style.display = (target === 'mixer') ? '' : 'none';
-      if (target === 'mixer' && window.renderMixerTimeline) window.renderMixerTimeline();
+      if (showSongTimeline && window.renderMixerTimeline) window.renderMixerTimeline();
       if (mxPresetMenuWrap) mxPresetMenuWrap.style.display = (target === 'mixer') ? '' : 'none';
       if (fileMenuWrap) fileMenuWrap.style.display = (target === 'howto' || target === 'drumEngine') ? 'none' : '';
       if (editMenuWrap) editMenuWrap.style.display = (target === 'howto' || target === 'drumEngine' || target === 'mixer') ? 'none' : '';
@@ -2665,7 +2664,7 @@ function invertNoteSelection() {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.code==='Space' && e.target.tagName!=='INPUT' && e.target.tagName!=='SELECT' && document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab !== 'drumEngine') {
+  if (e.code==='Space' && e.target.tagName!=='INPUT' && e.target.tagName!=='SELECT') {
     e.preventDefault(); document.getElementById('playBtn').click();
   }
   const inField = e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA' || e.target.tagName==='SELECT';
