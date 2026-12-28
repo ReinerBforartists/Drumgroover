@@ -7,6 +7,7 @@
 #include "808InstrumentTable.h"
 #include "909Playback.h"
 #include "909RimLive.h"
+#include <string>
 
 namespace dgg {
 
@@ -29,6 +30,16 @@ inline bool VoiceForInstrument909(const InstrumentDef& d, Voice909& v)
     case EngineKind::HiHat: v = StrEq(d.circuitFamily, "Open") ? Voice909::Ho : Voice909::Hh; return true;
     default: return false;
   }
+}
+
+inline double Default909(const InstrumentDef& d, const std::string& key);
+
+// Sets a voice to the start state of a kit row: its 909 voice, the row's pot values and Pitch.
+inline void InitVoice909(const InstrumentDef& d, Voice909 v, CachedVoice909& voice)
+{
+  voice.SetVoice(v);
+  for (const char* key : { "tune909", "decay909", "attack909", "tone909", "snappy909", "level909" }) voice.SetPot(key, Default909(d, key));
+  voice.pitchRatio = DefaultOf(d, "pitchRatio", 1.0);
 }
 
 // Fixed transposition of the 909 voice of a kit row: Floor Tom 1 (sheet 1) 2 semitones, Floor Tom 2 (sheet 0) 4 semitones below the low tom (Floor Tom 3: 6 semitones, 909CustomInstruments.h).
@@ -55,7 +66,10 @@ inline nlohmann::json ControlsJson909(const InstrumentDef& d)
   return c;
 }
 
-// Adds "controls909" (and the pots' start values to "defaults", all at the nominal position 0.5) to the rows of the table JSON that play a 909 voice. The rows are those of kInstruments, in order.
+// Start value of a 909 pot of a kit row: the row's defaults in the instrument table (keys ...909); a pot without an entry starts at its nominal position.
+inline double Default909(const InstrumentDef& d, const std::string& key) { return DefaultOf(d, key.c_str(), 0.5); }
+
+// Adds "controls909" (and the pots' start values to "defaults", Default909) to the rows of the table JSON that play a 909 voice. The rows are those of kInstruments, in order.
 inline void AddControls909(nlohmann::json& table)
 {
   auto& rows = table["instruments"];
@@ -63,7 +77,7 @@ inline void AddControls909(nlohmann::json& table)
   {
     nlohmann::json c = ControlsJson909(kInstruments[i]);
     if (c.is_null()) continue;
-    for (const auto& k : c) rows[i]["defaults"][k["key"].get<std::string>()] = 0.5;
+    for (const auto& k : c) rows[i]["defaults"][k["key"].get<std::string>()] = Default909(kInstruments[i], k["key"].get<std::string>());
     rows[i]["controls909"] = std::move(c);
   }
 }

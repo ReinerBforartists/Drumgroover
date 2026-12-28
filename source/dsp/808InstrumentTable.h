@@ -53,11 +53,11 @@ constexpr ControlDef kSnareRmControls[] = {
   {"levelKnob", "Level", "Output", "Output level.", 0.0, 1.0, 0.01},
   {"pitchRatio", "Pitch", "Pitch", "Transposes the sound, digitally (not a circuit knob).", 0.67, 1.5, 0.01},
 };
-constexpr DefaultValue kSnareDefaults0[] = { {"toneKnob", 0.5}, {"snappyKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kSnareDefaults1[] = { {"toneKnob", 0.5}, {"snappyKnob", 0.3}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kSnareDefaults2[] = { {"toneKnob", 1}, {"snappyKnob", 0.4}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
+constexpr DefaultValue kSnareDefaults0[] = { {"toneKnob", 0.5}, {"snappyKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"tone909", 0.5}, {"snappy909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kSnareDefaults1[] = { {"toneKnob", 0.5}, {"snappyKnob", 0.3}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"tone909", 0.5}, {"snappy909", 0.3}, {"level909", 0.5} };
+constexpr DefaultValue kSnareDefaults2[] = { {"toneKnob", 1}, {"snappyKnob", 0.4}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"tone909", 1}, {"snappy909", 0.4}, {"level909", 0.39} };
 constexpr DefaultValue kSnareDefaults3[] = { {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kSnareDefaults4[] = { {"toneKnob", 1}, {"snappyKnob", 0.7}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
+constexpr DefaultValue kSnareDefaults4[] = { {"toneKnob", 1}, {"snappyKnob", 0.7}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"tone909", 1}, {"snappy909", 0.7}, {"level909", 0.39} };
 constexpr DefaultValue kSnareDefaults5[] = { {"levelKnob", 0.4}, {"pitchRatio", 1.1} };
 
 constexpr ControlDef kTomControls[] = {
@@ -65,21 +65,21 @@ constexpr ControlDef kTomControls[] = {
   {"levelKnob", "Level", "Output", "Output level.", 0.0, 1.0, 0.01},
   {"pitchRatio", "Pitch", "Pitch", "Transposes the drum, digitally (not a circuit knob).", 0.67, 1.5, 0.01},
 };
-constexpr DefaultValue kTomDefaults0[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults1[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults2[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults3[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults4[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults5[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults6[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults7[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults8[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults9[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults10[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults11[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults12[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults13[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kTomDefaults14[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0} };
+constexpr DefaultValue kTomDefaults0[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kTomDefaults1[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kTomDefaults2[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.29} };
+constexpr DefaultValue kTomDefaults3[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kTomDefaults4[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kTomDefaults5[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.29} };
+constexpr DefaultValue kTomDefaults6[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kTomDefaults7[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kTomDefaults8[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.29} };
+constexpr DefaultValue kTomDefaults9[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kTomDefaults10[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kTomDefaults11[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.29} };
+constexpr DefaultValue kTomDefaults12[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kTomDefaults13[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kTomDefaults14[] = { {"tuningKnob", 0.5}, {"levelKnob", 0.4}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"decay909", 0.5}, {"level909", 0.29} };
 
 constexpr ControlDef kKickControls[] = {
   {"toneKnob", "Tone", "Circuit", "Tone color.", 0.0, 1.0, 0.01},
@@ -87,8 +87,8 @@ constexpr ControlDef kKickControls[] = {
   {"levelKnob", "Level", "Output", "Output level.", 0.0, 1.0, 0.01},
   {"pitchRatio", "Pitch", "Pitch", "Transposes the kick, digitally (not a circuit knob).", 0.67, 1.5, 0.01},
 };
-constexpr DefaultValue kKickDefaults0[] = { {"decayKnob01", 0.5}, {"toneKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kKickDefaults1[] = { {"decayKnob01", 0.2}, {"toneKnob", 0.5}, {"levelKnob", 0.5}, {"pitchRatio", 1.0} };
+constexpr DefaultValue kKickDefaults0[] = { {"decayKnob01", 0.5}, {"toneKnob", 0.5}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"attack909", 0.5}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kKickDefaults1[] = { {"decayKnob01", 0.2}, {"toneKnob", 0.5}, {"levelKnob", 0.5}, {"pitchRatio", 1.0}, {"tune909", 0.5}, {"attack909", 0.5}, {"decay909", 0.2}, {"level909", 0.36} };
 
 constexpr ControlDef kHiHatOpenControls[] = {
   {"level", "Level", "Circuit", "OH/CH output level (VR7/VR8).", 0.0, 1.0, 0.01},
@@ -99,12 +99,12 @@ constexpr ControlDef kHiHatClosedControls[] = {
   {"level", "Level", "Circuit", "CH output level (VR8).", 0.0, 1.0, 0.01},
   {"pitchRatio", "Pitch", "Metal Bank", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
 };
-constexpr DefaultValue kHiHatDefaults0[] = { {"level", 0.7}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kHiHatDefaults1[] = { {"level", 0.55}, {"decayKnob01", 0.5}, {"pitchRatio", 1.1} };
-constexpr DefaultValue kHiHatDefaults2[] = { {"level", 0.7}, {"decayKnob01", 0}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kHiHatDefaults3[] = { {"level", 0.55}, {"decayKnob01", 1.0}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kHiHatDefaults4[] = { {"level", 0.55}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0} };
-constexpr DefaultValue kHiHatDefaults5[] = { {"level", 0.4}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0} };
+constexpr DefaultValue kHiHatDefaults0[] = { {"level", 0.7}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0}, {"decay909", 0.5}, {"level909", 0.5} };
+constexpr DefaultValue kHiHatDefaults1[] = { {"level", 0.55}, {"decayKnob01", 0.5}, {"pitchRatio", 1.1}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kHiHatDefaults2[] = { {"level", 0.7}, {"decayKnob01", 0}, {"pitchRatio", 1.0}, {"decay909", 0}, {"level909", 0.5} };
+constexpr DefaultValue kHiHatDefaults3[] = { {"level", 0.55}, {"decayKnob01", 1.0}, {"pitchRatio", 1.0}, {"decay909", 1}, {"level909", 0.39} };
+constexpr DefaultValue kHiHatDefaults4[] = { {"level", 0.55}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0}, {"decay909", 0.5}, {"level909", 0.39} };
+constexpr DefaultValue kHiHatDefaults5[] = { {"level", 0.4}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0}, {"decay909", 0.5}, {"level909", 0.29} };
 
 constexpr ControlDef kCymbalControls[] = {
   {"toneKnob", "Tone", "Circuit", "Tone color.", 0.0, 1.0, 0.01},
@@ -113,31 +113,31 @@ constexpr ControlDef kCymbalControls[] = {
   {"levelKnob", "Level", "Output", "Overall output gain.", 0.0, 1.0, 0.01},
 };
 constexpr DefaultValue kCymbalDefaults0[] = {
-  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 0.94}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
+  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 0.94}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kCymbalDefaults1[] = {
   {"toneKnob", 0.2}, {"levelKnob", 0.55}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 0.94}, {"decayKnob01", 0.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
 };
 constexpr DefaultValue kCymbalDefaults2[] = {
-  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 0.97}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
+  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 0.97}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kCymbalDefaults3[] = {
   {"toneKnob", 0.2}, {"levelKnob", 0.55}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 0.97}, {"decayKnob01", 0.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
 };
 constexpr DefaultValue kCymbalDefaults4[] = {
-  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.0}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
+  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.0}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kCymbalDefaults5[] = {
   {"toneKnob", 0.2}, {"levelKnob", 0.55}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.0}, {"decayKnob01", 0.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
 };
 constexpr DefaultValue kCymbalDefaults6[] = {
-  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.03}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
+  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.03}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kCymbalDefaults7[] = {
   {"toneKnob", 0.2}, {"levelKnob", 0.55}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.03}, {"decayKnob01", 0.0}, {"partialFreqsHz0", 205.3}, {"partialFreqsHz1", 369.6}, {"partialFreqsHz2", 304.4}, {"partialFreqsHz3", 522.7}, {"partialFreqsHz4", 757.0}, {"partialFreqsHz5", 550.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
 };
 constexpr DefaultValue kCymbalDefaults8[] = {
-  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.06}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 520.0}, {"partialFreqsHz1", 660.0}, {"partialFreqsHz2", 780.0}, {"partialFreqsHz3", 940.0}, {"partialFreqsHz4", 1180.0}, {"partialFreqsHz5", 1420.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
+  {"toneKnob", 0.2}, {"levelKnob", 0.7}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.06}, {"decayKnob01", 1.0}, {"partialFreqsHz0", 520.0}, {"partialFreqsHz1", 660.0}, {"partialFreqsHz2", 780.0}, {"partialFreqsHz3", 940.0}, {"partialFreqsHz4", 1180.0}, {"partialFreqsHz5", 1420.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kCymbalDefaults9[] = {
   {"toneKnob", 0.2}, {"levelKnob", 0.55}, {"spread", 0.0}, {"ht3Scale", 1.0}, {"diagVca1OutScale", 1.0}, {"diagVca2OutScale", 1.0}, {"diagVca3OutScale", 1.0}, {"diagHp2R114Scale", 1.0}, {"level", 0.53}, {"pitchRatio", 1.06}, {"decayKnob01", 0.0}, {"partialFreqsHz0", 520.0}, {"partialFreqsHz1", 660.0}, {"partialFreqsHz2", 780.0}, {"partialFreqsHz3", 940.0}, {"partialFreqsHz4", 1180.0}, {"partialFreqsHz5", 1420.0}, {"partialLevel0", 0.6}, {"partialLevel1", 0.6}, {"partialLevel2", 0.6}, {"partialLevel3", 0.6}, {"partialLevel4", 1.4}, {"partialLevel5", 1.4}
@@ -150,19 +150,19 @@ constexpr ControlDef kRideControls[] = {
   {"levelKnob", "Level", "Output", "Overall output gain.", 0.0, 1.0, 0.01},
 };
 constexpr DefaultValue kRideDefaults0[] = {
-  {"toneKnob", 0.15}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.65}
+  {"toneKnob", 0.15}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.65}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kRideDefaults1[] = {
-  {"toneKnob", 0.7}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 1.0}
+  {"toneKnob", 0.7}, {"levelKnob", 0.7}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 1.0}, {"tune909", 0.5}, {"level909", 0.5}
 };
 constexpr DefaultValue kRideDefaults2[] = {
-  {"toneKnob", 0.85}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.25}
+  {"toneKnob", 0.85}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.25}, {"tune909", 0.5}, {"level909", 0.39}
 };
 constexpr DefaultValue kRideDefaults3[] = {
-  {"toneKnob", 1.0}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 1.0}
+  {"toneKnob", 1.0}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 1.0}, {"tune909", 0.5}, {"level909", 0.39}
 };
 constexpr DefaultValue kRideDefaults4[] = {
-  {"toneKnob", 0.6}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.7}
+  {"toneKnob", 0.6}, {"levelKnob", 0.55}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.7}, {"tune909", 0.5}, {"level909", 0.39}
 };
 constexpr DefaultValue kRideDefaults5[] = {
   {"toneKnob", 0.8}, {"levelKnob", 0.4}, {"pitchRatio", 1.0}, {"vca1BiasOhm", 2000000.0}, {"vca2BiasOhm", 2000000.0}, {"vca3BiasOhm", 2000000.0}, {"level", 0.53}, {"decayKnob01", 0.1}

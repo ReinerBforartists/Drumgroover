@@ -100,7 +100,7 @@ void DrumGroover::Setup909Pools(double sampleRate)
   for (int i = 0; i < dgg::kNumInstruments; ++i)
   {
     dgg::Voice909 v;
-    if (dgg::VoiceForInstrument909(dgg::kInstruments[i], v)) for (auto& voice : m909Pools[i].Voices()) { voice.SetVoice(v); voice.basePitch = dgg::BasePitchForInstrument909(dgg::kInstruments[i]); if (dgg::kInstruments[i].kind == dgg::EngineKind::Tom) { voice.pitchRatio = dgg::DefaultOf(dgg::kInstruments[i], "pitchRatio", 1.0); } }
+    if (dgg::VoiceForInstrument909(dgg::kInstruments[i], v)) for (auto& voice : m909Pools[i].Voices()) { voice.SetVoice(v); voice.basePitch = dgg::BasePitchForInstrument909(dgg::kInstruments[i]); }
     m909Pools[i].SetSampleRate(sampleRate);
   }
   for (auto& p : m909RimPools) p.SetSampleRate(sampleRate);

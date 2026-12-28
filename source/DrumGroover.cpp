@@ -330,6 +330,13 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
       for (auto& v : m909RimPools[dgg::kInstruments[i].poolSlot].Voices())
         for (int j = 0; j < dgg::kInstruments[i].numDefaults; ++j) Set909RimParam(v, dgg::kInstruments[i].defaults[j].key, dgg::kInstruments[i].defaults[j].value);
 
+  for (int i = 0; i < dgg::kNumInstruments; ++i)   // the 909 voices of a row start with the row's pot values (the articulations)
+  {
+    dgg::Voice909 v909;
+    if (dgg::VoiceForInstrument909(dgg::kInstruments[i], v909))
+      for (auto& v : m909Pools[i].Voices()) dgg::InitVoice909(dgg::kInstruments[i], v909, v);
+  }
+
   // Which circuit each tom instance plays (sheet, Tom/Conga switch, articulation) and its start values: the instrument table.
   ForEachTomPool([](const dgg::InstrumentDef& d, auto& pool) {
     for (auto& v : pool.Voices())

@@ -1,9 +1,9 @@
 // TR-909 fast voices: the sets that are baked at the start and protected from eviction.
 //
 // Per voice the accent codes of the two step values of a pattern (CodeForVelocity909; one code for a PCM voice), so that such a hit finds its set once the start bake is done.
-// Knob state and noise path are those of the models (fixed knob positions, 5 us reference source).
+// Pot states: the nominal positions and the start values of every kit row; noise path: the 5 us reference source.
 #pragma once
-#include "909Playback.h"
+#include "909Kit.h"
 #include <set>
 #include <vector>
 
@@ -30,6 +30,19 @@ inline std::vector<SetKey909> FactoryDefaultKeys909(int sampleRateHz)
   for (int v = 0; v < static_cast<int>(Voice909::kCount); ++v)
   {
     const std::vector<SetKey909> keys = KeysForParams909(static_cast<Voice909>(v), 0, sampleRateHz);
+    out.insert(out.end(), keys.begin(), keys.end());
+  }
+  // The pot states of the kit rows (the articulations); rows with the same state share their sets.
+  std::set<std::pair<int, uint64_t>> seen;
+  for (const SetKey909& k : out) seen.insert({ static_cast<int>(k.voice), k.params });
+  for (const InstrumentDef& d : kInstruments)
+  {
+    Voice909 v;
+    if (!VoiceForInstrument909(d, v)) continue;
+    CachedVoice909 row;
+    InitVoice909(d, v, row);
+    if (!seen.insert({ static_cast<int>(v), row.Params() }).second) continue;
+    const std::vector<SetKey909> keys = KeysForParams909(v, row.Params(), sampleRateHz);
     out.insert(out.end(), keys.begin(), keys.end());
   }
   return out;
