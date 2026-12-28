@@ -114,7 +114,7 @@ void PreviewScheduler::Advance(double bpm, int nFrames, double sampleRate, std::
         const auto found = mVelOverride.find(VelocityKey(ev.trackId, ev.beatAbs));
         if (found != mVelOverride.end()) vel = found->second;
       }
-      due.push_back({&ev.trackId, vel, sampleOffset, ev.accent, ev.totalAcc});
+      due.push_back({&ev.trackId, vel, sampleOffset, ev.accent, ev.totalAcc, ev.strong});
     });
 
   // Persist the position for the next block, but only if Start() has not set a new one in the meantime.

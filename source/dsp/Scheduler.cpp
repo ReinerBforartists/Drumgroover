@@ -75,7 +75,7 @@ void Scheduler::Advance(double hostPpqPos, double bpm, bool transportIsPlaying,
     },
     [&](const PatternEvent& ev, double beatIntoBlock) {
       const int sampleOffset = std::clamp(static_cast<int>(std::lround(beatIntoBlock * samplesPerBeat)), 0, nFrames - 1);
-      due.push_back({&ev.trackId, ev.vel, sampleOffset, ev.accent, ev.totalAcc});
+      due.push_back({&ev.trackId, ev.vel, sampleOffset, ev.accent, ev.totalAcc, ev.strong});
     });
 
   std::sort(due.begin() + first, due.end(),

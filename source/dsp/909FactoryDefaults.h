@@ -14,7 +14,7 @@ inline std::vector<SetKey909> KeysForParams909(Voice909 voice, uint64_t params, 
 {
   std::vector<SetKey909> out;
   std::set<int> codes;
-  for (const double velocity : { 0.0, 1.0 }) codes.insert(CodeForVelocity909(voice, velocity));
+  for (const bool strong : { false, true }) codes.insert(CodeForVelocity909(voice, 1.0, { 0, false, strong }));
   for (int code : codes)
   {
     SetKey909 k; k.voice = voice; k.params = params; k.accentCode = code;

@@ -50,17 +50,62 @@ constexpr double kPcmAccentInputVolts909 = 5.0;
 // Accent values of the Nava firmware. A sequencer step writes the DAC code of its instrument (normal 25, strong 50), plus 4 x totalAcc (0..13) on a step of the Total Accent row: at most 102.
 // MIDI input writes the velocity as the DAC code.
 constexpr int kNormalCode909 = 25, kStrongCode909 = 50, kTotalAccSteps909 = 13;
-constexpr double kStrongVelocity909 = 113.5 / 127.0;   // from this velocity on a note of the pattern is the strong step value
 inline int TotalAccSteps909(double amount01) { return static_cast<int>(std::lround(std::clamp(amount01, 0.0, 1.0) * kTotalAccSteps909)); }
 inline int TotalAccentAdd909(int steps) { return 4 * std::clamp(steps, 0, kTotalAccSteps909); }
-// How the next triggers get their code, set by the audio thread before it triggers.
-struct TotalAccent909 { int add = 0; bool dacDirect = false; };   // add: Total Accent on top of the step value; dacDirect: MIDI input, the velocity is the code
+// Instrument accent of a note: +25 codes on top of the step value, Total Accent on top of that (strong: the note carries the accent).
+struct TotalAccent909 { int add = 0; bool dacDirect = false; bool strong = false; };   // add: Total Accent; dacDirect: MIDI input, the velocity is the code
 inline TotalAccent909& NextTotalAccent909() { static thread_local TotalAccent909 t; return t; }   // per audio thread (several plugin instances)
 inline int HitCode909(double velocity01, const TotalAccent909& t)
 {
-  const double v = std::clamp(velocity01, 0.0, 1.0);
-  if (t.dacDirect) return static_cast<int>(std::lround(v * kMaxAccentCode909));
-  return (v >= kStrongVelocity909 ? kStrongCode909 : kNormalCode909) + t.add;
+  if (t.dacDirect) return static_cast<int>(std::lround(std::clamp(velocity01, 0.0, 1.0) * kMaxAccentCode909));
+  return (t.strong ? kStrongCode909 : kNormalCode909) + t.add;
+}
+
+// Note velocity in the pattern: velocity 100 is the step value, the level follows the velocity, and the accents add on top of it along the level curve of the circuit. No set of its own is baked for this:
+// the hit plays the set of HitCode909 with the gain below. Curve: RMS 0-150 ms in dB against code 25, NGSpice, pots at nominal.
+enum class LevelCurve909 : int { Bd = 0, Sd, Lt, Mt, Ht, Hc, Rm };
+inline double LevelOfCode909(LevelCurve909 curve, double code)
+{
+  static constexpr int kCodes[] = { 12, 16, 20, 25, 32, 40, 50, 65, 77, 90, 102, 109, 115, 127 };
+  static constexpr double kDb[7][14] = {
+    { -13.1, -7.0, -3.2, 0.0, 3.1, 5.4, 7.6, 10.1, 11.7, 13.2, 14.3, 15.0, 15.5, 16.4 },   // BD
+    { -13.2, -6.2, -2.7, 0.0, 2.4, 4.1, 5.7, 7.3, 8.3, 9.1, 9.9, 10.2, 10.5, 11.1 },       // SD
+    { -10.6, -6.0, -2.8, 0.0, 2.9, 5.3, 7.7, 10.3, 12.0, 13.5, 14.7, 15.4, 15.9, 16.8 },   // LT
+    { -10.1, -5.7, -2.7, 0.0, 2.8, 5.2, 7.5, 10.2, 11.8, 13.3, 14.5, 15.2, 15.7, 16.6 },   // MT
+    { -10.2, -5.7, -2.7, 0.0, 2.8, 5.2, 7.5, 10.2, 11.8, 13.4, 14.6, 15.2, 15.7, 16.7 },   // HT
+    { -3.6, -2.3, -1.3, 0.0, 1.5, 2.9, 4.4, 6.3, 7.5, 8.8, 9.7, 10.3, 10.7, 11.0 },        // HC
+    { -9.1, -5.1, -2.4, 0.0, 2.5, 4.6, 6.6, 8.9, 10.3, 11.5, 12.5, 13.0, 13.4, 14.2 } };   // Rim
+  constexpr int kN = 14;
+  const double* db = kDb[static_cast<int>(curve)];
+  int i = 1;
+  while (i < kN - 1 && code > kCodes[i]) ++i;
+  const double x = std::clamp((code - kCodes[i - 1]) / static_cast<double>(kCodes[i] - kCodes[i - 1]), 0.0, 1.0);
+  return db[i - 1] + x * (db[i] - db[i - 1]);
+}
+// The code (12 and up, fractional) whose level is db; below the curve's level at code 12 it stays 12.
+inline double CodeOfLevel909(LevelCurve909 curve, double db)
+{
+  double lo = 12.0, hi = 127.0;
+  for (int n = 0; n < 24; ++n) { const double mid = 0.5 * (lo + hi); if (LevelOfCode909(curve, mid) < db) lo = mid; else hi = mid; }
+  return 0.5 * (lo + hi);
+}
+// Linear gain on the set of HitCode909 for a note of this velocity (1 at velocity 100; MIDI input: always 1, the velocity is the code).
+inline double VelocityGain909(LevelCurve909 curve, double velocity01, const TotalAccent909& t)
+{
+  if (t.dacDirect) return 1.0;
+  const double v = std::max(1.0, std::clamp(velocity01, 0.0, 1.0) * 127.0) / 100.0;
+  const int offset = (t.strong ? kStrongCode909 - kNormalCode909 : 0) + t.add;
+  if (offset == 0) return v;
+  const double want = 20.0 * std::log10(v), lowest = LevelOfCode909(curve, 12.0);
+  const double base = CodeOfLevel909(curve, want);
+  const double under = std::min(0.0, want - lowest);   // below the floor code the level goes on with the velocity
+  const double db = LevelOfCode909(curve, std::min(base + offset, 127.0)) - LevelOfCode909(curve, std::min(kNormalCode909 + offset, kMaxAccentCode909)) + under;
+  return std::pow(10.0, db / 20.0);
+}
+// The PCM voices have no accent input and no level curve.
+inline double VelocityGain909(Voice909 v, double velocity01, const TotalAccent909& t)
+{
+  return IsPcmVoice909(v) ? 1.0 : VelocityGain909(static_cast<LevelCurve909>(static_cast<int>(v)), velocity01, t);
 }
 
 // Anchors whose models exist (accent 0.8, 1.6, 2.4, 3.2, 4.064 V as codes 25, 50, 75, 100, 127).

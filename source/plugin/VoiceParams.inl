@@ -64,7 +64,7 @@ dgg::Block BlockFromJson(const nlohmann::json& j)
     {
       std::vector<dgg::Note> trackNotes;
       for (auto& n : notes)
-        trackNotes.push_back({ n.value("beat", 0.0), n.value("vel", 100), n.value("turnaround", false) });
+        trackNotes.push_back({ n.value("beat", 0.0), n.value("vel", 100), n.value("turnaround", false), n.value("acc", false) });
       b.data[trackId] = std::move(trackNotes);
     }
   }
@@ -203,7 +203,7 @@ dgg::FullPattern FullPatternFromJson(const nlohmann::json& j)
   {
     for (auto& e : j["events"])
       fp.events.push_back({ e.value("trackId", ""), e.value("beatAbs", 0.0), e.value("vel", 100), e.value("accent", false),
-        std::clamp(e.value("ta", 0), 0, dgg::kTotalAccSteps909) });
+        std::clamp(e.value("ta", 0), 0, dgg::kTotalAccSteps909), e.value("st", false) });
   }
   return fp;
 }
@@ -212,7 +212,10 @@ nlohmann::json NoteVectorToJson(const std::vector<dgg::Note>& notes)
 {
   nlohmann::json arr = nlohmann::json::array();
   for (const auto& n : notes)
+  {
     arr.push_back({ {"beat", n.beat}, {"vel", n.vel}, {"turnaround", n.turnaround} });
+    if (n.acc) arr.back()["acc"] = true;
+  }
   return arr;
 }
 

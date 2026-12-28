@@ -112,11 +112,11 @@ function dePreviewAccentOn() {
   return !!(el && el.classList.contains('active'));
 }
 
-// 909 engine: the instrument accent of an audition is its velocity (switch "Accent": strong note, else normal note).
+// 909 engine: an audition is a note of velocity 100, accented with the switch "Accent".
 function dePreviewVelocity() {
   if (deEngineMode !== '909') return {};
   const el = document.getElementById('dePreviewStrong');
-  return { velocity: el && el.classList.contains('active') ? NE_STRONG_VEL : NE_NORMAL_VEL };
+  return { velocity: NE_NORMAL_VEL, st: !!(el && el.classList.contains('active')) };
 }
 
 function deSendMidi(type, note) {

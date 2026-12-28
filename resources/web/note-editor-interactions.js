@@ -432,7 +432,7 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
     const sig = targetTrackId + '|' + newBeat;
     if (sig !== lastPreviewSig) {
       lastPreviewSig = sig;
-      nePreviewTrack(targetTrackId, block.data[trackId][idx].vel);
+      nePreviewTrack(targetTrackId, block.data[trackId][idx].vel, block.data[trackId][idx].acc);
     }
     const deltaBeat = newBeat - origBeat;
     followEls.forEach(f => {
@@ -455,7 +455,7 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
         selectedNotes.clear();
         selectedNotes.add(key);
       }
-      if (selectedNotes.has(key)) nePreviewTrack(trackId, block.data[trackId][idx].vel);
+      if (selectedNotes.has(key)) nePreviewTrack(trackId, block.data[trackId][idx].vel, block.data[trackId][idx].acc);
       renderNoteEditor();
       return;
     }

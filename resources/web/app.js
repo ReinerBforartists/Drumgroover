@@ -271,7 +271,7 @@ class MidiFileExporter {
     }
     const events = [];
     trackList.forEach(t => {
-      (block.data[t.id] || []).forEach(note => events.push({ trackId: t.id, beatAbs: note.beat, vel: note.vel }));
+      (block.data[t.id] || []).forEach(note => events.push({ trackId: t.id, beatAbs: note.beat, vel: note.acc && neAccentable(t.id) && deEngineMode === '909' ? Math.min(127, note.vel + NE_ACCENT_MIDI_STEP) : note.vel }));
     });
     events.sort((a, b) => a.beatAbs - b.beatAbs);
     const totalBeats = (block.length || 1) * block.numerator;

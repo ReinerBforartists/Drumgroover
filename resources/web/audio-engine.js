@@ -97,7 +97,7 @@ function syncCustomInstruments() {
 
 dggOnInstrumentTable(syncCustomInstruments);   // the instruments come with the table
 
-function triggerInstrument(ctx, track, t, vel) {
+function triggerInstrument(ctx, track, t, vel, acc) {
   if (!isTrackAudible(track.id)) return;
 
   // Embedded: play through the selected sound engine (Drum Engine tab
@@ -110,7 +110,7 @@ function triggerInstrument(ctx, track, t, vel) {
   if (typeof hostBridge !== 'undefined' && hostBridge.isEmbedded) {
     const note = track.customInstrument ? track.gm : dggGmNoteOfTrackId(track.id);
     if (note != null) {
-      hostBridge.send('midiNoteOn', { note, velocity: Math.max(1, Math.min(127, Math.round(vel))), ta: neBlockTotalAccent(findBlock(activeBlockId)) });
+      hostBridge.send('midiNoteOn', { note, velocity: Math.max(1, Math.min(127, Math.round(vel))), ta: neBlockTotalAccent(findBlock(activeBlockId)), ...(acc ? { st: true } : {}) });
       return;
     }
     // Unmapped id — fall through to the local synth as a safety net.
@@ -138,12 +138,12 @@ function triggerInstrument(ctx, track, t, vel) {
 // (see note-editor-render.js / note-editor-interactions.js). Reuses
 // triggerInstrument, so preview and playback share the same native-engine /
 // mute-solo path.
-function nePreviewTrack(trackId, vel) {
+function nePreviewTrack(trackId, vel, acc) {
   const track = trackList.find(t => t.id === trackId);
   if (!track) return;
   const ctx = getAudio();
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-  triggerInstrument(ctx, track, ctx.currentTime, vel != null ? vel : 100);
+  triggerInstrument(ctx, track, ctx.currentTime, vel != null ? vel : 100, acc);
 }
 
 function sleep(ms){ return new Promise(r=>setTimeout(r,ms)); }
@@ -200,7 +200,7 @@ function buildFullPatternPayload(getEvents, totalBeats) {
   const events = getEvents();
   return {
     totalBeats,
-    events: events.map(e => ({ trackId: e.trackId, beatAbs: e.beatAbs, vel: e.vel, ...(e.accent ? { accent: true } : {}), ...(e.ta ? { ta: e.ta } : {}) }))
+    events: events.map(e => ({ trackId: e.trackId, beatAbs: e.beatAbs, vel: e.vel, ...(e.accent ? { accent: true } : {}), ...(e.ta ? { ta: e.ta } : {}), ...(e.st ? { st: true } : {}) }))
   };
 }
 
@@ -422,6 +422,7 @@ function playActiveBlock() {
       if (!isTrackAudible(t.id)) return;   // the Note Editor's Mute/Solo
       (b.data[t.id]||[]).forEach(note => {
         const ev = { trackId:t.id, beatAbs:note.beat, vel:note.vel };
+        if (note.acc) ev.st = true;
         if (isAccent && isAccent(note.beat)) ev.accent = true;
         if (ta > 0) ev.ta = ta;
         evts.push(ev);

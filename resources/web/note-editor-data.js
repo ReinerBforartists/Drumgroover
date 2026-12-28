@@ -125,7 +125,7 @@ function neCopySelection(block) {
   const items = neResolveSelection(block);
   if (!items.length) return false;
   const anchor = Math.min(...items.map(it => it.note.beat));
-  noteClipboard = { notes: items.map(it => ({ trackId: it.trackId, offset: it.note.beat - anchor, vel: it.note.vel })) };
+  noteClipboard = { notes: items.map(it => ({ trackId: it.trackId, offset: it.note.beat - anchor, vel: it.note.vel, acc: it.note.acc })) };
   return true;
 }
 
@@ -153,7 +153,7 @@ function nePasteClipboard(block, atBeat) {
       arr.splice(collide, 1);
       replaced++;
     }
-    const pasted = { beat, vel: cn.vel };
+    const pasted = { beat, vel: cn.vel, ...(cn.acc ? { acc: true } : {}) };
     arr.push(pasted);
     (editedNotes.get(cn.trackId) || editedNotes.set(cn.trackId, []).get(cn.trackId)).push(pasted);
     touchedTracks.add(cn.trackId);
@@ -476,31 +476,32 @@ function neShadeGridNote(trackId, note) {
   const track = trackList.find(t => t.id === trackId);
   if (!els || !track) return;
   const bg = fadedColor(track.color, note.vel / 127);
-  els.forEach(el => { el.classList.toggle('ne-note-strong', neShowsStrong(trackId, note.vel)); if (!el.classList.contains('ne-note-locked')) el.style.background = bg; });
+  els.forEach(el => { el.classList.toggle('ne-note-strong', neShowsStrong(trackId, note)); if (!el.classList.contains('ne-note-locked')) el.style.background = bg; });
 }
 
-// Instrument accent (909): two velocities of a note. A note at or above NE_STRONG_MIN is shown as strong (class ne-note-strong).
-const NE_STRONG_VEL = 127, NE_NORMAL_VEL = 100, NE_STRONG_MIN = 114;
-function neIsStrong(vel) { return vel >= NE_STRONG_MIN; }
+// Instrument accent (909): a flag of the note (note.acc), added by the engine on top of the velocity, which stays as it is.
+// NE_ACCENT_MIDI_STEP: what a MIDI export adds to the velocity of an accented note.
+const NE_NORMAL_VEL = 100, NE_ACCENT_MIDI_STEP = 27;
+
 // The 909 hi-hat, crash and ride are PCM voices without an accent: their notes are never accented or marked.
 // The mute hits play an 808 voice and keep the velocity step.
 function neAccentable(trackId) {
   const r = INSTRUMENT_TABLE && INSTRUMENT_TABLE.instruments.find(x => x.id === trackId);
   return !(r && r.controls909 && /^(hihat|cymbal|ride)$/.test(r.family));
 }
-function neShowsStrong(trackId, vel) { return neAccentable(trackId) && neIsStrong(vel); }
+function neShowsStrong(trackId, note) { return !!note.acc && neAccentable(trackId); }
 
-// Makes the selected notes strong, or normal again if all of them are strong already (909 engine only).
+// Accents the selected notes, or removes the accent if all of them have it already (909 engine only).
 function neToggleNoteAccent() {
   if (deEngineMode !== '909') return;
   const block = findBlock(activeBlockId);
   if (!block) return;
   const items = neResolveSelection(block).filter(it => neAccentable(it.trackId));
   if (!items.length) { const st = document.getElementById('statusText'); if (st) st.textContent = 'Select a note first to accent it (hi-hat, crash and ride have no accent)'; return; }
-  const vel = items.every(it => neIsStrong(it.note.vel)) ? NE_NORMAL_VEL : NE_STRONG_VEL;
+  const on = !items.every(it => it.note.acc);
   neUndoable('Note accent', () => {
     const byTrack = new Map();
-    items.forEach(it => { it.note.vel = vel; (byTrack.get(it.trackId) || byTrack.set(it.trackId, []).get(it.trackId)).push(it.note); });
+    items.forEach(it => { if (on) it.note.acc = true; else delete it.note.acc; (byTrack.get(it.trackId) || byTrack.set(it.trackId, []).get(it.trackId)).push(it.note); });
     byTrack.forEach((notes, trackId) => markTrackManuallyEdited(block, trackId, notes));
     block.generated = false;
     rebuildFullFromEditedBlocks();
@@ -538,7 +539,7 @@ function neVelPreviewStart(trackId, note) {
   if (!neVelPreviewAllowed()) return;
   const tick = () => {
     if (!neVelPreviewAllowed()) { neVelPreviewStop(); return; }
-    nePreviewTrack(trackId, note.vel);
+    nePreviewTrack(trackId, note.vel, note.acc);
   };
   tick();
   neVelPreview = { note, timer: setInterval(tick, typeof deKickRetriggerMs === 'number' ? deKickRetriggerMs : 450) };
@@ -547,7 +548,7 @@ function neVelPreviewStart(trackId, note) {
 }
 // A single click on a bar plays the note once.
 function neVelPreviewOnce(trackId, note) {
-  if (neVelPreviewAllowed()) nePreviewTrack(trackId, note.vel);
+  if (neVelPreviewAllowed()) nePreviewTrack(trackId, note.vel, note.acc);
 }
 
 // A velocity changed mid-gesture: the grid note takes its shade at once, and while a block plays the change is heard at once too:

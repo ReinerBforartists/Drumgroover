@@ -1111,6 +1111,7 @@ void DrumGroover::HandleMidiNoteOn(const nlohmann::json& payload)
   velocity = std::max(1, std::min(127, velocity));
 
   IMidiMsg msg;
+  mUiPreviewStrong.store(payload.value("st", false), std::memory_order_relaxed);   // instrument accent of the note (909)
   if (payload.contains("accent"))   // Drum Engine "Preview with accent" switch
   {
     mUiPreviewAccent.store(payload.value("accent", false), std::memory_order_relaxed);

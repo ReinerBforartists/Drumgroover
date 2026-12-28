@@ -83,7 +83,7 @@ void DrumGroover::TriggerGmNoteVoices(int note, double velocity01, bool accent)
   {
     dgg::Voice909 voice909;
     if (engineMode == static_cast<int>(EngineMode::Kit909) && dgg::VoiceForInstrument909(*inst, voice909)) Trigger909(*inst, std::min(1.0, velocity01), gain);
-    else if (engineMode == static_cast<int>(EngineMode::Kit909) && dgg::RimLiveForInstrument909(*inst)) { m909RimPools[inst->poolSlot].SetNextGain(gain); m909RimPools[inst->poolSlot].Trigger(std::min(1.0, velocity01)); }
+    else if (engineMode == static_cast<int>(EngineMode::Kit909) && dgg::RimLiveForInstrument909(*inst)) { m909RimPools[inst->poolSlot].SetNextGain(gain * dgg::VelocityGain909(dgg::LevelCurve909::Rm, std::min(1.0, velocity01), dgg::NextTotalAccent909())); m909RimPools[inst->poolSlot].Trigger(std::min(1.0, velocity01)); }
     else TriggerInstrument(*inst, std::min(1.0, velocity01), gain, accent);
   }
 }
@@ -119,14 +119,14 @@ void DrumGroover::Prepare909Rim()
   for (auto& p : m909RimPools) for (auto& v : p.Voices()) v.Prepare();
 }
 
-// The accent of a 909 hit is the DAC code: step value by the velocity plus Total Accent, or the velocity itself for MIDI input (SetTotalAccent909).
+// The accent of a 909 hit is the DAC code: step value (instrument accent of the note) plus Total Accent, or the velocity itself for MIDI input (SetTotalAccent909). A note velocity sets the level (VelocityGain909).
 void DrumGroover::Trigger909(const dgg::InstrumentDef& inst, double velocity01, double gain)
 {
   const int i = static_cast<int>(&inst - dgg::kInstruments);
   if (i < 0 || i >= dgg::kNumInstruments) return;
   dgg::Voice909 v;
   const bool is909 = dgg::VoiceForInstrument909(inst, v);
-  m909Pools[i].SetNextGain(is909 ? gain * dgg::LevelNorm909(v) : gain);
+  m909Pools[i].SetNextGain(is909 ? gain * dgg::LevelNorm909(v) * dgg::VelocityGain909(v, velocity01, dgg::NextTotalAccent909()) : gain);
   const int hit = m909Pools[i].Trigger(velocity01);
   if (is909)   // the rows of one voice are one circuit
     dgg::HandOver909(m909Pools[i], hit, [&](auto&& f) { for (int j = 0; j < dgg::kNumInstruments; ++j) { dgg::Voice909 w; if (dgg::VoiceForInstrument909(dgg::kInstruments[j], w) && w == v) f(m909Pools[j]); } });
@@ -192,21 +192,21 @@ void DrumGroover::TriggerPreviewNote(const IMidiMsg& msg)
 {
   if (msg.Channel() == kCustomPreviewMidiChannel)   // custom instrument, note = registry index
   {
-    SetTotalAccent909(dgg::TotalAccSteps909(mAccentAmount.load(std::memory_order_relaxed)), mUiPreviewAccent.load(std::memory_order_relaxed));
+    SetTotalAccent909(dgg::TotalAccSteps909(mAccentAmount.load(std::memory_order_relaxed)), mUiPreviewAccent.load(std::memory_order_relaxed), false, mUiPreviewStrong.load(std::memory_order_relaxed));
     if (msg.NoteNumber() >= 0 && msg.NoteNumber() < dgg::kNumCustomInstruments && mActive.load(std::memory_order_relaxed) && !mUserMuted.load(std::memory_order_relaxed))
       TriggerCustom(msg.NoteNumber(), msg.Velocity() / 127.0, mCustomPreviewGain[msg.NoteNumber()].load(std::memory_order_relaxed), mUiPreviewAccent.load(std::memory_order_relaxed));
     return;
   }
   const bool accent = msg.Channel() == kUiPreviewMidiChannel ? mUiPreviewAccent.load(std::memory_order_relaxed) : msg.Velocity() >= 100;   // Drum Engine auditioning: accent by the switch
   // Drum Engine auditioning: its Total Accent knob and switch. Note Editor auditioning: the value of the open block, not accented.
-  if (msg.Channel() == kUiPreviewMidiChannel) SetTotalAccent909(dgg::TotalAccSteps909(mAccentAmount.load(std::memory_order_relaxed)), accent);
-  else SetTotalAccent909(mUiPreviewTotalAcc.load(std::memory_order_relaxed), false);
+  if (msg.Channel() == kUiPreviewMidiChannel) SetTotalAccent909(dgg::TotalAccSteps909(mAccentAmount.load(std::memory_order_relaxed)), accent, false, mUiPreviewStrong.load(std::memory_order_relaxed));
+  else SetTotalAccent909(mUiPreviewTotalAcc.load(std::memory_order_relaxed), false, false, mUiPreviewStrong.load(std::memory_order_relaxed));
   TriggerGmNote(msg.NoteNumber(), msg.Velocity() / 127.0, accent);
 }
 
-void DrumGroover::SetTotalAccent909(int steps, bool accented, bool dacDirect)
+void DrumGroover::SetTotalAccent909(int steps, bool accented, bool dacDirect, bool strong)
 {
-  dgg::NextTotalAccent909() = { accented ? dgg::TotalAccentAdd909(steps) : 0, dacDirect };
+  dgg::NextTotalAccent909() = { accented ? dgg::TotalAccentAdd909(steps) : 0, dacDirect, strong };
 }
 
 // The host reports its sample rate after construction (and again when it changes). The voices must follow it: the cache keys of
@@ -509,7 +509,7 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
       {
         const dgg::DueEvent& ev = mergedDueEvents[evIdx];
         dgg::NoiseStream909::SetTriggerSample(streamBlockStart + static_cast<uint64_t>(pos));
-        SetTotalAccent909(ev.totalAcc, ev.accent);
+        SetTotalAccent909(ev.totalAcc, ev.accent, false, ev.strong);
         auto trackIt = std::find_if(mTracks.begin(), mTracks.end(),
           [&](const dgg::Track& t) { return t.id == *ev.trackId; });
         if (trackIt != mTracks.end())

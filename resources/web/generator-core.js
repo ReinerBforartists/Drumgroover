@@ -460,6 +460,7 @@ function assembleFullPattern(p, g, rng) {
     trackList.forEach(t => {
       (src[t.id]||[]).forEach(note => {
         const ev = { trackId: t.id, beatAbs: startBeat + note.beat, vel: note.vel };
+        if (note.acc) ev.st = true;
         if (isAccent && isAccent(note.beat)) ev.accent = true;
         if (ta > 0) ev.ta = ta;
         events.push(ev);
@@ -795,7 +796,7 @@ function tileInstrumentPhrase(block, g, trackId, phrase) {
     const srcBar = bar % phrase;
     source.filter(n => n.beat >= srcBar * num && n.beat < (srcBar + 1) * num).forEach(n => {
       const vel = Math.max(1, Math.min(127, Math.round(n.vel - buildAt(srcBar) + buildAt(bar))));
-      out.push({ beat: n.beat - srcBar * num + bar * num, vel });
+      out.push({ beat: n.beat - srcBar * num + bar * num, vel, acc: n.acc });
     });
   }
   block.data[trackId] = out.sort((a, b) => a.beat - b.beat);
@@ -1479,7 +1480,7 @@ function generateBreakBlock(parentType, g, id, totalLength, breakBeats, opts) {
         const localBeat = n.beat - srcBar*num;
         if (localBeat < -0.0001 || localBeat >= num) return;
         const absBeat = localBeat + barIdx*num;
-        if (absBeat < grooveBeats - 0.0001) data[tid].push({ beat: absBeat, vel: n.vel });
+        if (absBeat < grooveBeats - 0.0001) data[tid].push({ beat: absBeat, vel: n.vel, acc: n.acc });
       });
     });
   }
@@ -1962,14 +1963,14 @@ function replicateGroupAcrossLength(block, g, trackIds, phraseLen) {
       const srcLo = sourceBarIdx * num;
       const sourceBar = phraseSource
         .filter(n => n.beat >= srcLo && n.beat < srcLo + num)
-        .map(n => ({ beat: n.beat - srcLo, vel: n.vel }));
+        .map(n => ({ beat: n.beat - srcLo, vel: n.vel, acc: n.acc }));
       const buildFrac = len > 1 ? barIdx / (len - 1) : 0;
       const barSilent = silenceWindow && neIsTurnaroundBar(block, barIdx);
       sourceBar.forEach(n => {
         if (barSilent && n.beat >= windowStart) return;
         let beat = n.beat, vel = n.vel;
         if (velocityBuild > 0) vel = Math.max(1, Math.min(127, Math.round(vel + buildFrac * 20 * velocityBuild)));
-        all.push({ beat: beat + barIdx * num, vel });
+        all.push({ beat: beat + barIdx * num, vel, acc: n.acc });
       });
       if (!keepFills) neTurnaroundNotesForBar(block, tid, barIdx, len, num, sourceBar).forEach(n => all.push(n));
     }
@@ -1990,7 +1991,7 @@ function regenerateTurnaroundOverlay(block, g, trackIds) {
     const fills = [];
     for (let barIdx = 0; barIdx < len; barIdx++) {
       if (!neIsTurnaroundBar(block, barIdx)) continue;
-      const sourceBar = (byBar.get(barIdx) || []).map(n => ({ beat: n.beat - barIdx * num, vel: n.vel }));
+      const sourceBar = (byBar.get(barIdx) || []).map(n => ({ beat: n.beat - barIdx * num, vel: n.vel, acc: n.acc }));
       neTurnaroundNotesForBar(block, tid, barIdx, len, num, sourceBar).forEach(n => fills.push(n));
     }
     block.data[tid] = base.concat(fills).sort((a, b) => a.beat - b.beat);
@@ -2021,7 +2022,7 @@ function resizeBlockLength(block, g, newLength) {
       for (let b = oldLen; b < len; b++) {
         const srcLo = (b % phrase) * num;
         phraseSource.filter(n => n.beat >= srcLo && n.beat < srcLo + num)
-          .forEach(n => extra.push({ beat: (n.beat - srcLo) + b * num, vel: n.vel }));
+          .forEach(n => extra.push({ beat: (n.beat - srcLo) + b * num, vel: n.vel, acc: n.acc }));
       }
       block.data[tid] = notes.concat(extra).sort((a, b2) => a.beat - b2.beat);
     }

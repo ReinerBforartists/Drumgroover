@@ -470,6 +470,7 @@ void DrumGroover::HandleCustomPreview(const nlohmann::json& payload)
   IMidiMsg msg;
   const int vel = std::clamp(payload.value("velocity", 127), 1, 127);   // the volume knob is applied to the output, not to the velocity
   mUiPreviewAccent.store(payload.value("accent", false), std::memory_order_relaxed);
+  mUiPreviewStrong.store(payload.value("st", false), std::memory_order_relaxed);
   msg.MakeNoteOnMsg(k, vel, 0, kCustomPreviewMidiChannel);
   if (!GetBypassed()) mPreviewQueue.Push(msg);
   DGG_Log("HandleCustomPreview: instrument=" + std::string(dgg::CustomInstrument(k).name));
@@ -502,10 +503,10 @@ double DrumGroover::AccentFor(bool accent) const
 void DrumGroover::TriggerCustom(int k, double velocity01, double gain, bool accent)
 {
   gain *= dgg::LevelNormCustom(dgg::CustomInstrument(k));
-  if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909)   // a 909 instrument: its accent comes from the velocity alone
+  if (dgg::CustomInstrument(k).kind == dgg::CustomKind::Kit909)   // a 909 instrument: DAC code and velocity level as for the kit voices
   {
     auto& pool = m909CustomPools[k];
-    pool.SetNextGain(gain);
+    pool.SetNextGain(gain * dgg::VelocityGain909(static_cast<dgg::Voice909>(dgg::CustomInstrument(k).arg), velocity01, dgg::NextTotalAccent909()));
     const int hit = pool.Trigger(velocity01);
     dgg::HandOver909(pool, hit, [&](auto&& f) { f(pool); });   // Hand Clap: one circuit per instrument
     return;
