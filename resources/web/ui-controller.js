@@ -2869,6 +2869,7 @@ function applyEnergyMacro(draggedId, draggedVal) {
     const start = energyMacroGesture.startVals[id];
     if (!(start > 0)) return;
     const el = document.getElementById(id);
+    if (el.disabled) return;   // a locked group keeps its hand edits
     const lo = parseFloat(el.min) || 0, hi = parseFloat(el.max) || 100;
     const next = Math.min(hi, Math.max(lo, Math.round(start * factor)));
     if (+el.value !== next) {

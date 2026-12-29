@@ -39,6 +39,7 @@ function attachTripletRangeDrag(row, block, numerator, pxPerBeat, g, engineGroup
     e.stopPropagation();
     if (drag.moved) {
       suppressNextRowClick = true;
+      setTimeout(() => { suppressNextRowClick = false; }, 0);
       const rect = row.getBoundingClientRect();
       const scale = currentUIScale();
       const x1 = (drag.sx - rect.left) / scale, x2 = (e.clientX - rect.left) / scale;
@@ -171,9 +172,10 @@ function attachRowPaintDrag(row, block, t, ctx, refs) {
   row.addEventListener('pointerdown', (e) => {
     if (e.button === 0) {
       if (!e.ctrlKey) return;
-      if (e.target !== row) return;
+      const dia = e.target.classList.contains('ne-note') && !e.target.classList.contains('ne-note-locked') ? e.target : null;
+      if (e.target !== row && !dia) return;
       e.stopPropagation();
-      paint = { sx: e.clientX, sy: e.clientY, moved: false, mode: null, touched: new Set(), entries: [] };
+      paint = { sx: e.clientX, sy: e.clientY, moved: false, mode: null, touched: new Set(), entries: [], dia };
     }
   });
 
@@ -203,8 +205,12 @@ function attachRowPaintDrag(row, block, t, ctx, refs) {
   const finish = (e) => {
     if (!paint) return;
     const p = paint; paint = null;
-    if (!p.moved) return;
+    if (!p.moved) {   // Ctrl+click on a note selects it
+      if (p.dia) neClickSelectNote(p.dia.dataset.selKey, false);
+      return;
+    }
     e.stopPropagation();
+    setTimeout(() => { suppressNextRowClick = false; }, 0);
     if (p.button === 2) suppressNextContextMenu = true;
     if (!p.entries.length) return;
     const beforeLocked = snapshotLocked(block);
@@ -376,7 +382,7 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
   let lastPreviewSig=null;
   dia.addEventListener('click', (e) => e.stopPropagation());
   dia.addEventListener('pointerdown', (e) => {
-    if (e.button===2) return;
+    if (e.button===2 || e.ctrlKey) return;   // Ctrl+drag belongs to the row's pencil (attachRowPaintDrag)
     e.stopPropagation();
     dragging=true; moved=false; startX=e.clientX; startY=e.clientY; origBeat=block.data[trackId][idx].beat;
     targetTrackId = trackId;
