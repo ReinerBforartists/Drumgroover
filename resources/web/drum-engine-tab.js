@@ -548,9 +548,9 @@ function deBuildParamKnob(family, def, index, note) {
   dial.dataset.index = String(index === undefined ? -1 : index);
   const padAxis = DE_FAMILY_PAD_AXIS[family];
   const pad909Axis = DE_FAMILY_PAD909_AXIS[family];
-  // Closed Hi-Hat cards have no pad -> no blue "pad-linked" value arc,
-  // even if the key is in HIHAT_PAD_AXIS (e.g. 'level').
-  if ((padAxis?.[def.key] || pad909Axis?.[def.key]) && !deIsHiHatClosedNote(note)) {
+  // Closed Hi-Hat cards have no 808 pad -> no blue "pad-linked" value arc on their 808 knobs,
+  // even if the key is in HIHAT_PAD_AXIS (e.g. 'level'). Their 909 pots are on the 909 pad.
+  if (pad909Axis?.[def.key] || (padAxis?.[def.key] && !deIsHiHatClosedNote(note))) {
     const visual = dial.querySelector('.knob-visual');
     if (visual) visual.classList.add('pad-linked');
   }
@@ -752,6 +752,7 @@ function deBuildParamPanel(family, schema) {
         resetBtn.dataset.tooltip = 'Reset\nRestores all parameters to the default sound.';
         resetSlot.appendChild(resetBtn);
         resetBtn.addEventListener('click', () => {
+          container.dispatchEvent(new CustomEvent('de-reset-pads'));
           deApplyVoiceValues(deHiHatInstanceDefaults(idx), container);
         });
 
@@ -808,6 +809,20 @@ function deBuildParamPanel(family, schema) {
           deWireClusterZoom(zoomShell);
           container.appendChild(zoomShell);
         }
+      }
+
+      // The morph pad of the 909 pots (closed and open hats).
+      if (family === 'hihat' && groups909) {
+        const unit909 = deBuildInstancePadUnit({
+          inst, container, titleRowEl: resetSlot, family, padFamily: 'hihat909', noVolume: true, commitOnRelease: true,
+          axisConfig: DE_FAMILY_PAD909_AXIS.hihat, logParams: new Set(), cornersCache: deHiHat909PadCornersCache,
+          instanceDefaults: deHiHatInstanceDefaults,
+        });
+        const zoomShell909 = document.createElement('div');
+        zoomShell909.className = 'knob-cluster de-instance-card-pad-zoom';
+        zoomShell909.dataset.engine = '909';
+        zoomShell909.appendChild(unit909.querySelector('.de-kick-pad'));
+        container.appendChild(zoomShell909);
       }
 
       cardsWrap.appendChild(container);
@@ -1076,7 +1091,7 @@ function deBuildInstancePadUnit(cfg) {
 
   const pad = document.createElement('div');
   pad.className = 'de-kick-pad';
-  pad.dataset.tooltip = 'Morph Pad\nDrag to blend the sound between the four corner presets. Keeps retriggering while held.\nA hollow dot means a knob below was changed by hand and no longer matches — drag again to resync.';
+  pad.dataset.tooltip = 'Morph Pad\nDrag to blend the sound between the four corner presets. Keeps retriggering while held.\nA hollow dot means a knob was changed by hand and no longer matches — drag again to resync.';
   const dot = document.createElement('div');
   dot.className = 'de-kick-pad-dot';
   pad.appendChild(dot);
@@ -1200,6 +1215,7 @@ function deBuildInstancePadUnit(cfg) {
   pad.addEventListener('pointermove', (e) => { if (dragging) setFromEvent(e); });
   pad.addEventListener('pointerup', () => {
     dragging = false;
+    applyToSliders(x, y);   // the position at release counts, also when it is reached between two retriggers
     stopLoop();
     // The pad of the 909 pots ends a knob drag: the final values are committed like those of a released knob (the cache sets of the final pot state are baked).
     if (cfg.commitOnRelease) for (const key in axisConfig) if (sliders[key]) deSendVoiceParamCommit(family, key, Number(sliders[key].value), inst.index);
@@ -1347,10 +1363,18 @@ const DE_FAMILY_PAD_AXIS = {
   ride: RIDE_PAD_AXIS,
 };
 
+// The 909 hats (closed and open) have the two circuit pots Level (x) and Decay (y).
+const HIHAT909_PAD_AXIS = {
+  level909: { axis: 'x', type: 'linear', spread: 0.5 },
+  decay909: { axis: 'y', type: 'linear', spread: 0.5 },
+};
+const deHiHat909PadCornersCache = new Map();
+
 // Families whose cards carry a second pad for the 909 pots.
 const DE_FAMILY_PAD909_AXIS = {
   kick: KICK909_PAD_AXIS,
   snare: SNARE909_PAD_AXIS,
+  hihat: HIHAT909_PAD_AXIS,
 };
 
 const deSnarePadCornersCache = new Map();
@@ -1418,20 +1442,6 @@ function deInitFocusSidebar() {
 
 let deParamTabsBuilt = false;
 
-// Knob groups and Volume of an editor card form one block, and that block is the accessible zoom unit (the pad stays out of it).
-function deGroupCardControls(card) {
-  if (card.querySelector('.de-instance-card-ctrls')) return;
-  const knobs = card.querySelector('.de-instance-card-knobs');
-  const vol = card.querySelector('.de-instance-card-vol');
-  if (!knobs || !vol) return;
-  const block = document.createElement('div');
-  block.className = 'de-instance-card-ctrls';
-  card.insertBefore(block, vol);
-  block.appendChild(knobs);
-  block.appendChild(vol);
-  deWireCardZoom(block);
-}
-
 // The pad's axis legends come from DE_FAMILY_PAD_AXIS (the 909 pad: DE_FAMILY_PAD909_AXIS): the parameter name between a "-" and a "+" end,
 // under the pad (X) and left of it (Y). An inverted axis (see dePadCornerValue) has its "-" at the far end: Y with invert has "-" at the top.
 function deAddPadAxisCaptions(card, family) {
@@ -1464,64 +1474,53 @@ function deAddCaptionsToPad(card, pad, cfg) {
   }
 }
 
-// Master-detail: each panel shows one editor card at a time, picked from a list on the left. All cards stay in the DOM
-// (their state and wiring are untouched); CSS hides the ones that are not selected. The list follows the cards if they are rebuilt.
-function deInstallMasterDetail(panel) {
+// Card grid: every articulation of a family is one card (knob groups, Volume and pad side by side), and a whole card is the
+// accessible zoom unit. The panel scrolls vertically, row by row, when the cards do not fit.
+const DE_GRID_COLUMNS = { kick: 2, snare: 2, hihat: 2, ride: 2, cymbal: 2, tom: 3, custom: 3 };
+
+// Knob groups and Volume share one row.
+function deGroupCardControls(card) {
+  if (card.querySelector('.de-instance-card-ctrls')) return;
+  const knobs = card.querySelector('.de-instance-card-knobs');
+  const vol = card.querySelector('.de-instance-card-vol');
+  if (!knobs || !vol) return;
+  const block = document.createElement('div');
+  block.className = 'de-instance-card-ctrls';
+  card.insertBefore(block, vol);
+  block.appendChild(knobs);
+  block.appendChild(vol);
+}
+
+function deInstallCardGrid(panel) {
   const cards = panel.querySelector(':scope > .de-instance-cards');
-  if (!cards || panel._deMasterDetail) return;
-  panel._deMasterDetail = true;
+  if (!cards || panel._deCardGrid) return;
+  panel._deCardGrid = true;
   const md = document.createElement('div'); md.className = 'de-md';
-  const list = document.createElement('div'); list.className = 'de-card-list';
-  panel.insertBefore(md, cards); md.appendChild(list); md.appendChild(cards);
+  panel.insertBefore(md, cards); md.appendChild(cards);
   const family = panel.dataset.family;
-  // Toms and cymbals come in numbered drums with several articulations: "Rack Tom 1 Center" is listed as the group "Rack Tom 1"
-  // with the indented entry "Center".
-  const GROUPED = /^((?:Rack|Floor) Tom \d+|Cymbal \d+)\s+(.+)$/;
-  // The family name is already on the tab: "Snare Center" is listed as "Center".
-  const FLAT_PREFIX = { kick: /^Kick\s+/, snare: /^Snare\s+/, hihat: /^Hi-Hat\s+/, ride: /^Ride\s+/ };
+  cards.style.setProperty('--de-cols', DE_GRID_COLUMNS[family] || 2);
   const sync = () => {
-    const all = [...cards.querySelectorAll(':scope > .de-instance-card')];
-    let sel = all.findIndex(c => c.classList.contains('de-card-selected'));
-    if (sel < 0) sel = 0;
-    list.innerHTML = '';
-    const lo = DGInstrument.lightness('note-min'), hi = DGInstrument.lightness('note-max');
-    let col = null, lastGroup = null;
-    all.forEach((card, i) => {
-      card.classList.toggle('de-card-selected', i === sel);
+    cards.querySelectorAll(':scope > .de-instance-card').forEach((card) => {
       deAddPadAxisCaptions(card, family);
       deGroupCardControls(card);
-      const title = card.querySelector('.de-instance-card-title');
-      const text = title ? title.textContent : '';
-      const m = GROUPED.exec(text);
-      if (m) {
-        if (m[1] !== lastGroup) {
-          col = document.createElement('div'); col.className = 'de-card-col';
-          const head = document.createElement('div'); head.className = 'de-card-group'; head.textContent = m[1];
-          col.appendChild(head); list.appendChild(col);
-        }
-        lastGroup = m[1];
-      } else if (!col || lastGroup !== null) {
-        col = document.createElement('div'); col.className = 'de-card-col flat'; list.appendChild(col);
-        lastGroup = null;
-      }
-      const label = m ? m[2] : (FLAT_PREFIX[family] ? text.replace(FLAT_PREFIX[family], '') : text);
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'de-card-item' + (i === sel ? ' selected' : '');
-      item.dataset.card = i;
-      const sw = document.createElement('span'); sw.className = 'de-card-swatch';
-      const fam = family === 'hihat' ? (/open/i.test(text) ? 'hihat-open' : 'hihat-closed') : family;
-      sw.style.background = DGInstrument.css(fam, all.length > 1 ? lo + (hi - lo) * i / (all.length - 1) : (lo + hi) / 2);
-      item.appendChild(sw); item.appendChild(document.createTextNode(label));
-      item.addEventListener('click', () => {
-        all.forEach((c, k) => c.classList.toggle('de-card-selected', k === i));
-        list.querySelectorAll('.de-card-item').forEach(btn => btn.classList.toggle('selected', +btn.dataset.card === i));
-      });
-      col.appendChild(item);
+      deWireCardZoom(card);
     });
   };
   sync();
-  new MutationObserver(sync).observe(cards, { childList: true });
+  new MutationObserver(sync).observe(cards, { childList: true });   // the cards of the custom instruments are rebuilt
+}
+
+
+// Scrolls the active panel to the card of a note and marks it for a moment.
+function deRevealCard(note) {
+  const scroller = document.getElementById('deParamPanels');
+  const card = scroller?.querySelector(`.de-param-panel.active .de-artic-vol-knob[data-note="${note}"]`)?.closest('.de-instance-card');
+  if (!card) return;
+  const view = scroller.getBoundingClientRect(), rect = card.getBoundingClientRect();
+  if (rect.top < view.top || rect.bottom > view.bottom) scroller.scrollBy({ top: (rect.top - view.top) / currentUIScale() - 12, behavior: 'smooth' });
+  card.classList.add('de-card-flash');
+  clearTimeout(card._flashTimer);
+  card._flashTimer = setTimeout(() => card.classList.remove('de-card-flash'), 900);
 }
 
 function deInitVoiceParamTabs() {
@@ -1544,7 +1543,7 @@ function deInitVoiceParamTabs() {
   for (const inst of dggCustomInstruments()) customCards.appendChild(deBuildCustomEngineCard(inst.index));
   customPanel.appendChild(customCards);
   panelsWrap.appendChild(customPanel);
-  panelsWrap.querySelectorAll('.de-param-panel').forEach(deInstallMasterDetail);
+  panelsWrap.querySelectorAll('.de-param-panel').forEach(deInstallCardGrid);
   const savedFamily = dggGetItem(DE_FOCUS_FAMILY_KEY);
   const initialFamily = (savedFamily && DE_PARAM_SCHEMAS[savedFamily]) ? savedFamily : 'kick';
   tabBar.querySelectorAll('.de-param-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.family === initialFamily));
@@ -1558,6 +1557,7 @@ function deInitVoiceParamTabs() {
     tabBar.querySelectorAll('.de-param-tab-btn').forEach(b => b.classList.remove('active'));
     panelsWrap.querySelectorAll('.de-param-panel').forEach(p => p.classList.remove('active'));
     btn.classList.add('active');
+    panelsWrap.scrollTop = 0;
     panelsWrap.querySelector(`.de-param-panel[data-family="${btn.dataset.family}"]`).classList.add('active');
     deSetFocusFamily(btn.dataset.family);
   });
@@ -2492,6 +2492,7 @@ function initDrumEngineTab() {
     const el = e.target.closest('.de-key');
     if (!el) return;
     pressKey(Number(el.dataset.note), el);
+    deRevealCard(Number(el.dataset.note));
   });
   window.addEventListener('mouseup', releaseKey);
   keyboard.addEventListener('mouseleave', releaseKey);

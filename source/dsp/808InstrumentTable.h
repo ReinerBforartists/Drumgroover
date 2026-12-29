@@ -93,11 +93,11 @@ constexpr DefaultValue kKickDefaults1[] = { {"decayKnob01", 0.2}, {"toneKnob", 0
 constexpr ControlDef kHiHatOpenControls[] = {
   {"level", "Level", "Circuit", "OH/CH output level (VR7/VR8).", 0.0, 1.0, 0.01},
   {"decayKnob01", "Decay", "Circuit", "Open-hat decay length (VR3). No effect on Closed, as on the real front panel.", 0.0, 1.0, 0.01},
-  {"pitchRatio", "Pitch", "Metal Bank", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
+  {"pitchRatio", "Pitch", "Metal", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
 };
 constexpr ControlDef kHiHatClosedControls[] = {
   {"level", "Level", "Circuit", "CH output level (VR8).", 0.0, 1.0, 0.01},
-  {"pitchRatio", "Pitch", "Metal Bank", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
+  {"pitchRatio", "Pitch", "Metal", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
 };
 constexpr DefaultValue kHiHatDefaults0[] = { {"level", 0.7}, {"decayKnob01", 0.5}, {"pitchRatio", 1.0}, {"decay909", 0.5}, {"level909", 0.5} };
 constexpr DefaultValue kHiHatDefaults1[] = { {"level", 0.55}, {"decayKnob01", 0.5}, {"pitchRatio", 1.1}, {"decay909", 0.5}, {"level909", 0.39} };
@@ -109,7 +109,7 @@ constexpr DefaultValue kHiHatDefaults5[] = { {"level", 0.4}, {"decayKnob01", 0.5
 constexpr ControlDef kCymbalControls[] = {
   {"toneKnob", "Tone", "Circuit", "Tone color.", 0.0, 1.0, 0.01},
   {"decayKnob01", "Decay", "Circuit", "Ring-out length.", 0.0, 1.0, 0.01},
-  {"pitchRatio", "Pitch", "Metal Bank", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
+  {"pitchRatio", "Pitch", "Metal", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
   {"levelKnob", "Level", "Output", "Overall output gain.", 0.0, 1.0, 0.01},
 };
 constexpr DefaultValue kCymbalDefaults0[] = {
@@ -146,7 +146,7 @@ constexpr DefaultValue kCymbalDefaults9[] = {
 constexpr ControlDef kRideControls[] = {
   {"toneKnob", "Tone", "Circuit", "Tone color.", 0.0, 1.0, 0.01},
   {"decayKnob01", "Decay", "Circuit", "Ring-out length.", 0.0, 1.0, 0.01},
-  {"pitchRatio", "Pitch", "Metal Bank", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
+  {"pitchRatio", "Pitch", "Metal", "Transposes the whole metal bank.", 0.67, 1.5, 0.01},
   {"levelKnob", "Level", "Output", "Overall output gain.", 0.0, 1.0, 0.01},
 };
 constexpr DefaultValue kRideDefaults0[] = {

@@ -1645,13 +1645,23 @@ function popOutParamCluster(cluster) {
   const marginLeft = parseFloat(cs.marginLeft) || 0;
   const marginRight = parseFloat(cs.marginRight) || 0;
   const scale = currentUIScale();
+  // Taking the element out of the flow would make a snapping list scroll to another snap target.
+  const snapper = cluster.closest('.de-param-panels');
+  if (snapper) snapper.style.scrollSnapType = 'none';
   const placeholder = document.createElement('div');
   placeholder.className = 'de-param-cluster-placeholder';
   placeholder.style.width = (rect.width / scale + marginLeft + marginRight) + 'px';
   placeholder.style.height = (rect.height / scale + marginTop + marginBottom) + 'px';
+  // in a grid the placeholder takes the cell of the element (the PC-2 card has its own row)
+  placeholder.style.gridColumn = cs.gridColumn;
+  placeholder.style.order = cs.order;
+  placeholder.style.justifySelf = cs.justifySelf;
   cluster.parentNode.insertBefore(placeholder, cluster);
   cluster._a11yPlaceholder = placeholder;
-  placeFixedAt(cluster, rect); // containing-block aware (see helper above)
+  // an editor card keeps its size in the card grid, so the zoomed card covers the whole hover area
+  const isCard = cluster.classList.contains('de-instance-card');
+  if (isCard) cluster.style.height = cluster.offsetHeight + 'px';
+  placeFixedAt(cluster, rect, isCard); // containing-block aware (see helper above)
   cluster.classList.add('a11y-zoomed');
   poppedParamCluster = cluster;
   setClusterZoomOrigin(cluster);
@@ -1659,17 +1669,20 @@ function popOutParamCluster(cluster) {
 function popInParamCluster(cluster) {
   if (!cluster) return;
   cluster.style.position = ''; cluster.style.top = ''; cluster.style.left = ''; cluster.style.width = ''; cluster.style.margin = '';
+  if (cluster.classList.contains('de-instance-card')) cluster.style.height = '';
   cluster.style.removeProperty('--a11y-zoom-factor');
   cluster.classList.remove('a11y-zoomed');
   if (cluster._a11yPlaceholder) { cluster._a11yPlaceholder.remove(); cluster._a11yPlaceholder = null; }
   if (poppedParamCluster === cluster) poppedParamCluster = null;
+  const snapper = cluster.closest('.de-param-panels');
+  if (snapper) { void snapper.offsetHeight; snapper.style.scrollSnapType = ''; }
 }
 function deWireClusterZoom(cluster) {
   // inside an editor card the controls block zooms (deWireCardZoom), not its single clusters; the pad cluster does not zoom
   cluster.addEventListener('mouseenter', () => { if (!cluster.closest('.de-instance-card')) popOutParamCluster(cluster); });
   cluster.addEventListener('mouseleave', () => popInParamCluster(cluster));
 }
-// Drum Engine editor: the knob groups and Volume zoom together as one block (.de-instance-card-ctrls); the pad does not zoom.
+// Drum Engine cards: knobs, Volume and pad zoom together as one card; the single clusters inside do not zoom.
 // While zoomed the block is an overlay; the factor is capped to what fits into the window.
 function setCardZoomOrigin(card) {
   const factor = parseFloat(document.documentElement.style.getPropertyValue('--a11y-zoom-factor')) || 1.5;
@@ -1691,12 +1704,43 @@ function setCardZoomOrigin(card) {
   const scale = currentUIScale();
   card.style.transformOrigin = `${originX / scale}px ${originY / scale}px`;
 }
+// The wheel turns the knob under the pointer. A scroll that is already running keeps scrolling when a knob or a card slides
+// under the pointer, and no card zooms during it.
+const DE_SCROLL_GESTURE_MS = 300;
+let deLastScrollWheel = -Infinity;
+function deScrollRunning(now) { return now - deLastScrollWheel < DE_SCROLL_GESTURE_MS; }
+
+function deZoomCard(card) {
+  popOutParamCluster(card);
+  setCardZoomOrigin(card);
+}
 function deWireCardZoom(card) {
   if (card._cardZoomWired) return;
   card._cardZoomWired = true;
-  card.addEventListener('mouseenter', () => { popOutParamCluster(card); setCardZoomOrigin(card); });
+  const zoom = (e) => {
+    if (!document.body.classList.contains('a11y-hover-zoom') || e.buttons || deScrollRunning(e.timeStamp)) return;
+    if (poppedParamCluster !== card) deZoomCard(card);
+  };
+  card.addEventListener('mouseenter', zoom);
+  card.addEventListener('mousemove', zoom);
   card.addEventListener('mouseleave', () => popInParamCluster(card));
 }
+document.getElementById('deParamPanels')?.addEventListener('wheel', (e) => {
+  if (e.ctrlKey || e.metaKey || !e.deltaY) return;
+  const scroller = e.currentTarget;
+  if (scroller.scrollHeight <= scroller.clientHeight + 1) return;
+  const onKnob = !!e.target.closest('.ctrl');
+  if (onKnob && !deScrollRunning(e.timeStamp)) return;
+  deLastScrollWheel = e.timeStamp;
+  e.stopPropagation();   // the knob under the pointer keeps its value
+  // A zoomed card is position:fixed and does not pass the wheel on to the panel.
+  if (poppedParamCluster && poppedParamCluster.contains(e.target)) {
+    e.preventDefault();
+    popInParamCluster(poppedParamCluster);
+    scroller.scrollBy({ top: e.deltaY });
+  }
+}, { capture: true });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && poppedParamCluster) popInParamCluster(poppedParamCluster); });
 document.getElementById('deParamPanels')?.addEventListener('scroll', () => { if (poppedParamCluster) popInParamCluster(poppedParamCluster); });
 
 // Mixer per-slot knob panels (.mixer-rack .strip-knobs, Pan/Rev/Del). In-place

@@ -316,10 +316,10 @@ body.a11y-hover-zoom .ne-sidebar-top:hover .ctrl, body.a11y-hover-zoom .ne-sideb
 /* Polyphony / Accent sit in the left column at the window edge: zoom grows to the right and downward from the cluster's top-left corner, not out of the window. */
 body.a11y-hover-zoom #dePolyRow .knob-cluster { transform-origin:top left; }
 
-/* Drum Engine editor: knob groups and Volume zoom as one block (deGroupCardControls / deWireCardZoom); the pad does not zoom. */
-body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls { padding:4px; margin:-4px; transition:transform .12s ease; }
-body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed { transform:scale(var(--a11y-zoom-factor, 1.5)); z-index:40; background:var(--raised); border-radius:6px; box-shadow:0 6px 20px var(--black-a55); }
-body.a11y-hover-zoom #deParamPanels .de-instance-card-ctrls.a11y-zoomed .ctrl { background:transparent; }
+/* Drum Engine: a whole card (knobs, Volume and pad) zooms as one unit (deWireCardZoom). */
+body.a11y-hover-zoom #deParamPanels .de-instance-card { transition:transform .12s ease; }
+body.a11y-hover-zoom #deParamPanels .de-instance-card.a11y-zoomed { transform:scale(var(--a11y-zoom-factor, 1.5)); z-index:40; background:var(--raised); border-radius:6px; box-shadow:0 6px 20px var(--black-a55); }
+body.a11y-hover-zoom #deParamPanels .de-instance-card.a11y-zoomed .ctrl { background:transparent; }
 
 /* Placeholder reserving a popped-out cluster's spot so its siblings don't jump. */
 .de-param-cluster-placeholder { flex-shrink:0; visibility:hidden; pointer-events:none; }
@@ -1199,7 +1199,6 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-knob-groups-row { display:flex; flex-direction:row; flex-wrap:wrap; gap:16px; align-items:flex-start; }
 /* display:flex makes .knob-cluster a content-sized flex item instead of a full-width block. */
 /* Left column (kit-wide settings), centered instrument column, right column (meter): three columns of .de-lower. */
-.drum-engine-panel { --de-col:760px; }
 #dePolyRow { display:flex; flex-direction:column; gap:14px; flex:0 0 auto; width:200px; margin-top:4px; padding:10px 12px 12px; --acc:var(--amber); }
 
 /* flex-shrink:0 only in this row: in the narrow #deParamPanels card a wide cluster would otherwise be squeezed below its content width and wrap. */
@@ -1213,7 +1212,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-engine-select option:disabled { color:var(--muted); }
 
 /* The scroll area fills the space left in .de-main, leaving the 10px panel gap between articulations and keyboard at any window size or UI scale. */
-.de-param-panels { padding:4px 0; flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; }
+.de-param-panels { padding:4px 0; flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden; scroll-snap-type:y mandatory; scrollbar-gutter:stable both-edges; scroll-padding-top:12px; }
 .de-param-panel { display:none; }
 
 .de-param-panel.active { display:flex; flex-direction:column; gap:8px; min-height:100%; }
@@ -1242,8 +1241,8 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-instance-card-title { font-size:var(--fs-lg); font-weight:600; opacity:0.85; }
 
 .de-instance-card-knobs { min-width:0; }
-/* Master-detail (deInstallMasterDetail): list of cards on the left, the selected card as one large editor. */
-/* Each family tab colours its editor card (line, headings); the knob arcs stay amber so that the blue pad-linked ones stand out. */
+/* Card grid (deInstallCardGrid): one card per articulation, knobs and Volume on the left, the pad on the right. */
+/* Each family tab colours its card grid (line, headings); the knob arcs stay amber so that the blue pad-linked ones stand out. */
 .de-param-panel[data-family="kick"] { --acc:hsl(var(--inst-kick-h), calc(var(--inst-kick-s) * 1%), 55%); }
 .de-param-panel[data-family="snare"] { --acc:hsl(var(--inst-snare-h), calc(var(--inst-snare-s) * 1%), 55%); }
 .de-param-panel[data-family="hihat"] { --acc:hsl(var(--inst-hihat-closed-h), calc(var(--inst-hihat-closed-s) * 1%), 55%); }
@@ -1254,26 +1253,23 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .de-md .knob-visual, .de-md .ctrl { --knob-arc:var(--amber); }
 .de-md .knob-visual.pad-linked { --knob-arc:var(--pad-link); }
 .de-md .ctrl .val { color:var(--value); }
-.de-md { --de-pad-size:240px; display:flex; flex-direction:column; gap:20px; align-items:stretch; flex:0 0 auto; width:var(--de-col); max-width:100%; margin:0 auto; }
-/* Selector bar above the editor: one column per numbered drum (heading + its articulations), or one row for single-instrument families. */
-.de-card-list { display:flex; flex-direction:row; flex-wrap:wrap; justify-content:center; align-items:flex-start; gap:6px 26px; padding:6px 12px; }
-.de-card-col { display:flex; flex-direction:column; align-items:stretch; gap:3px; }
-.de-card-col.flat { flex-direction:row; gap:6px; }
-.de-card-group { padding:0 4px 2px; font-size:var(--fs-sm); font-weight:600; letter-spacing:.03em; text-transform:uppercase; color:color-mix(in srgb, var(--acc) 35%, #fff); white-space:nowrap; }
-.de-card-item { flex:0 0 auto; display:flex; align-items:center; gap:10px; height:30px; padding:0 12px; background:transparent; border:0; border-radius:var(--r); color:var(--text); font:inherit; font-size:var(--fs-lg); text-align:left; white-space:nowrap; cursor:pointer; }
-.de-card-item:hover:not(.selected) { background:rgba(255,255,255,.10); color:var(--text-bright); }
-.de-card-item.selected { background:var(--on-fill); color:#fff; }
-.de-card-swatch { width:14px; height:14px; border-radius:3px; flex:0 0 auto; }
-.de-md > .de-instance-cards { flex:1 1 auto; align-items:center; }
-.de-instance-cards > .de-instance-card:not(.de-card-selected) { display:none; }
-/* The editor is centered: title and Reset on top, the knob groups with Volume in one row (Volume on the knobs' baseline), the pad below. */
-.de-md .de-instance-card { border:none; background:transparent; width:fit-content; max-width:100%; flex:0 0 auto; display:grid; grid-template-columns:auto; grid-template-areas:"title" "ctrls" "pad"; justify-content:center; justify-items:center; align-content:start; column-gap:24px; row-gap:14px; padding:10px 20px; }
+.de-md { --de-pad-size:112px; flex:0 0 auto; width:100%; min-height:100%; padding:6px 0; }
+.de-md > .de-instance-cards { display:grid; grid-template-columns:repeat(var(--de-cols, 2), 1fr); grid-auto-rows:1fr; align-items:stretch; width:max-content; margin:0 auto; gap:10px 24px; } /* all cards of an instrument have the same size */
+.de-md .de-instance-card { border:none; background:transparent; width:auto; max-width:none; display:grid; grid-template-columns:1fr auto; grid-template-rows:auto 1fr; grid-template-areas:"title pad" "ctrls pad"; align-items:start; column-gap:14px; row-gap:6px; padding:6px 8px; border-radius:var(--r); scroll-snap-align:start; } /* knobs stand at the left, a pad at the right edge; the zoomed card keeps this size */
+/* without a visible pad (hidden ones carry an inline display:none) a card is only as wide as its knobs, so the zoom enlarges no
+   empty space; the grid tracks keep the layout */
+.de-md .de-instance-card:not(:has(.de-instance-card-pad-zoom:not([style*="none"]))) { justify-self:start; column-gap:0; }
+.de-md .de-instance-card[data-custom-engine="pc2808"] { grid-column:span 2; order:1; justify-self:start; } /* many knobs: two columns at the end, next to Floor Tom 3 */
+.de-md .de-instance-card.de-card-flash { background:rgba(255,255,255,.10); }
 .de-md .de-instance-card-main { display:contents; }
-.de-md .de-instance-card-title-row { grid-area:title; justify-self:center; justify-content:center; gap:14px; }
-.de-md .de-instance-card-ctrls { grid-area:ctrls; display:flex; align-items:flex-end; gap:24px; position:relative; }
+.de-md .de-instance-card-title-row { grid-area:title; justify-content:flex-start; gap:14px; }
+/* card heading like the Polyphony heading of the left column; the controls below are indented under it */
+.de-md .de-instance-card-title { font-size:var(--fs-2xs); font-weight:600; letter-spacing:.09em; text-transform:uppercase; white-space:nowrap; opacity:1; color:color-mix(in srgb, var(--amber) 35%, #fff); }
+.de-md .de-instance-card-ctrls { grid-area:ctrls; display:flex; align-items:flex-end; gap:16px; padding-left:16px; }
+.de-md .de-instance-card-ctrls .ctrl { min-width:48px; } /* one slot width per knob, wider than the group headings: equal knob spacing on every card */
 .de-md .de-instance-card-vol { flex-direction:column; }
 .de-md .de-instance-card-vol::before { content:'Volume'; font-size:var(--fs-xs); font-weight:600; color:color-mix(in srgb, var(--acc) 35%, #fff); text-transform:uppercase; letter-spacing:.03em; margin-bottom:2px; } /* heading like Circuit / Output / Pitch */
-.de-md .de-instance-card-pad-zoom { grid-area:pad; justify-self:center; margin:0; display:grid; grid-template-columns:22px auto 22px; grid-template-areas:"y pad ." ". x ."; align-items:stretch; } /* equal side columns: the pad itself is centered, the Y legend sits in the left one */
+.de-md .de-instance-card-pad-zoom { grid-area:pad; align-self:center; margin:0; display:grid; grid-template-columns:22px auto; grid-template-areas:"y pad" ". x"; align-items:stretch; }
 .de-md .de-instance-card-pad-zoom > .de-kick-pad { grid-area:pad; }
 .de-md .de-instance-card-pad-zoom .de-kick-pad { width:var(--de-pad-size); height:var(--de-pad-size); }
 .de-pad-axis { font-size:var(--fs-sm); color:var(--label); white-space:nowrap; display:flex; align-items:center; justify-content:space-between; }
