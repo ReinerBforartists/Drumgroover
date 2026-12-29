@@ -1004,12 +1004,14 @@ function createEmptyOrDuplicateBlock(duplicate) {
   const name = uniqueName(src ? baseNameOf(src.name) + ' Copy' : 'New Block', blocksList.map(b => b.name));
   const id = 'block_' + name.toLowerCase().replace(/[^a-z0-9]/g,'_') + '_' + Date.now();
   const g = readGrid();
-  const data = {};
-  trackList.forEach(t => { data[t.id] = src ? (src.data[t.id]||[]).map(s=>({...s})) : []; });
-  if (src && src.data.accent) data.accent = src.data.accent.map(s=>({...s}));
-  blocksList.push({ id, name, generated:false, numerator:g.numerator, length: src ? (src.length||1) : 1, turnaroundInterval: src ? (src.turnaroundInterval||0) : 0, velocityBuild: src ? (src.velocityBuild||0) : 0, totalAccent: src ? neBlockTotalAccent(src) : 0, data });
+  // A copy takes every setting of the block: feel, knobs, locks, zones, seeds, fill, Break or Intro/Outro role.
+  const block = src ? JSON.parse(JSON.stringify(src)) : { numerator: g.numerator, length: 1, turnaroundInterval: 0, velocityBuild: 0, totalAccent: 0, data: {} };
+  delete block._turnaroundFillCache;
+  Object.assign(block, { id, name, generated: false });
+  trackList.forEach(t => { block.data[t.id] = block.data[t.id] || []; });
+  blocksList.push(block);
   activeBlockId = id;
-  renderBlockTabs(); renderNoteEditor();
+  renderBlockTabs(); syncKnobsToBlock(block); renderNoteEditor();
 }
 
 function createFillStyleBlock(anchor) {

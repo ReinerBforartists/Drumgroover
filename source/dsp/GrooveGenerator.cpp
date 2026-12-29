@@ -952,6 +952,20 @@ void applyPulseGroupToBlock(Block& block, const Grid& grid, const std::string& g
   applyTripletZones(block, grid, groupId, primaryTrack, densityPct, subdivision, mainVel);
 
   applyArticulationVariation(block, grid, primaryTrack, tiers, variationPct, seed + variationSeedOffset, phrase);
+
+  // A turnaround fill also plays voices of the group other than the primary one (rack and floor toms).
+  std::vector<std::string> others;
+  for (const auto& t : tiers) if (t.id != primaryTrack) others.push_back(t.id);
+  Block fills = block;
+  fills.data.clear();
+  replicateGroupAcrossLength(fills, grid, others, phrase, cache);
+  for (const auto& id : others) {
+    std::vector<Note>& track = block.data[id];
+    std::vector<double> taken;
+    for (const auto& n : track) taken.push_back(n.beat);
+    for (const auto& n : fills.data[id]) if (n.turnaround && !hasNoteNear(taken, n.beat)) track.push_back(n);
+    std::sort(track.begin(), track.end(), [](const Note& a, const Note& b) { return a.beat < b.beat; });
+  }
 }
 
 void applyHihatGroupToBlock(Block& block, const Grid& grid, double densityPct, double variationPct,

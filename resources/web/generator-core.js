@@ -1228,6 +1228,14 @@ function applyPulseGroupToBlock(block, g, groupId, primaryTrack, tiers, mainVel,
   replicateGroupAcrossLength(block, g, [primaryTrack], phrase);
   applyTripletZones(block, g, groupId, primaryTrack, densityPct, subdivision, mainVel);
   applyArticulationVariation(block, g, primaryTrack, tiers, variationPct, seed + variationSeedOffset, phrase);
+  // A turnaround fill also plays voices of the group other than the primary one (rack and floor toms).
+  const len = Math.max(1, block.length || 1);
+  tiers.filter(t => t.id !== primaryTrack).forEach(t => {
+    const track = block.data[t.id] || [];
+    const fills = [];
+    for (let barIdx = 0; barIdx < len; barIdx++) neTurnaroundNotesForBar(block, t.id, barIdx, len, g.numerator, track.map(n => ({ beat: n.beat - barIdx * g.numerator }))).forEach(n => fills.push(n));
+    if (fills.length) block.data[t.id] = track.concat(fills).sort((a, b) => a.beat - b.beat);
+  });
   applyInstrumentPhrases(block, g, groupId);
   setGroupKnobState(block, groupId, { subdivision, density: densityPct, [knobField]: variationPct, phrase });
   block.generated = false;
@@ -2000,12 +2008,12 @@ function neTurnaroundNotesForBar(block, tid, barIdx, len, num, sourceBar) {
     kickMask.forEach((on, i) => {
       if (!on) return;
       const beat = (kickTotalSteps - kickZoneSteps + i) / kickSubdivision;
-      if (!hasNoteNear(sourceBar, beat)) out.push({ beat: beat + barIdx * num, vel: 112, turnaround: true });
+      if (!hasNoteNear(sourceBar, beat)) out.push({ beat: beat + barIdx * num, vel: 115, turnaround: true });
     });
   }
   if ((block.turnaroundCrash !== false) && tid === 'crash1' && !hasNoteNear(sourceBar, 0)) {
     const targetBarIdx = (barIdx + 1 < len) ? barIdx + 1 : 0;
-    out.push({ beat: targetBarIdx * num, vel: 112, turnaround: true });
+    out.push({ beat: targetBarIdx * num, vel: 115, turnaround: true });
   }
   return out;
 }
