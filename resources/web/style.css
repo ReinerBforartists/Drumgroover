@@ -187,7 +187,7 @@ body { overflow:hidden; }
 #playBtn:disabled { opacity:1; color:#D3D4D7; background:transparent; }
 #playBtn .led { width:8px; height:8px; border-radius:50%; background:#6A707C; flex:none; }
 #playBtn.on .led { background:#9BE15D; box-shadow:0 0 8px #9BE15D; }
-/* Auto All (Mixer tab only) is not a transport control: set it apart with a gap and a divider. */
+/* Auto Inst (Mixer tab only) is not a transport control: set it apart with a gap and a divider. */
 #mxAutoAllBtn { position:relative; margin-left:14px; }
 #mxAutoAllBtn::before { content:''; position:absolute; left:-10px; top:4px; bottom:4px; width:1px; background:var(--border); }
 .btn-refresh { color:#D1D4DA; border-color:var(--border); }
@@ -1099,6 +1099,20 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 @keyframes muteMarquee { from { transform:translateX(0); } to { transform:translateX(-50%); } }
 .app-modal-overlay { position:fixed; inset:0; background:var(--black-a60); z-index:5000; display:flex; align-items:center; justify-content:center; }
 
+/* Auto gain popup (mixer-tab.js). */
+.auto-box { color:var(--text); font-size:var(--fs-lg); }
+.auto-status { display:flex; justify-content:space-between; gap:10px; margin-bottom:6px; font-variant-numeric:tabular-nums; }
+.auto-time { white-space:nowrap; }
+.auto-track { height:5px; border-radius:3px; overflow:hidden; background:var(--amber-a25); }
+.auto-bar { height:100%; width:0; background:var(--amber); transition:width 0.15s linear; }
+.auto-list { margin:10px 0; max-height:50vh; overflow-y:auto; font-variant-numeric:tabular-nums; }
+.auto-row { display:grid; grid-template-columns:1fr 60px 60px 90px; gap:8px; padding:2px 0; }
+.auto-row span:not(:first-child) { text-align:right; }
+.auto-head { color:var(--muted); }
+.auto-row span.auto-flash { animation:autoFlash .6s ease-out; }
+@keyframes autoFlash { from { background-color:var(--amber); } }
+.auto-box .btn:disabled { opacity:.35; cursor:default; }
+
 /* Baking banner (drum-engine-tab.js): floats inside .app, never takes input. */
 .bake-banner { position:absolute; left:50%; transform:translateX(-50%); width:620px; box-sizing:border-box; z-index:4000; pointer-events:none;
   padding:10px 16px; border-radius:8px; background:var(--bake-banner-bg); color:var(--value); box-shadow:0 6px 20px var(--black-a50); }
@@ -1568,7 +1582,7 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 #mxAutoAllBtn.active { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 #mxAutoAllBtn:disabled { opacity:.35; cursor:default; }
 /* Mixer Options: the two select rows share one width and sit flush right. */
-#dggMeterPeakHoldSelectMixer, #dggAutoGainMinSelect { margin-left:auto; box-sizing:border-box; width:62px; }
+#dggMeterPeakHoldSelectMixer { margin-left:auto; box-sizing:border-box; width:62px; }
 
 /* Value row directly above the fader row: the fader value over the fader (28px), the
    read-only peak value over the meter (14px), same gap/centering as .strip-fader-row so

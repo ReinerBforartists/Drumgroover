@@ -320,17 +320,6 @@
               <option value="10">10 s</option>
             </select>
           </label>
-          <label class="gm-toggle" data-tooltip="Auto Gain Time&#10;Minimum time Auto measures before it sets the fader. Longer catches rarer loud hits.">
-            Auto Gain Time
-            <select id="dggAutoGainMinSelect">
-              <option value="5">5 s</option>
-              <option value="10" selected>10 s</option>
-              <option value="15">15 s</option>
-              <option value="20">20 s</option>
-              <option value="30">30 s</option>
-              <option value="60">60 s</option>
-            </select>
-          </label>
           <div class="add-block-menu-sep"></div>
           <button class="add-block-menu-item" id="closeAllFxBtn" data-tooltip="Close all effect panels&#10;Closes every open effect panel (Limiter, EQ, ...) at once.">Close all effect panels</button>
           <div class="add-block-menu-sep"></div>
@@ -397,7 +386,7 @@
   <div id="blockPaletteWrap">
     <div class="transport-group">
       <button class="btn primary" id="playBtn" data-tooltip="Play&#10;Starts playback, a second click stops it."><span class="led" aria-hidden="true"></span>Play</button>
-      <button class="btn" id="mxAutoAllBtn" style="display:none;" data-tooltip="Auto All&#10;Runs Auto gain on Kit Gain first, then on every instrument channel, then on Master. Channels without signal are skipped. Starts playback if it is not running; click again to cancel.">Auto All</button>
+      <button class="btn" id="mxAutoAllBtn" style="display:none;" data-tooltip="Auto Inst&#10;Measures all instrument channels at once and sets their faders to their target peaks. Channels without signal are skipped. Afterwards it offers to measure the Master too. Kit Gain is not changed. Starts playback if it is not running.">Auto Inst</button>
     </div>
     <!-- Read-only view of the song timeline, shown on the Mixer and Drum Engine tabs (see renderMixerTimeline in mixer-tab.js). -->
     <div id="mxTimeline" style="display:none;"></div>

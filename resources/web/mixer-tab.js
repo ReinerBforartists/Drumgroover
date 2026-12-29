@@ -119,6 +119,7 @@
   const MASTER_FX_DEFAULT = ['eq','lim',null,null];
   // Master FX chain: EQ, Limiter.
   const MASTER_FX = ['eq','lim'];
+  const MASTER_CEILING_DB = 0;   // default of the Master limiter (FxSlotDefaultLim in Mixer.h); a limiter added elsewhere starts at FX_DEFS
 
   const BUS_CHANNELS = [
     { id:'reverbBus', name:'Reverb', isBus:true, fxKeys:['reverb'] },
@@ -349,7 +350,7 @@
 
     state[ch.id] = {
       gainDb: MIXER_DEFAULTS.gainDb, pan: MIXER_DEFAULTS.pan, mute: false, solo: false,
-      autoTargetDb: 0,
+      autoTargetDb: isMaster ? -0.3 : 0,   // Master: headroom below the limiter ceiling
       sendReverb: hasSends ? MIXER_DEFAULTS.sendReverb : null,
       sendDelay: hasSends ? MIXER_DEFAULTS.sendDelay : null,
       fxSlots,
@@ -357,6 +358,7 @@
       meter: null,
     };
     const s = state[ch.id];
+    if (isMaster) s.fx.lim.params.ceiling = MASTER_CEILING_DB;
 
     const strip = document.createElement('div');
     strip.className = 'strip' + (isMaster ? ' is-master' : '') + (isBus ? ' is-bus' : '');
@@ -1064,7 +1066,7 @@
       const step = pr.step != null ? pr.step : (pr.max - pr.min) / 100;
       const fmt = v => (step >= 1 ? String(Math.round(v)) : v.toFixed(1)) + (pr.unit || '');
       const dial = neCreateDial({
-        label: pr.label, min: pr.min, max: pr.max, step, value: p[pr.k], format: fmt, def: pr.def,
+        label: pr.label, min: pr.min, max: pr.max, step, value: p[pr.k], format: fmt, def: chId === 'master' && pr.k === 'ceiling' ? MASTER_CEILING_DB : pr.def,
         title: FX_PARAM_TIPS.lim[pr.k],
         onInput: v => { p[pr.k] = v; if (pr.k === 'ceiling') widget.setCeiling(v); refresh(); },
       });
@@ -1107,29 +1109,22 @@
   }
 
   // =========================================================================
-  // AUTO GAIN — per instrument strip. The button starts a run: the fader stays
-  // untouched while the loudest peak (the same value the meter shows, post
-  // fader) is recorded for at least the minimum time (Options) and until the peak has
-  // not grown for a moment; then the fader moves once by (target - recorded peak). The signal is linear in the
-  // fader, so the result lands on the target without overshoot. A run that is
-  // cancelled or loses the transport is discarded.
+  // AUTO GAIN — per strip, or all strips (Auto Inst). A popup measures the loudest
+  // peak of each strip (the same value the meter shows, post fader) while the song
+  // plays and goes on until the user applies or cancels; after AUTO_STABLE_MS without a
+  // higher peak the popup says so. It rests while the playback is stopped; "Measure more" continues with the peaks collected so far.
+  // Apply moves each fader once by (target - recorded peak). The signal is linear
+  // in the fader, so the recorded peak lands on the target. Auto Inst measures all
+  // instrument channels at once and, after Apply, offers to measure the Master too;
+  // Kit Gain has its own Auto button only.
   // =========================================================================
   const AUTO_SILENCE_DB = -50;    // peaks below this count as no signal (tails, noise floor)
-  const AUTO_SETTLE_MS = 2000;    // after the minimum time a run ends once the peak has not grown for this long
-  const AUTO_CAP_MS = 60000;      // a run ends at the latest after this long (with the loudest peak seen so far)
-  const AUTO_MIN_KEY = 'dggAutoGainMinSec';
-  let autoMinSec = parseFloat(dggGetItem(AUTO_MIN_KEY));   // minimum measuring time, Options > Auto Gain Time
-  if (!(autoMinSec > 0)) autoMinSec = 10;
-  const autoMinSelect = document.getElementById('dggAutoGainMinSelect');
-  if (autoMinSelect) {
-    autoMinSelect.value = String(autoMinSec);
-    if (autoMinSelect.value !== String(autoMinSec)) autoMinSelect.value = '10';
-    autoMinSelect.addEventListener('change', () => { autoMinSec = parseFloat(autoMinSelect.value); dggSetItem(AUTO_MIN_KEY, String(autoMinSec)); });
-  }
+  const AUTO_STABLE_MS = 10000;   // this long without a higher peak: the popup says that the measurement is complete enough to apply
+  const AUTO_ARM_MS = 200;        // meter values right after a start are skipped: they can hold peaks from before a fader move
   const AUTO_RAMP_MS = 400;       // fader glide to the result
-  const autoRuns = new Map();     // channel id -> run record
-  let autoAll = null;             // Auto All in progress: { stage: 'kit' | 'channels' | 'master', pending: Set of channel ids, undoItems }
-  const autoUndoStack = [];       // one entry per Auto / Auto All: { items: [{ id, gainDb }] } with the fader values before the run
+  const autoRuns = new Map();     // channel id -> { maxDb } of the measurement in the popup
+  let autoSession = null;         // open popup: { armAt, lastTick, stableMs, measuredMs, ramping, rampTimer, askMaster, asking, undoEntry, ui }
+  const autoUndoStack = [];       // one entry per Auto / Auto Inst: { items: [{ id, gainDb }] } with the fader values before the run
   const autoAllBtn = document.getElementById('mxAutoAllBtn');
   let hostPlaying = false;
 
@@ -1146,8 +1141,8 @@
     const tgtVal = tgtWrap.querySelector('.auto-target-val');
     const tgtInput = tgtWrap.querySelector('.strip-db-input');
     autoBtn.dataset.tooltip = id === 'kit'
-      ? 'Auto\nSets Kit Gain so the loudest instrument channel reaches the target peak. Starts playback if it is not running; click again to cancel.'
-      : 'Auto\nSets the fader so the loudest hit reaches the target peak. Starts playback if it is not running; click again to cancel.';
+      ? 'Auto\nMeasures the loudest instrument channel and sets Kit Gain so that it reaches the target peak. Starts playback if it is not running.'
+      : 'Auto\nMeasures the loudest hit and sets the fader so that it reaches the target peak. Starts playback if it is not running.';
     tgtWrap.dataset.tooltip = 'Target peak\nPeak level that Auto aims for. Double-click to type a value.';
     s.autoBtn = autoBtn; s.autoTgtVal = tgtVal;
     autoBtn.addEventListener('click', () => autoToggle(id));
@@ -1185,9 +1180,22 @@
 
   // The state object of a strip: channels/master live in `state`, Kit Gain has its own.
   function autoStateOf(id) { return id === 'kit' ? kitState : state[id]; }
+  // The Master fader sits before the Master's effect chain: with a limiter at its end the meter stops at the ceiling and
+  // no longer follows the fader. Then the limiter input is measured and the target ends at the ceiling. Channel faders sit
+  // behind their chain and need none of this. Returns the ceiling (dB), or null without such a limiter.
+  function autoCeilingOf(id) {
+    if (id !== 'master') return null;
+    const s = state.master;
+    const active = s.fxSlots.filter(key => key && s.fx[key] && s.fx[key].on);
+    return active[active.length - 1] === 'lim' ? s.fx.lim.params.ceiling : null;
+  }
+  function autoTargetOf(id) {
+    const ceiling = autoCeilingOf(id), target = autoStateOf(id).autoTargetDb;
+    return ceiling === null ? target : Math.min(target, ceiling);
+  }
   // Peak (dB) a run on `id` measures: the value of the strip's own meter (Kit Gain: the loudest channel input after Kit Gain).
-  function autoPeakOf(id, lv) {
-    const v = lv[id];
+  function autoPeakOf(id, lv, limIn) {
+    const v = autoCeilingOf(id) !== null ? limIn && limIn[id] : lv[id];
     return v ? Math.max(v[0], v[1]) : null;
   }
 
@@ -1196,142 +1204,209 @@
     if (s.faderEl) s.faderEl.disabled = locked;
     if (s.autoBtn) s.autoBtn.classList.toggle('active', locked);
   }
-  function autoRefreshButtons() {
-    if (autoAllBtn) autoAllBtn.classList.toggle('active', !!autoAll);
-  }
-  function autoCancel(chId) {
-    const run = autoRuns.get(chId); if (!run) return;
-    if (run.rampTimer) clearTimeout(run.rampTimer);
-    autoRuns.delete(chId);
-    autoSetLocked(chId, false);
-    if (autoAll && autoAll.pending.delete(chId) && autoAll.pending.size === 0) autoAllNextStage();
-    autoRefreshButtons();
-  }
-  function autoCancelAll() {
-    autoPushAllUndo();   // what Auto All had already applied stays undoable
-    autoAll = null;
-    for (const id of Array.from(autoRuns.keys())) autoCancel(id);
-    autoRefreshButtons();
-  }
-  function autoStart(chId) {
-    const t0 = performance.now();
-    autoRuns.set(chId, { t0, maxDb: -100, maxAtMs: t0, ramping: false });
-    autoSetLocked(chId, true);
-  }
   // Auto starts the playback itself when it is not running (Play pressed from the Mixer tab plays the song).
   function autoEnsurePlayback() {
     if (!transportActive()) { const pb = document.getElementById('playBtn'); if (pb && !pb.disabled) pb.click(); }
     return transportActive();
   }
-  function autoToggle(chId) {
-    if (autoRuns.has(chId)) { autoCancel(chId); return; }
-    if (!autoEnsurePlayback()) return;
-    autoStart(chId);
+  function autoNameOf(id) { return id === 'kit' ? 'Kit Gain' : (id === 'master' ? 'Master' : (state[id] && state[id].stripName) || id); }
+  function autoHasSignal() { return Array.from(autoRuns.values()).some(r => r.maxDb > AUTO_SILENCE_DB); }
+  // What Apply does to one strip: { from, to }, or { note } when nothing is set.
+  function autoPlan(id) {
+    const s = autoStateOf(id), run = autoRuns.get(id);
+    if (!s || !s.faderEl || !run || run.maxDb <= AUTO_SILENCE_DB) return { note: 'no signal' };
+    const lo = parseFloat(s.faderEl.min), hi = parseFloat(s.faderEl.max);
+    const wanted = s.gainDb + (autoTargetOf(id) - run.maxDb);
+    // Needing more than the fader can give means the 'peak' is not a real hit (a tail, noise): change nothing.
+    if (wanted > hi) return { note: 'out of range' };
+    return { from: s.gainDb, to: Math.round(Math.max(lo, wanted) * 10) / 10 };
   }
-  // Auto All runs in three stages: Kit Gain first (it moves every channel), then all instrument channels
-  // at the same time (their results do not depend on each other), then Master on the finished channel
-  // levels. A channel that heard nothing during the measuring time gets nothing set.
-  function autoAllNextStage() {
-    if (autoAll.stage === 'kit') {
-      const ids = Object.keys(state).filter(id => id !== 'master' && state[id].autoBtn);
-      autoAll.stage = 'channels';
-      autoAll.pending = new Set(ids);
-      if (!ids.length) { autoAllNextStage(); return; }
-      for (const id of ids) autoStart(id);
-    } else if (autoAll.stage === 'channels') {
-      autoAll.stage = 'master';
-      autoAll.pending = new Set(['master']);
-      autoStart('master');
-    } else {
-      autoPushAllUndo();
-      autoAll = null;
+
+  // Measures the strips `ids` in a popup. askMaster: offer the Master after Apply.
+  function autoOpen(title, ids, askMaster) {
+    if (autoSession || !ids.length || !autoEnsurePlayback()) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'app-modal-overlay';
+    overlay.innerHTML = '<div class="app-modal-box auto-box">'
+      + '<div class="app-modal-title"></div>'
+      + '<div class="auto-status"><span class="auto-state"></span><span class="auto-time"></span></div>'
+      + '<div class="auto-track"><div class="auto-bar"></div></div>'
+      + '<div class="auto-list"></div>'
+      + '<div class="app-modal-actions"><button class="btn btn-sm auto-cancel">Cancel</button>'
+      + '<button class="btn btn-sm auto-more">Measure more</button>'
+      + '<button class="btn btn-sm btn-refresh auto-apply">Apply</button></div></div>';
+    document.body.appendChild(overlay);
+    const q = (sel) => overlay.querySelector(sel);
+    const ui = { overlay, title: q('.app-modal-title'), state: q('.auto-state'), time: q('.auto-time'), bar: q('.auto-bar'), track: q('.auto-track'), list: q('.auto-list'),
+                 more: q('.auto-more'), apply: q('.auto-apply'), cancel: q('.auto-cancel'), rows: new Map() };
+    ui.cancel.addEventListener('click', autoClose);
+    ui.apply.addEventListener('click', () => (autoSession.asking ? autoMaster() : autoApply()));
+    ui.more.addEventListener('click', autoMore);
+    ui.onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); autoClose(); }
+      else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') { e.preventDefault(); e.stopPropagation(); if (autoSession.asking) autoClose(); else autoApply(); }
+    };
+    document.addEventListener('keydown', ui.onKey, true);
+    if (document.activeElement) document.activeElement.blur();
+    autoSession = { ui, rampTimer: 0, askMaster, undoEntry: null };
+    autoMeasure(title, ids);
+  }
+  function autoMeasure(title, ids) {
+    const ses = autoSession, ui = ses.ui;
+    ses.ramping = ses.asking = false; ses.stableMs = ses.measuredMs = 0; ses.lastTick = performance.now();
+    ui.title.textContent = title;
+    ui.cancel.textContent = 'Cancel'; ui.apply.textContent = 'Apply';
+    ui.time.style.display = ui.track.style.display = ui.list.style.display = ui.more.style.display = '';
+    autoSession.armAt = autoSession.lastTick + AUTO_ARM_MS;
+    for (const id of ids) { autoRuns.set(id, { maxDb: -100 }); autoSetLocked(id, true); }
+    autoBuildRows();
+    autoRender();
+  }
+  // The instruments are set; the Master is measured only when asked for.
+  function autoAskMaster() {
+    const ses = autoSession, ui = ses.ui;
+    autoUnlock();
+    ses.ramping = false; ses.asking = true;
+    ui.state.textContent = 'Instruments set. Measure the Master too?';
+    ui.time.style.display = ui.track.style.display = ui.list.style.display = ui.more.style.display = 'none';
+    ui.cancel.textContent = 'Done'; ui.apply.textContent = 'Measure Master';
+    ui.cancel.disabled = ui.apply.disabled = false;
+  }
+  function autoMaster() {
+    if (autoEnsurePlayback()) { autoMeasure('Auto Inst · Master', ['master']); autoSession.ui.cancel.textContent = 'Skip Master'; }
+  }
+  function autoUnlock() {
+    for (const id of autoRuns.keys()) autoSetLocked(id, false);
+    autoRuns.clear();
+  }
+  function autoBuildRows() {
+    const ses = autoSession, ui = ses.ui;
+    ui.list.innerHTML = '<div class="auto-row auto-head"><span></span><span>Peak</span><span>Target</span><span>Change</span></div>';
+    ui.rows.clear();
+    for (const id of autoRuns.keys()) {
+      const row = document.createElement('div');
+      row.className = 'auto-row';
+      row.innerHTML = '<span class="auto-name"></span><span></span><span></span><span></span>';
+      row.children[0].textContent = autoNameOf(id);
+      ui.list.appendChild(row);
+      ui.rows.set(id, row);
     }
   }
-  function autoPushAllUndo() {
-    if (autoAll && autoAll.undoItems && autoAll.undoItems.length) autoUndoStack.push({ items: autoAll.undoItems });
+  function autoRender() {
+    const ses = autoSession; if (!ses || ses.asking) return;
+    const ui = ses.ui, playingNow = transportActive(), signal = autoHasSignal();
+    ui.state.textContent = ses.ramping ? 'Applying…'
+      : !playingNow ? 'Playback stopped. Measurement holds.'
+      : ses.stableMs >= AUTO_STABLE_MS ? 'No higher peak for ' + AUTO_STABLE_MS / 1000 + ' s. Apply when you are ready.'
+      : signal ? 'Measuring…' : 'Waiting for a signal…';
+    ui.time.textContent = Math.floor(ses.measuredMs / 1000) + ' s measured';
+    ui.bar.style.width = Math.min(100, ses.stableMs / AUTO_STABLE_MS * 100) + '%';
+    if (ses.ramping) { ui.apply.disabled = ui.cancel.disabled = true; ui.more.style.visibility = 'hidden'; return; }
+    ui.cancel.disabled = false;
+    ui.apply.disabled = !signal;
+    ui.more.style.visibility = !playingNow ? 'visible' : 'hidden';
+    for (const [id, row] of ui.rows) {
+      const run = autoRuns.get(id), plan = autoPlan(id);
+      row.children[1].textContent = run.maxDb > AUTO_SILENCE_DB ? fmtDb(run.maxDb) : '–';
+      row.children[2].textContent = fmtDb(autoTargetOf(id));
+      row.children[3].textContent = plan.note || fmtDb(plan.to - plan.from);
+    }
   }
-  // Ctrl+Z on the Mixer tab: a running measurement is cancelled, otherwise the last Auto / Auto All is
-  // taken back. Returns false when there is nothing to undo here (the caller then does the normal undo).
-  function mxUndoAuto() {
-    if (autoRuns.size || autoAll) { autoCancelAll(); return true; }
-    const entry = autoUndoStack.pop();
-    if (!entry) return false;
-    for (const it of entry.items) {
-      const s = autoStateOf(it.id);
+  // A higher peak restarts the stable time: flash the peak value that caused it.
+  function autoFlash(el) {
+    el.classList.remove('auto-flash');
+    void el.offsetWidth;   // restarts the animation when it is still running
+    el.classList.add('auto-flash');
+  }
+  function autoFeed(lv, limIn) {
+    const ses = autoSession;
+    if (ses.ramping || !transportActive() || performance.now() < ses.armAt) return;
+    for (const [id, run] of autoRuns) {
+      const p = autoPeakOf(id, lv, limIn);
+      if (p !== null && p > run.maxDb + 0.05) {
+        run.maxDb = p; ses.stableMs = 0;
+        if (p > AUTO_SILENCE_DB) { autoFlash(ses.ui.rows.get(id).children[1]); }
+      }
+    }
+  }
+  function autoTick() {
+    const ses = autoSession; if (!ses) return;
+    const now = performance.now(), dt = now - ses.lastTick;
+    ses.lastTick = now;
+    if (!ses.ramping && transportActive() && now >= ses.armAt) {
+      ses.measuredMs += dt;
+      // The stable time counts from the first signal on: a silent intro is not a stable measurement.
+      if (autoHasSignal()) ses.stableMs += dt;
+    }
+    autoRender();
+  }
+  // Restarts the stopped playback; the peaks collected so far are kept.
+  function autoMore() {
+    const ses = autoSession; if (!ses || ses.ramping || !autoEnsurePlayback()) return;
+    ses.stableMs = 0;
+    ses.lastTick = performance.now();
+    ses.armAt = ses.lastTick + AUTO_ARM_MS;
+    autoRender();
+  }
+  function autoApply() {
+    const ses = autoSession; if (!ses || ses.ramping || !autoHasSignal()) return;
+    const moves = [];
+    for (const id of autoRuns.keys()) { const p = autoPlan(id); if (!p.note) moves.push({ id, from: p.from, to: p.to }); }
+    const items = moves.map(m => ({ id: m.id, gainDb: m.from }));
+    // The Master of an Auto Inst run joins the undo step of the instruments.
+    if (ses.undoEntry) ses.undoEntry.items.push(...items);
+    else if (items.length) autoUndoStack.push(ses.undoEntry = { items });
+    ses.ramping = true;
+    autoRender();
+    const t0 = performance.now();
+    const step = () => {
+      const k = Math.min(1, (performance.now() - t0) / AUTO_RAMP_MS);
+      for (const m of moves) {
+        const s = autoStateOf(m.id);
+        s.faderEl.disabled = false;
+        s.faderEl.value = String(k >= 1 ? m.to : m.from + (m.to - m.from) * k);
+        s.faderEl.dispatchEvent(new Event('input'));
+        s.faderEl.disabled = true;
+      }
+      if (k < 1) ses.rampTimer = setTimeout(step, 16);
+      else {
+        mixerUndoRebase();   // Auto Gain has its own undo; it is not a mixer edit
+        if (ses.askMaster && state.master.autoBtn) { ses.askMaster = false; autoAskMaster(); }
+        else autoClose();
+      }
+    };
+    step();
+  }
+  function autoRestore(items) {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const s = autoStateOf(items[i].id);
       if (!s || !s.faderEl) continue;
-      s.faderEl.value = String(it.gainDb);
+      s.faderEl.value = String(items[i].gainDb);
       s.faderEl.dispatchEvent(new Event('input'));
     }
+  }
+  // Ends the popup.
+  function autoClose() {
+    const ses = autoSession; if (!ses) return;
+    autoSession = null;
+    clearTimeout(ses.rampTimer);
+    autoUnlock();
+    document.removeEventListener('keydown', ses.ui.onKey, true);
+    ses.ui.overlay.remove();
+  }
+  function autoToggle(chId) { autoOpen('Auto · ' + autoNameOf(chId), [chId]); }
+  // Ctrl+Z on the Mixer tab: an open Auto popup is cancelled, otherwise the last Auto / Auto Inst is
+  // taken back. Returns false when there is nothing to undo here (the caller then does the normal undo).
+  function mxUndoAuto() {
+    if (autoSession) { autoClose(); return true; }
+    const entry = autoUndoStack.pop();
+    if (!entry) return false;
+    autoRestore(entry.items);
     return true;
   }
   window.mxUndoAuto = mxUndoAuto;
-  function autoAllToggle() {
-    if (autoAll) { autoCancelAll(); return; }
-    if (!autoEnsurePlayback()) return;
-    for (const id of Array.from(autoRuns.keys())) autoCancel(id);
-    autoAll = { stage: 'kit', pending: new Set(['kit']), undoItems: [] };
-    autoStart('kit');
-    autoRefreshButtons();
-  }
-  if (autoAllBtn) autoAllBtn.addEventListener('click', autoAllToggle);
-  function autoFinish(chId, run) {
-    const s = autoStateOf(chId);
-    if (!s || run.maxDb <= AUTO_SILENCE_DB) { autoCancel(chId); return; }
-    const lo = parseFloat(s.faderEl.min), hi = parseFloat(s.faderEl.max);
-    const from = s.gainDb;
-    const wanted = from + (s.autoTargetDb - run.maxDb);
-    // Needing more than the fader can give means the 'peak' is not a real hit (a tail, noise): change nothing.
-    if (wanted > hi) { autoCancel(chId); return; }
-    const to = Math.round(Math.max(lo, wanted) * 10) / 10;
-    if (autoAll) autoAll.undoItems.push({ id: chId, gainDb: from });
-    else autoUndoStack.push({ items: [{ id: chId, gainDb: from }] });
-    run.ramping = true;
-    const t0 = performance.now();
-    const step = (now) => {
-      const k = Math.min(1, (now - t0) / AUTO_RAMP_MS);
-      const g = k >= 1 ? to : from + (to - from) * k;
-      s.faderEl.disabled = false;
-      s.faderEl.value = String(g);
-      s.faderEl.dispatchEvent(new Event('input'));
-      s.faderEl.disabled = true;
-      if (k < 1) run.rampTimer = setTimeout(() => step(performance.now()), 16);
-      else { autoCancel(chId); mixerUndoRebase(); }   // Auto Gain has its own undo; it is not a mixer edit
-    };
-    run.rampTimer = setTimeout(() => step(performance.now()), 0);
-  }
-  function autoFeed(chId, run, peakDb, now) {
-    if (run.ramping) return;
-    if (peakDb > run.maxDb + 0.05) { run.maxDb = peakDb; run.maxAtMs = now; }
-    const elapsed = now - run.t0;
-    if (elapsed < autoMinSec * 1000) return;
-    // Heard nothing during the measuring time: nothing is set for this channel.
-    if (run.maxDb <= AUTO_SILENCE_DB) { autoCancel(chId); return; }
-    if (now - run.maxAtMs >= AUTO_SETTLE_MS || elapsed >= AUTO_CAP_MS) autoFinish(chId, run);
-  }
-  // Status line (top right, where 'ready' / 'playing…' shows): what Auto is doing and how long it still measures.
-  let autoStatusShown = false;
-  function autoUpdateStatus() {
-    const el = document.getElementById('statusText');
-    if (!el) return;
-    if (!autoRuns.size) {
-      if (autoStatusShown) { autoStatusShown = false; el.textContent = transportActive() ? 'playing…' : 'ready'; }
-      return;
-    }
-    const now = performance.now();
-    let remain = 0;
-    for (const r of autoRuns.values()) remain = Math.max(remain, autoMinSec * 1000 - (now - r.t0));
-    const nameOf = (id) => id === 'kit' ? 'Kit Gain' : (id === 'master' ? 'Master' : (state[id] && state[id].stripName) || id);
-    const what = autoAll ? (autoAll.stage === 'kit' ? 'Kit Gain' : (autoAll.stage === 'master' ? 'Master' : 'Instruments'))
-                         : (autoRuns.size === 1 ? nameOf(Array.from(autoRuns.keys())[0]) : 'Channels');
-    const count = remain > 0 ? Math.ceil(remain / 1000) + ' s' : 'finishing…';
-    el.textContent = 'Auto gain: ' + what + ' · ' + count + (autoAll ? ' · click Auto All to cancel' : '');
-    autoStatusShown = true;
-  }
-  setInterval(() => {
-    if (!transportActive() && autoRuns.size && !Array.from(autoRuns.values()).some(r => r.ramping)) autoCancelAll();
-    autoRefreshButtons();
-    autoUpdateStatus();
-  }, 150);
+  if (autoAllBtn) autoAllBtn.addEventListener('click', () => autoOpen('Auto Inst', Object.keys(state).filter(id => id !== 'master' && state[id].autoBtn), true));
+  setInterval(autoTick, 150);
 
   // =========================================================================
   // MIXER TIMELINE — read-only view of the song timeline (the same songEngine data and the same
@@ -1474,7 +1549,7 @@
     };
     mxTl.addEventListener('pointerup', endDrag);
     mxTl.addEventListener('pointercancel', endDrag);
-    // Redraw whenever the available width changes (tab switch, window or UI scale, the Auto All button appearing).
+    // Redraw whenever the available width changes (tab switch, window or UI scale, the Auto Inst button appearing).
     if (typeof ResizeObserver === 'function') {
       // Always redraw when the box changes size (drawing does not resize it, so this cannot loop).
       new ResizeObserver(() => { if (mxTl.clientWidth) renderMixerTimeline(); }).observe(mxTl);
@@ -1614,7 +1689,7 @@
   function applyHostState(json, automation) {
     if (!json) return;
     if (!automation) {
-      autoCancelAll(); // a loaded state replaces the fader the run was measuring against
+      autoClose(); // a loaded state replaces the fader the run was measuring against
       autoUndoStack.length = 0;
     }
     if (typeof json.kitAutoTargetDb === 'number') { kitState.autoTargetDb = json.kitAutoTargetDb; updateAutoTargetLabel(kitState); }
@@ -1659,13 +1734,7 @@
         if (v && state[id].meter) state[id].meter.setDb(v[0], v[1]);
       }
       if (lv && lv.kit && kitState.meter) kitState.meter.setDb(lv.kit[0], lv.kit[1]);
-      if (lv && autoRuns.size) {
-        const now = performance.now();
-        for (const [id, run] of Array.from(autoRuns)) {
-          const p = autoPeakOf(id, lv);
-          if (p !== null) autoFeed(id, run, p, now);
-        }
-      }
+      if (lv && autoSession) autoFeed(lv, payload.limIn);
       // Limiter scopes: feed every open limiter panel (pre-limiter input +
       // post-limiter output = channel final level). Several may be open at once.
       if (payload.limIn) {
@@ -1846,7 +1915,7 @@
     return JSON.stringify(p);
   }
   function mixerUndoRebase() { mixerUndoBaseline = mixerUndoJson(); }
-  function mixerUndoRestore(s) { autoCancelAll(); applyHostState(JSON.parse(s)); commitMixer(); mixerUndoRebase(); }
+  function mixerUndoRestore(s) { autoClose();applyHostState(JSON.parse(s)); commitMixer(); mixerUndoRebase(); }
   function mixerUndoStep(label, beforeJson) {
     const afterJson = mixerUndoJson();
     mixerUndoBaseline = afterJson;

@@ -140,7 +140,7 @@ inline void FxSlotDefaultEq(FxSlotState& s)   {
   s.p[FxParam::EqMidFreqHz]  = 1000.0; s.p[FxParam::EqMidGainDb]  = 0.0; s.p[FxParam::EqMidQ]  = 1.0;
   s.p[FxParam::EqHighFreqHz] = 4000.0; s.p[FxParam::EqHighGainDb] = 0.0; s.p[FxParam::EqHighQ] = 3.0;
 }
-inline void FxSlotDefaultLim(FxSlotState& s)  { s.type = static_cast<int>(FxType::Lim);  s.on = true; s.p[FxParam::LimCeilingDb] = -0.3; s.p[FxParam::LimAttackMs] = 0.5; s.p[FxParam::LimReleaseMs] = 50; }
+inline void FxSlotDefaultLim(FxSlotState& s)  { s.type = static_cast<int>(FxType::Lim);  s.on = true; s.p[FxParam::LimCeilingDb] = 0.0; s.p[FxParam::LimAttackMs] = 0.5; s.p[FxParam::LimReleaseMs] = 50; }
 
 // The bus modules with the defaults of the UI (FX_DEFS.reverb / FX_DEFS.delay).
 inline void FxSlotDefaultReverb(FxSlotState& s) { s.type = static_cast<int>(FxType::Reverb); s.on = true; s.p[FxParam::RevSizePct] = 50; s.p[FxParam::RevDecaySec] = 2; s.p[FxParam::RevDampingPct] = 40; s.p[FxParam::RevMixPct] = 100; }
@@ -194,6 +194,7 @@ struct MixerState
     FxSlotDefaultLim(master.fx[1]);  // Limiter
     master.fx[2] = FxSlotState();    // empty
     master.fx[3] = FxSlotState();    // empty
+    master.autoTargetDb = -0.3;      // Auto gain target: headroom below the limiter ceiling
 
     FxSlotDefaultReverb(reverbBus.fx[0]);
     FxSlotDefaultDelay(delayBus.fx[0]);

@@ -3241,7 +3241,7 @@ function updatePaletteScrollbar() {
   updatePaletteScrollbar();
 })();
 // One-off result messages in the status text (top right) fall back to the transport state after a few seconds.
-// Ongoing states (baking, auto gain, exporting, saving/loading) are not in the list and stay until their own code changes them.
+// Ongoing states (baking, exporting, saving/loading) are not in the list and stay until their own code changes them.
 (function initStatusAutoReset() {
   const el = document.getElementById('statusText');
   if (!el) return;
