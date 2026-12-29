@@ -78,6 +78,8 @@ function tlInvertSelection() {
   renderTimeline(); renderBlockTabs();
 }
 
+function tlShowNoteEditor() { document.querySelector('#mainTabBar [data-tab="noteEditor"]').click(); }
+
 // Compute px/bar for fit-to-content: fit real songEndBar into visible width with trailing reserve.
 // Used only by fitTimelineZoom().
 const TL_FIT_TRAILING_BARS = 4;
@@ -162,37 +164,8 @@ function renderTimeline() {
     ruler.appendChild(mark);
   }
 
-  const beatAtRulerX = (clientX) => {
-    const rect = ruler.getBoundingClientRect();
-    const x = clientX - rect.left + ruler.scrollLeft - tlLeadInPx;
-    return Math.max(0, Math.min(totalBeats, x / pxPerBeat));
-  };
-  // Scrubbing moves the playhead (the start position); the live playback position does not move it while it is dragged.
-  let scrubbing = false;
-  ruler.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    scrubbing = true;
-    playheadScrubbing = performance.now();
-    tlPlayheadBeat = beatAtRulerX(e.clientX);
-    tlShownBeat = tlPlayheadBeat; tlUpdatePlayheadEl();
-    ruler.setPointerCapture(e.pointerId);
-  });
-  ruler.addEventListener('pointermove', (e) => {
-    if (!scrubbing) return;
-    tlPlayheadBeat = beatAtRulerX(e.clientX);
-    tlShownBeat = tlPlayheadBeat; tlUpdatePlayheadEl();
-  });
-  const finishScrub = () => {
-    if (!scrubbing) return;
-    scrubbing = false;
-    playheadScrubbing = 0;
-    requestPlaySeek('song', tlPlayheadBeat);   // during playback: continue from here, once, when the drag ends
-    if (window.mxTimelineSetPlayhead) window.mxTimelineSetPlayhead(-1);   // the Mixer's copy of the timeline follows; no full redraw needed
-  };
-  ruler.addEventListener('pointerup', finishScrub);
-  ruler.addEventListener('pointercancel', finishScrub);
-
   // Loop row — drag defines range; right-click clears it.
+  tlTotalBeats = totalBeats;
   const loopRuler = document.getElementById('tlLoopRuler');
   loopRuler.innerHTML = '';
   loopRuler.style.width = totalW+'px';
@@ -212,66 +185,7 @@ function renderTimeline() {
     loopOverlay.appendChild(h);
   });
   loopRuler.appendChild(loopOverlay);
-  const beatAtLoopRulerX = (clientX) => {
-    const rect = loopRuler.getBoundingClientRect();
-    const x = clientX - rect.left + loopRuler.scrollLeft - tlLeadInPx;
-    return Math.max(0, Math.min(totalBeats, x / pxPerBeat));
-  };
-  let loopDrag = null;
-  loopRuler.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    const handle = e.target.closest('.loop-handle');
-    if (handle && tlLoopStart != null) {
-      // Dragging an edge of the existing loop: only that edge moves (the loop stays at least one bar long).
-      loopDrag = { edge: handle.dataset.edge, moved: true };
-      loopRuler.setPointerCapture(e.pointerId);
-      return;
-    }
-    loopDrag = { startBeat: beatAtLoopRulerX(e.clientX), moved: false };
-    loopRuler.setPointerCapture(e.pointerId);
-  });
-  loopRuler.addEventListener('pointermove', (e) => {
-    if (!loopDrag) return;
-    const beat = beatAtLoopRulerX(e.clientX);
-    if (loopDrag.edge) {
-      const lo = loopDrag.edge === 'start' ? Math.min(beat, tlLoopEnd - numerator) : tlLoopStart;
-      const hi = loopDrag.edge === 'end' ? Math.max(beat, tlLoopStart + numerator) : tlLoopEnd;
-      loopDrag.lo = Math.max(0, lo); loopDrag.hi = hi;
-      loopOverlay.style.left = (loopDrag.lo*pxPerBeat + tlLeadInPx) + 'px';
-      loopOverlay.style.width = ((hi-loopDrag.lo)*pxPerBeat) + 'px';
-      return;
-    }
-    if (Math.abs(beat - loopDrag.startBeat) * pxPerBeat > 4) loopDrag.moved = true;
-    if (loopDrag.moved) {
-      const lo = Math.min(loopDrag.startBeat, beat), hi = Math.max(loopDrag.startBeat, beat);
-      loopOverlay.style.display = 'block';
-      loopOverlay.style.left = (lo*pxPerBeat + tlLeadInPx) + 'px';
-      loopOverlay.style.width = ((hi-lo)*pxPerBeat) + 'px';
-    }
-  });
-  const finishLoopDrag = (e) => {
-    if (!loopDrag) return;
-    if (loopDrag.edge) {
-      if (loopDrag.lo !== undefined) {
-        tlLoopStart = loopDrag.lo; tlLoopEnd = loopDrag.hi;
-        if (loopDrag.edge === 'start') tlPlayheadBeat = tlLoopStart;   // playback starts at the loop's start
-      }
-    } else if (loopDrag.moved) {
-      const beat = beatAtLoopRulerX(e.clientX);
-      const lo = Math.min(loopDrag.startBeat, beat), hi = Math.max(loopDrag.startBeat, beat);
-      if (hi - lo >= numerator) { tlLoopStart = lo; tlLoopEnd = hi; tlPlayheadBeat = lo; } // At least one bar; snap playhead to loop start.
-    }
-    loopDrag = null;
-    renderTimeline();
-  };
-  loopRuler.addEventListener('pointerup', finishLoopDrag);
-  // Right-click clears the loop.
-  loopRuler.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    tlLoopStart = null; tlLoopEnd = null;
-    renderTimeline();
-  });
-  loopRuler.addEventListener('pointercancel', () => { loopDrag = null; });
+  attachTlRulersOnce();
 
   // Grid cells — one per bar. Bars past song end dimmed.
   for (let bar = 0; bar < totalBars; bar++) {
@@ -318,6 +232,7 @@ function renderTimeline() {
         tlSelectAnchorIdx = idx;
         syncKnobsToBlock(block);
         renderBlockTabs(); renderNoteEditor(); renderTimeline();
+        tlShowNoteEditor();
       }
     });
 
@@ -366,6 +281,103 @@ function renderTimeline() {
 
   if (window.renderMixerTimeline) window.renderMixerTimeline();
   requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
+}
+
+// Ruler and loop row are attached once; they read the current zoom and song length, which every render updates.
+let tlRulersAttached = false;
+let tlTotalBeats = 0;
+function attachTlRulersOnce() {
+  if (tlRulersAttached) return;
+  tlRulersAttached = true;
+  const ruler = document.getElementById('tlRuler');
+  const loopRuler = document.getElementById('tlLoopRuler');
+  const pxPerBeat = () => tlCurrentPxPerBar / readGrid().numerator;
+  const beatAt = (el, clientX) => {
+    const x = (clientX - el.getBoundingClientRect().left) / currentUIScale() + el.scrollLeft - tlLeadInPx;
+    return Math.max(0, Math.min(tlTotalBeats, x / pxPerBeat()));
+  };
+  const showLoop = (lo, hi) => {
+    const overlay = loopRuler.querySelector('.tl-loop-overlay');
+    overlay.style.display = 'block';
+    overlay.style.left = (lo*pxPerBeat() + tlLeadInPx) + 'px';
+    overlay.style.width = ((hi-lo)*pxPerBeat()) + 'px';
+  };
+
+  // Scrubbing moves the playhead (the start position); the live playback position does not move it while it is dragged.
+  let scrubbing = false;
+  ruler.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    scrubbing = true;
+    playheadScrubbing = performance.now();
+    tlPlayheadBeat = beatAt(ruler, e.clientX);
+    tlShownBeat = tlPlayheadBeat; tlUpdatePlayheadEl();
+    ruler.setPointerCapture(e.pointerId);
+  });
+  ruler.addEventListener('pointermove', (e) => {
+    if (!scrubbing) return;
+    tlPlayheadBeat = beatAt(ruler, e.clientX);
+    tlShownBeat = tlPlayheadBeat; tlUpdatePlayheadEl();
+  });
+  const finishScrub = () => {
+    if (!scrubbing) return;
+    scrubbing = false;
+    playheadScrubbing = 0;
+    requestPlaySeek('song', tlPlayheadBeat);   // during playback: continue from here, once, when the drag ends
+    if (window.mxTimelineSetPlayhead) window.mxTimelineSetPlayhead(-1);   // the Mixer's copy of the timeline follows; no full redraw needed
+  };
+  ruler.addEventListener('pointerup', finishScrub);
+  ruler.addEventListener('pointercancel', finishScrub);
+
+  let loopDrag = null;
+  loopRuler.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const handle = e.target.closest('.loop-handle');
+    if (handle && tlLoopStart != null) {
+      // Dragging an edge of the existing loop: only that edge moves (the loop stays at least one bar long).
+      loopDrag = { edge: handle.dataset.edge, moved: true };
+      loopRuler.setPointerCapture(e.pointerId);
+      return;
+    }
+    loopDrag = { startBeat: beatAt(loopRuler, e.clientX), moved: false };
+    loopRuler.setPointerCapture(e.pointerId);
+  });
+  loopRuler.addEventListener('pointermove', (e) => {
+    if (!loopDrag) return;
+    const beat = beatAt(loopRuler, e.clientX);
+    const numerator = readGrid().numerator;
+    if (loopDrag.edge) {
+      const lo = loopDrag.edge === 'start' ? Math.min(beat, tlLoopEnd - numerator) : tlLoopStart;
+      const hi = loopDrag.edge === 'end' ? Math.max(beat, tlLoopStart + numerator) : tlLoopEnd;
+      loopDrag.lo = Math.max(0, lo); loopDrag.hi = hi;
+      showLoop(loopDrag.lo, hi);
+      return;
+    }
+    if (Math.abs(beat - loopDrag.startBeat) * pxPerBeat() > 4) loopDrag.moved = true;
+    if (loopDrag.moved) showLoop(Math.min(loopDrag.startBeat, beat), Math.max(loopDrag.startBeat, beat));
+  });
+  const finishLoopDrag = (e) => {
+    if (!loopDrag) return;
+    if (loopDrag.edge) {
+      if (loopDrag.lo !== undefined) {
+        tlLoopStart = loopDrag.lo; tlLoopEnd = loopDrag.hi;
+        if (loopDrag.edge === 'start') tlPlayheadBeat = tlLoopStart;   // playback starts at the loop's start
+      }
+    } else if (loopDrag.moved) {
+      const beat = beatAt(loopRuler, e.clientX);
+      const lo = Math.min(loopDrag.startBeat, beat), hi = Math.max(loopDrag.startBeat, beat);
+      if (hi - lo >= readGrid().numerator) { tlLoopStart = lo; tlLoopEnd = hi; tlPlayheadBeat = lo; } // At least one bar; snap playhead to loop start.
+    }
+    loopDrag = null;
+    renderTimeline();
+  };
+  loopRuler.addEventListener('pointerup', finishLoopDrag);
+  // Right-click clears the loop.
+  loopRuler.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    tlLoopStart = null; tlLoopEnd = null;
+    renderTimeline();
+  });
+  loopRuler.addEventListener('pointercancel', () => { loopDrag = null; });
 }
 
 // Total notes in a block across all of its tracks.
@@ -433,6 +445,7 @@ function renderBlockOverview() {
       tlSelectAnchorIdx = idx;
       syncKnobsToBlock(block);
       renderBlockTabs(); renderNoteEditor(); renderTimeline();
+      tlShowNoteEditor();
     });
     list.appendChild(row);
   });
@@ -532,7 +545,7 @@ function attachLassoSelectOnce() {
 
   const barAtTrackX = (clientX) => {
     const rect = track.getBoundingClientRect();
-    return (clientX - rect.left - tlLeadInPx) / tlCurrentPxPerBar;
+    return ((clientX - rect.left) / currentUIScale() - tlLeadInPx) / tlCurrentPxPerBar;
   };
 
   track.addEventListener('pointerdown', (e) => {

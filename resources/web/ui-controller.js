@@ -2449,10 +2449,10 @@ tlZoomSlider.addEventListener('change', () => { tlZoom = +tlZoomSlider.value; re
 wireMiniSliderWheel(tlZoomSlider);
 function fitTimelineZoom() {
   const songEndBar = songEngine.songSequence.length ? Math.max(...songEngine.songSequence.map(s => songEngine.slotEndBar(s))) : 0;
-  const selectedSlot = (selectedSegmentIdx != null) ? songEngine.songSequence[selectedSegmentIdx] : null;
+  const selected = [...tlSelectedIndices].map(i => songEngine.songSequence[i]).filter(Boolean);
   tlFitReferencePxPerBar = tlComputeFitPxPerBar(songEndBar);
 
-  if (!selectedSlot || songEndBar <= 0) {
+  if (!selected.length || songEndBar <= 0) {
     tlZoom = 1;
     tlZoomSlider.value = String(tlZoom);
     tlZoomVal.textContent = '100%';
@@ -2461,8 +2461,8 @@ function fitTimelineZoom() {
     return;
   }
 
-  const selStartBar = selectedSlot.startBar;
-  const selSpanBars = songEngine.slotSpanBars(selectedSlot);
+  const selStartBar = Math.min(...selected.map(s => s.startBar));
+  const selSpanBars = Math.max(...selected.map(s => songEngine.slotEndBar(s))) - selStartBar;
   const marginBars = Math.max(1, selSpanBars * (10/80));
   const viewStartBar = Math.max(0, selStartBar - marginBars);
   const viewEndBar = Math.min(songEndBar, selStartBar + selSpanBars + marginBars);
@@ -2731,6 +2731,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); document.getElementById('playBtn').click();
   }
   const inField = e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA' || e.target.tagName==='SELECT';
+  const onNoteEditor = !!document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
   if (e.key === 'Tab' && !inField) {
     const noteEditorActive = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
     if (noteEditorActive) {
@@ -2756,19 +2757,19 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey||e.metaKey) && e.code==='KeyA' && !inField) {
     e.preventDefault();
     if (isTimelineTabActive()) tlSelectAll();
-    else selectAllNotes();
+    else if (onNoteEditor) selectAllNotes();
   }
   if (e.altKey && e.code==='KeyA' && !inField) {
     e.preventDefault();
     if (isTimelineTabActive()) tlSelectNone();
-    else selectNoneNotes();
+    else if (onNoteEditor) selectNoneNotes();
   }
   if ((e.ctrlKey||e.metaKey) && e.code==='KeyI' && !inField) {
     e.preventDefault();
     if (isTimelineTabActive()) tlInvertSelection();
-    else invertNoteSelection();
+    else if (onNoteEditor) invertNoteSelection();
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && selectedNotes.size > 0) {
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && onNoteEditor && selectedNotes.size > 0) {
     e.preventDefault();
     const block = findBlock(activeBlockId);
     const keys = [...selectedNotes];
@@ -2782,15 +2783,15 @@ document.addEventListener('keydown', e => {
       tlDeleteSlots(tlSelectedIndices);
     }
   }
-  if ((e.ctrlKey||e.metaKey) && e.code==='KeyC' && !inField && selectedNotes.size > 0) {
+  if ((e.ctrlKey||e.metaKey) && e.code==='KeyC' && !inField && onNoteEditor && selectedNotes.size > 0) {
     e.preventDefault();
     doCopySelection();
   }
-  if ((e.ctrlKey||e.metaKey) && e.code==='KeyX' && !inField && selectedNotes.size > 0) {
+  if ((e.ctrlKey||e.metaKey) && e.code==='KeyX' && !inField && onNoteEditor && selectedNotes.size > 0) {
     e.preventDefault();
     doCutSelection();
   }
-  if ((e.ctrlKey||e.metaKey) && e.code==='KeyV' && !inField && noteClipboard) {
+  if ((e.ctrlKey||e.metaKey) && e.code==='KeyV' && !inField && onNoteEditor && noteClipboard) {
     e.preventDefault();
     doPasteClipboard();
   }
@@ -2807,7 +2808,7 @@ document.addEventListener('keydown', e => {
     performRedo();
   }
   const isArrow = e.key==='ArrowLeft' || e.key==='ArrowRight' || e.key==='ArrowUp' || e.key==='ArrowDown';
-  if (isArrow && !inField && selectedNotes.size > 0) {
+  if (isArrow && !inField && onNoteEditor && selectedNotes.size > 0) {
     e.preventDefault();
     const block = findBlock(activeBlockId);
     if (block) {
