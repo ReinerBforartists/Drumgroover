@@ -54,6 +54,7 @@ static void ParseMixerBus(const nlohmann::json& j, dgg::BusState& b)
   b.gainDb = std::max(-60.0, std::min(18.0, j.value("gainDb", b.gainDb)));
   b.pan = std::max(-1.0, std::min(1.0, j.value("pan", b.pan)));
   b.mute = j.value("mute", false);
+  b.solo = j.value("solo", false);
   if (j.contains("fx") && j["fx"].is_array() && j["fx"].size() > 0) ParseMixerSlot(j["fx"][0], b.fx[0]);
 }
 
@@ -121,6 +122,7 @@ nlohmann::json DrumGroover::BuildMixerStateJson() const
     j["gainDb"] = b.gainDb;
     j["pan"] = b.pan;
     j["mute"] = b.mute;
+    j["solo"] = b.solo;
     nlohmann::json fx = nlohmann::json::array();
     fx.push_back(slotToJson(b.fx[0]));
     j["fx"] = fx;

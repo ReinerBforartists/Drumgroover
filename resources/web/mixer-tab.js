@@ -479,7 +479,9 @@
     dbLabel.dataset.tooltip = 'Volume (dB)\nDouble-click to type an exact value.';
     faderEl.dataset.tooltip = 'Volume\nLevel of this channel in dB (−60 to +18).';
     muteBtn.dataset.tooltip = 'Mute\nSilences this channel without touching its settings.';
-    if (soloBtn) soloBtn.dataset.tooltip = 'Solo\nOnly soloed channels stay audible while any solo is active.';
+    if (soloBtn) soloBtn.dataset.tooltip = isBus
+      ? 'Solo\nOnly this effect return is heard, without the dry channels. Their sends still feed it.'
+      : 'Solo\nOnly soloed channels stay audible while any solo is active.';
 
     // Expose control refs on the state object so a host-pushed 'mixerState'
     // (initial load / project restore) can re-drive the DOM controls.
@@ -1608,7 +1610,7 @@
     const fs = (s.fx && s.fx[key]) || { on: false, params: {} };
     const params = [];
     for (const p of def.params) params.push((fs.params && (p.k in fs.params)) ? fs.params[p.k] : p.def);
-    return { gainDb: s.gainDb, pan: (s.pan || 0), mute: !!s.mute, fx: [ { type: key, on: true, params } ] };
+    return { gainDb: s.gainDb, pan: (s.pan || 0), mute: !!s.mute, solo: !!s.solo, fx: [ { type: key, on: true, params } ] };
   }
 
   function buildPayload() {
@@ -1709,6 +1711,7 @@
       if (typeof bj.gainDb === 'number') { s.gainDb = bj.gainDb; if (s.faderEl) s.faderEl.value = String(bj.gainDb); if (s.dbVal) s.dbVal.textContent = (s.gainDb >= 0 ? '+' : '') + s.gainDb.toFixed(1); }
       if (typeof bj.pan === 'number') { s.pan = bj.pan; if (s.panKnob) s.panKnob.set(bj.pan * 100); }
       if (typeof bj.mute === 'boolean') { s.mute = bj.mute; if (s.muteBtn) s.muteBtn.classList.toggle('active', s.mute); }
+      if (typeof bj.solo === 'boolean') setExclusiveSolo(id, bj.solo);
       // Bus module params (reverb/delay knobs): positional per FX_DEFS[key].params.
       const key = (id === 'delayBus') ? 'delay' : 'reverb';
       const def = FX_DEFS[key];
@@ -1824,8 +1827,8 @@
       kitAutoTargetDb: 0,
       channels,
       master: { gainDb: 0, pan: 0, mute: false },
-      reverbBus: { gainDb: 0, pan: 0, mute: false },
-      delayBus: { gainDb: 0, pan: 0, mute: false },
+      reverbBus: { gainDb: 0, pan: 0, mute: false, solo: false },
+      delayBus: { gainDb: 0, pan: 0, mute: false, solo: false },
     });
     commitMixer();
     mixerUndoStep('Reset mixer', beforeJson);
@@ -1914,7 +1917,7 @@
     delete p.kitAutoTargetDb;
     const strip = (c) => { if (c) { delete c.solo; delete c.autoTargetDb; } };
     Object.values(p.channels).forEach(strip);
-    strip(p.master);
+    [p.master, p.reverbBus, p.delayBus].forEach(strip);
     return JSON.stringify(p);
   }
   function mixerUndoRebase() { mixerUndoBaseline = mixerUndoJson(); }

@@ -15,9 +15,12 @@
 //     -> Fader (gainDb) -> Equal-Power Pan -> Mute/Solo gate
 //     -> Master sum  (+ post-fader Reverb/Delay sends)
 //
-// Buses:  send sum (mono) -> Reverb/Delay module -> bus fader/mute -> Master
-// Master: L/R sum + returns -> FX slots (L and R through separate module
-//         instances, same params) -> master fader -> output
+// Buses:  send sum (mono) -> Reverb/Delay module -> bus fader/pan/mute-solo -> Master
+// Master: L/R sum + returns -> master fader -> FX slots (L and R through
+//         separate module instances, same params) -> master Pan -> output
+// Solo:   a soloed channel is the only channel heard and sending; the returns
+//         stay. A soloed return is heard without the dry channels, which keep
+//         sending into the buses.
 // ============================================================================
 
 #include <algorithm>
@@ -125,6 +128,7 @@ struct BusState
 {
   double gainDb = 0.0;      // unity — no built-in headroom cut
   bool mute = false;
+  bool solo = false;
   double pan = 0.0;         // -1..+1 equal-power pan of the bus return (L..R), center=0
   FxSlotState fx[1];        // [0] = the bus's own module (Reverb / Delay)
 };
@@ -180,6 +184,8 @@ struct MixerState
       if (channels[i].solo) return true;
     return false;
   }
+
+  bool AnyBusSolo() const { return reverbBus.solo || delayBus.solo; }
 
   // Fresh-boot default: every instrument channel starts with EMPTY FX slots —
   // the user builds their own chain. Only the master strip gets a sensible
@@ -482,21 +488,24 @@ struct Comb
   double mDampCoef = 1.0;  // one-pole LP coefficient
   double mFb = 0.5;
 
-  void SetDelay(int d)
+  // capacity: the longest delay the unit can be set to, so that changing the delay keeps the ring and its tail.
+  void SetDelay(int d, int capacity)
   {
     mDelay = std::max(1, d);
-    if (static_cast<int>(mBuf.size()) < mDelay + 2) mBuf.assign(mDelay + 2, 0.0);
+    const int need = std::max(mDelay, capacity) + 1;
+    if (static_cast<int>(mBuf.size()) < need) { mBuf.assign(need, 0.0); mIdx = 0; }
   }
 
   inline double Process(double x)
   {
-    const double delayed = mBuf[mIdx];
+    const size_t n = mBuf.size();
+    const double delayed = mBuf[(mIdx + n - static_cast<size_t>(mDelay)) % n];
     mFilt += mDampCoef * (delayed - mFilt);
     const double y = x + mFb * mFilt;
     mBuf[mIdx] = y;
     ++mIdx;
     if (mIdx >= mBuf.size()) mIdx = 0;
-    return y;
+    return y - x;   // the echoes only: the reverb is a send return and must not pass the input through
   }
 };
 
@@ -544,7 +553,7 @@ struct ReverbUnit
       // incoherent paths (power adds): g = 1000^(-D/(2*T60)).
       const double Dsec = d / sr;
       double g = std::pow(1000.0, -Dsec / (2.0 * T60));
-      mCombs[i].SetDelay(d);
+      mCombs[i].SetDelay(d, static_cast<int>(kBaseDelays[i] * (sr / 48000.0) * 1.5) + 1);
       mCombs[i].mFb = std::min(0.97, g);
     }
 
@@ -582,8 +591,8 @@ struct DelayUnit
   // Mode (Delay-Settings "Mode"-Knob): 0=Mono, 1=Stereo, 2=Ping-Pong, 3=Off.
   enum { kMono = 0, kStereo = 1, kPingPong = 2, kOff = 3 };
 
-  std::vector<double> mBufL, mBufR;
-  size_t mIdxL = 0, mIdxR = 0;
+  std::vector<double> mBufL, mBufR;   // rings for the longest time; the taps sit mDelL / mDelR behind the write position
+  size_t mIdx = 0;
   int mDelL = 1, mDelR = 2;
   double mFb = 0.3;
   double mMix = 0.25;
@@ -593,7 +602,7 @@ struct DelayUnit
   {
     std::fill(mBufL.begin(), mBufL.end(), 0.0);
     std::fill(mBufR.begin(), mBufR.end(), 0.0);
-    mIdxL = mIdxR = 0;
+    mIdx = 0;
   }
 
   void SetParams(double timeMs, double feedbackPct, double mixPct, double sr, int mode)
@@ -619,30 +628,30 @@ struct DelayUnit
   {
     if (mMode == kOff) return;                 // bypassed: no delay output at all
 
-    const double l = mBufL[mIdxL];
-    const double r = mBufR[mIdxR];
+    const size_t n = mBufL.size();
+    const double l = mBufL[(mIdx + n - static_cast<size_t>(mDelL)) % n];
+    const double r = mBufR[(mIdx + n - static_cast<size_t>(mDelR)) % n];
 
     if (mMode == kPingPong)
     {
       // Input only on L; feedback cross-couples so that repeats bounce L<->R.
-      mBufL[mIdxL] = in + mFb * r;
-      mBufR[mIdxR] =       mFb * l;
+      mBufL[mIdx] = in + mFb * r;
+      mBufR[mIdx] =       mFb * l;
     }
     else if (mMode == kMono)
     {
       // One shared tap, identical on both outputs.
       const double v = in + mFb * l;
-      mBufL[mIdxL] = v;
-      mBufR[mIdxR] = v;
+      mBufL[mIdx] = v;
+      mBufR[mIdx] = v;
     }
     else // kStereo: slight L/R offset for width
     {
-      mBufL[mIdxL] = in + mFb * l;
-      mBufR[mIdxR] = in + mFb * r;
+      mBufL[mIdx] = in + mFb * l;
+      mBufR[mIdx] = in + mFb * r;
     }
 
-    ++mIdxL; if (mIdxL >= mBufL.size()) mIdxL = 0;
-    ++mIdxR; if (mIdxR >= mBufR.size()) mIdxR = 0;
+    ++mIdx; if (mIdx >= n) mIdx = 0;
     outL += l * mMix;
     outR += r * mMix;
   }
@@ -826,8 +835,10 @@ public:
     const double masterPan   = std::max(-1.0, std::min(1.0, st.master.pan));
     const double masterLgain = (masterPan > 0.0) ? (1.0 - masterPan) : 1.0;
     const double masterRgain = (masterPan < 0.0) ? (1.0 + masterPan) : 1.0;
-    const double revBusGainLin = st.reverbBus.mute ? 0.0 : std::pow(10.0, st.reverbBus.gainDb / 20.0);
-    const double delBusGainLin = st.delayBus.mute ? 0.0 : std::pow(10.0, st.delayBus.gainDb / 20.0);
+    const bool anyBusSolo = st.AnyBusSolo();
+    auto busGain = [anyBusSolo](const BusState& b) { return b.mute || (anyBusSolo && !b.solo) ? 0.0 : std::pow(10.0, b.gainDb / 20.0); };
+    const double revBusGainLin = busGain(st.reverbBus);
+    const double delBusGainLin = busGain(st.delayBus);
     // Bus-Pan: equal-power pan of the Reverb/Delay return (same law as channel
     // pan). Center=identity; full L/R nulls the opposite side. Applied to the wet
     // return only — dry is the direct channel path, so this places the effect in
@@ -888,8 +899,10 @@ public:
           }
         }
 
-        const double xl = x * panL[i];
-        const double xr = x * panR[i];
+        // A soloed return takes the dry path out; the sends below stay fed.
+        const bool dry = !anyBusSolo || c.solo;
+        const double xl = dry ? x * panL[i] : 0.0;
+        const double xr = dry ? x * panR[i] : 0.0;
         if (direct)
         {
           if (direct[2 * i]) direct[2 * i][s] = xl;

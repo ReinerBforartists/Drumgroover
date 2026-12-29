@@ -114,7 +114,7 @@ double StripValue(const dgg::MixerState& m, const dgg::HostParam& p)
   if (p.target == T::ReverbBus || p.target == T::DelayBus)
   {
     const dgg::BusState& b = p.target == T::ReverbBus ? m.reverbBus : m.delayBus;
-    return p.field == F::Gain ? b.gainDb : p.field == F::Pan ? b.pan : (b.mute ? 1.0 : 0.0);
+    return p.field == F::Gain ? b.gainDb : p.field == F::Pan ? b.pan : (p.field == F::Solo ? b.solo : b.mute) ? 1.0 : 0.0;
   }
   const dgg::ChannelState& c = p.target == T::Master ? m.master : m.channels[p.channel];
   switch (p.field)
@@ -156,7 +156,7 @@ void SetMixerValue(dgg::MixerState& m, const dgg::HostParam& p, double v)
   if (p.target == T::ReverbBus || p.target == T::DelayBus)
   {
     dgg::BusState& b = p.target == T::ReverbBus ? m.reverbBus : m.delayBus;
-    if (p.field == F::Gain) b.gainDb = v; else if (p.field == F::Pan) b.pan = v; else b.mute = v > 0.5;
+    if (p.field == F::Gain) b.gainDb = v; else if (p.field == F::Pan) b.pan = v; else if (p.field == F::Solo) b.solo = v > 0.5; else b.mute = v > 0.5;
     return;
   }
   dgg::ChannelState& c = p.target == T::Master ? m.master : m.channels[p.channel];

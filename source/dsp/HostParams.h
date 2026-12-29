@@ -86,6 +86,7 @@ inline std::vector<HostParam> BuildHostParams(const nlohmann::json& table, const
     add(t, P::Field::Gain, std::string(label) + " Fader", "Mixer", -60.0, 18.0, b.gainDb);
     add(t, P::Field::Pan, std::string(label) + " Pan", "Mixer", -1.0, 1.0, b.pan);
     add(t, P::Field::Mute, std::string(label) + " Mute", "Mixer", 0.0, 1.0, 0.0);
+    add(t, P::Field::Solo, std::string(label) + " Solo", "Mixer", 0.0, 1.0, 0.0);
   };
   bus(P::Target::ReverbBus, "Reverb Return", mix.reverbBus);
   bus(P::Target::DelayBus, "Delay Return", mix.delayBus);
