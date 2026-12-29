@@ -127,7 +127,7 @@ howtoSet('howto-engine', `
 howtoSet('howto-cache', `
   Sounds that are expensive to compute are rendered in advance and kept in a cache: hi-hat, cymbal and ride in the <b>808 engine</b>, every instrument except the rim shot in the <b>909 engine</b>. All other instruments are computed live on every hit. Where a sound has several variants, they are played in rotation so that repeated hits do not sound identical. The Lo-Fi engine uses no cache.<br>
   <b>Where.</b> The variants are stored on disk, shared by all projects of the computer (on Windows in %APPDATA%\\DrumGroover\\Cache).<br>
-  <b>First start.</b> The first time DrumGroover runs it renders its factory defaults; a dialog <i>Preparing the sound cache</i> shows the progress. On a fast computer this takes a few seconds, on slower ones longer. Later, when you release a knob of a cached instrument, the new setting is baked in the background and the status line shows the progress.<br>
+  <b>First start.</b> The first time DrumGroover runs it renders its factory defaults; a dialog <i>Preparing the sound cache</i> shows the progress. On a fast computer this takes a few seconds, on slower ones longer. Later, when you release a knob of a cached instrument, the new setting is baked in the background and a banner <i>Baking new sounds</i> names what is still being baked and shows the progress. You can keep working meanwhile; further changes are queued, the newest first. <b>Cancel</b> in the banner stops the pending bakes (a missing sound is baked again when it is played). When it is done, the status line says <i>New sounds baked</i> for a few seconds.<br>
   <b>Cache menu</b> (Drum Engine tab, 808 and 909 engine):<br>
   <b>Variants per sound</b> — how many variants are baked per setting (1–20). More variants give more variance but need longer baking and more disk space. Type a new count and press <b>Apply</b>; an estimate is shown first, and the new count takes effect when all its samples are baked.<br>
   <b>Cache Size Limit</b> — the maximum disk space (all projects together). When it is exceeded the least recently used sets are deleted; the factory defaults are never deleted.<br>
@@ -230,7 +230,7 @@ howtoSet('howto-troubleshooting', `
   <b>Turning a knob changes nothing.</b> The group is probably locked by a hand edit — look for the 🔒 on its card and click it, or use Edit ▾ → Discard.<br>
   <b>Muting a group in the Note Editor does not silence the song.</b> Its M/S buttons only affect the Note Editor's own playback and the sounds you click. Mute channels in the Mixer for the Song Generator and your DAW.<br>
   <b>Space does not play on the Drum Engine tab.</b> It is not a playback tab; use the keyboard at the bottom to test sounds.<br>
-  <b>A hi-hat, ride or cymbal sounds different for a moment after changing a knob.</b> The new setting is being baked into the sound cache; the status line shows the progress.<br>
+  <b>A hi-hat, ride or cymbal sounds different for a moment after changing a knob.</b> The new setting is being baked into the sound cache; the <i>Baking new sounds</i> banner shows the progress.<br>
   <b>Where is the tempo / BPM?</b> It comes from the DAW; the plugin has no tempo control.<br>
   <b>Shortcuts do nothing.</b> They are disabled while a text field or dropdown has the focus — click on an empty area first.
 `);

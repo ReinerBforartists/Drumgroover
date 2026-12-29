@@ -684,13 +684,11 @@ void DrumGroover::OnIdle()
       && sDefTotal > 0 && sDefReady >= sDefTotal
       && std::filesystem::exists(GetCacheDir() / "default.index"))
       gFirstRunBake.store(false);
-    // Only the temporary sample of a knob drag is running (the preview lane, nothing in the baker): a preview render, not a cache bake (no bar, no "Initializing cache").
-    const bool previewOnly = !snap.active && dgg::PreviewLane909::Instance().Busy();
     const nlohmann::json progress = {
       {"active", snap.active}, {"done", snap.done}, {"total", snap.total}, {"label", snap.label},
-      {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels},
+      {"pendingJobs", snap.pendingJobs}, {"unitsDone", snap.unitsDone}, {"unitsTotal", snap.unitsPlanned}, {"labels", snap.labels}, {"order", snap.order},
       {"defaultsReady", sDefReady}, {"defaultsTotal", sDefTotal},
-      {"firstRun", gFirstRunBake.load()}, {"preview", previewOnly}
+      {"firstRun", gFirstRunBake.load()}
     };
     static nlohmann::json sLastProgress;
     static auto sLastProgressSend = std::chrono::steady_clock::time_point{};
@@ -1356,6 +1354,7 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
   const std::string family = payload.value("family", "");
   const int index = payload.value("index", -1);
   const bool rebake = ReadRebakeOnChange();
+  const BakeCardScope cardScope(payload.value("card", std::string()));
   // The normal set of the final values is always baked; with Preview accent on (and an Accent amount above 0 %) the accented set of the final values is baked as well.
   if (family == "kick" || family == "snare" || family == "tom" || family == "custom" || family == "cymbal" || family == "ride" || family == "hihat")
   {
@@ -1369,8 +1368,16 @@ void DrumGroover::HandleCommitVoiceParam(const nlohmann::json& payload)
       dgg::SetKey909 k;
       if (v0.Params() != 0 && Preview909Key(v0.voice(), v0.Params(), GetSampleRate(), k)) Apply909KnobReference(k);
       Release909Preview(v0.voice());
-      if (!BakePending909(v0.voice(), v0.Params())) gPendingBake909.emplace_back(v0.voice(), v0.Params());   // queued by ServiceKnobPreview909 once the knobs rest
-      gPendingBakeTarget909 = mCacheVariantCount.load(std::memory_order_relaxed);
+      const int target = mCacheVariantCount.load(std::memory_order_relaxed);
+      DropPendingBake909(&pool);
+      if (payload.value("wheel", false))   // the wheel releases after every pause: queued by ServiceKnobPreview909 once the knobs rest
+      {
+        gPendingBake909.push_back({ &pool, v0.voice(), v0.Params(), gBakeCard });
+        gPendingBakeTarget909 = target;
+      }
+      else
+        Enqueue909Sets(dgg::KeysForParams909(v0.voice(), v0.Params(), static_cast<int>(std::lround(GetSampleRate()))),
+          target, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration(), /*first=*/true);
     };
     if (mEngineMode.load(std::memory_order_relaxed) == static_cast<int>(EngineMode::Kit909))
     {

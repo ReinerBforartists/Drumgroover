@@ -94,6 +94,7 @@
   --snap-line-a30:rgba(30,64,175,.3);
   --white-a15:rgba(255,255,255,.15);
   --progress-fill:#66aacc;
+  --bake-banner-bg:#3a2f12;
   /* instrument families: hue, saturation (%) and lightness per use — see DGInstrument in tokens.js */
   --inst-kick-h:352;        --inst-kick-s:95;
   --inst-snare-h:24;        --inst-snare-s:100;
@@ -1097,6 +1098,20 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .mute-marquee-track { display:inline-flex; animation:muteMarquee 6s linear infinite; }
 @keyframes muteMarquee { from { transform:translateX(0); } to { transform:translateX(-50%); } }
 .app-modal-overlay { position:fixed; inset:0; background:var(--black-a60); z-index:5000; display:flex; align-items:center; justify-content:center; }
+
+/* Baking banner (drum-engine-tab.js): floats inside .app, never takes input. */
+.bake-banner { position:absolute; left:50%; transform:translateX(-50%); width:620px; box-sizing:border-box; z-index:4000; pointer-events:none;
+  padding:10px 16px; border-radius:8px; background:var(--bake-banner-bg); color:var(--value); box-shadow:0 6px 20px var(--black-a50); }
+.bake-banner-row { display:flex; align-items:center; gap:10px; font-size:var(--fs-3xl); font-weight:600; }
+.bake-banner-text { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bake-banner-count { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.bake-banner-cancel { pointer-events:auto; border:0; border-radius:4px; padding:2px 8px; background:transparent; color:var(--text); font:inherit; font-size:var(--fs-lg); cursor:pointer; }
+.bake-banner-cancel:hover { background:var(--white-a15); }
+.bake-banner-spinner { width:14px; height:14px; box-sizing:border-box; border-radius:50%; border:2px solid var(--amber-a25); border-top-color:var(--amber); animation:bakeSpin 0.9s linear infinite; }
+.bake-banner-track { height:5px; margin-top:8px; border-radius:3px; overflow:hidden; background:var(--amber-a25); }
+.bake-banner-bar { height:100%; width:0; background:var(--amber); transition:width 0.15s linear; }
+@keyframes bakeSpin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .bake-banner-spinner { animation:none; } }
 
 /* Custom tooltip (initTooltips in ui-controller.js): native title tooltips are positioned by the OS and drift out of sync with the scaled content. */
 .dgg-tooltip {

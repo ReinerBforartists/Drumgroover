@@ -35,7 +35,8 @@ public:
   // the sounds (variants) of the current work session, planned when their jobs are queued (PlanUnits) and counted when they are baked
   // (FinishUnits), so a progress bar over everything queued does not jump when chained jobs are enqueued later. labels: the labels of the
   // running jobs, each once.
-  struct ProgressSnapshot { bool active; int done; int total; std::string label; int pendingJobs; int unitsDone; int unitsPlanned; std::vector<std::string> labels; };
+  // order: the labels of all unfinished jobs, each once: the waiting ones in queue order, in front of them those that are only running any more.
+  struct ProgressSnapshot { bool active; int done; int total; std::string label; int pendingJobs; int unitsDone; int unitsPlanned; std::vector<std::string> labels; std::vector<std::string> order; };
 
   using ProgressFn = std::function<void(int done, int total)>;
   // The worker threads start with the first job.
@@ -48,6 +49,18 @@ public:
       mQueue.push_back({std::move(label), std::move(job)});
     }
     mCv.notify_one();
+  }
+
+  // Like Enqueue, but ahead of everything waiting; the jobs keep their order. Running jobs are not touched.
+  void EnqueueFront(const std::string& label, std::vector<std::function<void(const ProgressFn&)>> jobs)
+  {
+    mPendingJobs.fetch_add((int)jobs.size());
+    {
+      std::lock_guard<std::mutex> lock(mQueueMutex);
+      StartWorkersLocked();
+      for (auto it = jobs.rbegin(); it != jobs.rend(); ++it) mQueue.push_front({label, std::move(*it)});
+    }
+    mCv.notify_all();
   }
 
   // Drops queued jobs, waits (up to maxWait) for running jobs and joins the worker threads. Call it when the last
@@ -138,13 +151,19 @@ public:
   // combined progress bar/status line, not one per instrument.
   ProgressSnapshot GetSnapshot()
   {
+    std::vector<std::string> order;
+    auto listed = [&](const std::string& l) { return std::find(order.begin(), order.end(), l) != order.end(); };
+    {
+      std::lock_guard<std::mutex> queueLock(mQueueMutex);
+      for (const Job& j : mQueue) if (!listed(j.label)) order.push_back(j.label);
+    }
     std::lock_guard<std::mutex> lock(mProgressMutex);
     const int pending = mPendingJobs.load();
     // Idle: the work session is over -- once all planned sounds are done, or when the plan was not followed by jobs for a while (cancelled).
     if (pending == 0 && mRunningJobs.empty() &&
         (mUnitsPlanned == mUnitsDone || std::chrono::steady_clock::now() - mLastPlan > std::chrono::seconds(2)))
     { mUnitsPlanned = 0; mUnitsDone = 0; }
-    if (mRunningJobs.empty()) return { false, 0, 0, "", pending, mUnitsDone, mUnitsPlanned, {} };
+    if (mRunningJobs.empty()) return { false, 0, 0, "", pending, mUnitsDone, mUnitsPlanned, {}, order };
     int done = 0, total = 0;
     std::string label;
     std::vector<std::string> labels;
@@ -155,7 +174,10 @@ public:
       label = label.empty() ? state.label : (std::to_string(mRunningJobs.size()) + " jobs");
       if (std::find(labels.begin(), labels.end(), state.label) == labels.end()) labels.push_back(state.label);
     }
-    return { true, done, total, label, pending, mUnitsDone, mUnitsPlanned, labels };
+    std::vector<std::string> running;
+    for (const std::string& l : labels) if (!listed(l)) running.push_back(l);
+    order.insert(order.begin(), running.begin(), running.end());
+    return { true, done, total, label, pending, mUnitsDone, mUnitsPlanned, labels, order };
   }
 
 private:

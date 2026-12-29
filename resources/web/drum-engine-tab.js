@@ -311,7 +311,20 @@ function deSendVoiceParamCommit(family, param, value, index) {
   if (typeof hostBridge === 'undefined' || !hostBridge.send) return;
   const payload = { family, param, value, accent: dePreviewAccentOn() };   // the host bakes the normal set and, with the Accent switch on, the accented set as well
   if (index !== undefined) payload.index = index;
+  if (deLastInputWasWheel) payload.wheel = true;   // the wheel releases after every pause: the host waits for the knob to rest before it bakes
+  const card = deTouchedCard?.querySelector('.de-instance-card-title')?.textContent;
+  if (card) payload.card = card;                    // the baking banner names it while its sounds are pending
   hostBridge.send('commitVoiceParam', payload);
+}
+
+// The card and the kind of input of a knob release; the commit itself carries neither.
+let deTouchedCard = null;
+let deLastInputWasWheel = false;
+for (const type of ['pointerdown', 'wheel', 'keydown']) {
+  document.addEventListener(type, (e) => {
+    deTouchedCard = e.target.closest?.('.de-instance-card') || null;
+    deLastInputWasWheel = e.type === 'wheel';
+  }, { capture: true, passive: true });
 }
 
 // =========================================
@@ -2052,14 +2065,14 @@ function deInitCacheVariantControls() {
 
   hostBridge.on('cacheBakeProgress', (payload) => {
     deUpdateCacheBakeDialog(payload);
+    deUpdateBakeBanner(payload);
     // Uses the shared transport status text (visible on every tab) and only when it is not already showing
     // something else (playing/export/...).
     const statusEl = document.getElementById('statusText');
     if (statusEl) {
-      // The text follows the message, not the previous text: a cache bake ("Initializing cache…") wins over a temporary preview render ("Rendering preview…"),
-      // neither touches a text that something else put there (playing, export, ...).
-      const ours = (t) => t === 'ready' || t === 'Initializing cache…' || t === 'Rendering preview…';
-      const want = (payload && payload.active) ? 'Initializing cache…' : (payload && payload.preview) ? 'Rendering preview…' : 'ready';
+      // A running bake also replaces the message of the previous one.
+      const ours = (t) => t === 'ready' || t === 'Baking sounds…' || (t === DE_BAKE_DONE_TEXT && !!payload && !!payload.active);
+      const want = (payload && payload.active) ? 'Baking sounds…' : 'ready';
       if (ours(statusEl.textContent) && statusEl.textContent !== want) statusEl.textContent = want;
     }
 
@@ -2175,7 +2188,7 @@ let deEngineParamsBuilt = false;
 // The host bakes the sound of every instrument once (first start, cleared cache, Cache panel "Apply") and until a sound is baked its
 // instrument is silent, so a larger bake gets a dialog: what is going on, which instruments are being worked on, and how far it is.
 // Fed by the host's 'cacheBakeProgress' message; shown for the first-start bake (also after the cache was cleared). Any later bake,
-// e.g. of the sounds of a knob edit, only shows in the status line.
+// e.g. of the sounds of a knob edit, shows the baking banner.
 const DE_CACHE_NAMES = { ride: 'Ride', hihat: 'Hi-Hat', cymbal: 'Cymbals', kick: 'Kick', snare: 'Snare', tom: 'Toms', rimshot: 'Rim Shot', claves: 'Claves', handclap: 'Hand Clap', maracas: 'Maracas', hc: 'Hand Clap / Maracas', cowbell: 'Cowbell', cb: 'Cowbell', pc2: 'PC-2' };
 let deCacheDialog = null;
 let deCachePaused = false;          // the user paused the first-start bake: the dialog stays with Resume / Close
@@ -2207,9 +2220,107 @@ function deCacheClockStop() {
   clearInterval(deCacheClock.timer); deCacheClock.timer = null;
 }
 
+// The keys are job labels: a family, for a knob release followed by '|' and the card name.
 function deCacheNameList(keys) {
-  return keys.map((k) => DE_CACHE_NAMES[k] || k).join(', ');
+  return [...new Set(keys.map((k) => k.split('|')[0]))].map((k) => DE_CACHE_NAMES[k] || k).join(', ');
 }
+
+// =========================================
+// Baking banner
+// =========================================
+// Shown on every tab while sounds are baked outside the first start (knob release, pattern sync, cache miss, Apply).
+// It floats above the content, takes no input and moves nothing. The dialogs above report their own bakes.
+const DE_BAKE_BANNER_DELAY_MS = 300;   // shorter bakes show no banner
+const DE_BAKE_DONE_TEXT = 'New sounds baked';
+const DE_BAKE_DONE_MS = 5000;
+let deBakeBanner = null;
+let deBakeBannerTimer = null;
+let deBakeDoneTimer = null;
+
+// Confirms in the status line a bake that had a banner. Leaves any other text there (playing, export, ...) alone.
+function deShowBakeDone() {
+  const statusEl = document.getElementById('statusText');
+  if (!statusEl || !['ready', 'Baking sounds…', DE_BAKE_DONE_TEXT].includes(statusEl.textContent)) return;
+  statusEl.textContent = DE_BAKE_DONE_TEXT;
+  clearTimeout(deBakeDoneTimer);
+  deBakeDoneTimer = setTimeout(() => { if (statusEl.textContent === DE_BAKE_DONE_TEXT) statusEl.textContent = 'ready'; }, DE_BAKE_DONE_MS);
+}
+
+function deBuildBakeBanner() {
+  const el = (cls, parent) => { const d = document.createElement('div'); d.className = cls; parent.appendChild(d); return d; };
+  const root = el('bake-banner', document.querySelector('.app'));
+  const row = el('bake-banner-row', root);
+  el('bake-banner-spinner', row);
+  const text = el('bake-banner-text', row);
+  text.setAttribute('role', 'status');
+  const count = el('bake-banner-count', row);
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'bake-banner-cancel';
+  cancel.textContent = 'Cancel';
+  cancel.dataset.tooltip = 'Cancel\nStops all pending bakes. Missing sounds are then baked on demand: until that is done, a hit plays a temporary sound. Finished sounds stay in the cache.';
+  cancel.addEventListener('click', deCancelBake);
+  row.appendChild(cancel);
+  const bar = el('bake-banner-bar', el('bake-banner-track', root));
+  return { root, text, count, bar };
+}
+
+// Just above the keyboard where one is on screen, else at the bottom edge. In the unscaled coordinates of .app.
+function dePlaceBakeBanner(root) {
+  const app = document.querySelector('.app');
+  const keyboard = document.getElementById('deKeyboardWrap');
+  let bottom = 12;
+  if (keyboard && keyboard.offsetParent) {
+    const scale = parseFloat(document.documentElement.style.getPropertyValue('--ui-scale')) || 1;
+    bottom = (app.getBoundingClientRect().bottom - keyboard.getBoundingClientRect().top) / scale + 8;
+  }
+  root.style.bottom = bottom + 'px';
+}
+
+let deBakeCancelled = false;   // until the host reports no pending job any more
+
+function deCancelBake() {
+  deBakeCancelled = true;
+  if (typeof hostBridge !== 'undefined' && hostBridge.send) hostBridge.send('abortCacheBake', {});
+  deUpdateBakeBanner(deBakeBannerPayload);
+  const statusEl = document.getElementById('statusText');
+  if (!statusEl || !['ready', 'Baking sounds…', DE_BAKE_DONE_TEXT].includes(statusEl.textContent)) return;
+  statusEl.textContent = 'Bake cancelled';
+  setTimeout(() => { if (statusEl.textContent === 'Bake cancelled') statusEl.textContent = 'ready'; }, DE_BAKE_DONE_MS);
+}
+
+function deUpdateBakeBanner(p) {
+  if (!p || !(p.pendingJobs > 0)) deBakeCancelled = false;
+  const busy = !!p && (p.pendingJobs || 0) > 0 && !deBakeCancelled && !p.firstRun && !deCachePaused && !deCacheDialog
+    && !document.querySelector('.de-bake-popup-bar');
+  if (!busy) {
+    clearTimeout(deBakeBannerTimer); deBakeBannerTimer = null;
+    if (deBakeBanner) {
+      deBakeBanner.root.remove(); deBakeBanner = null;
+      if (!!p && !(p.pendingJobs > 0)) deShowBakeDone();   // the bake ended, it was not handed over to a dialog
+    }
+    return;
+  }
+  const show = () => {
+    const last = deBakeBannerPayload;
+    if (!deBakeBanner) deBakeBanner = deBuildBakeBanner();
+    const b = deBakeBanner;
+    // What is still to be baked, in baking order: a card name where a knob release caused the bake, else the family. Finished entries drop out at the
+    // front; a text that is too long is cut off at the right. Between two jobs the list can be empty: the last one stays.
+    const names = [...new Set((last.order || []).map((l) => l.split('|')[1] || DE_CACHE_NAMES[l]).filter(Boolean))];
+    if (names.length) b.names = names.join(', ');
+    const text = b.names ? 'Baking new sounds: ' + b.names : 'Baking new sounds';
+    if (b.text.textContent !== text) b.text.textContent = text;
+    const total = last.unitsTotal || 0, done = last.unitsDone || 0;
+    b.count.textContent = total > 0 ? done + ' / ' + total : '';
+    b.bar.style.width = total > 0 ? Math.round(100 * Math.min(1, done / total)) + '%' : '0%';
+    dePlaceBakeBanner(b.root);
+  };
+  deBakeBannerPayload = p;
+  if (deBakeBanner) show();
+  else if (!deBakeBannerTimer) deBakeBannerTimer = setTimeout(() => { deBakeBannerTimer = null; show(); }, DE_BAKE_BANNER_DELAY_MS);
+}
+let deBakeBannerPayload = null;
 
 function deBuildCacheDialog() {
   const overlay = document.createElement('div');

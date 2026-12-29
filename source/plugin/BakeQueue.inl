@@ -156,7 +156,7 @@ void EnqueueMissingVariants(const char* label, Pool& pool, const dgg::VariantKey
   const int immediate = std::max(1, std::min(total, std::max(immediateVariants, dgg::VariantPoolBaker808::Instance().FreeThreads())));
   auto remainingImmediate = std::make_shared<std::atomic<int>>(immediate);
   Pool* poolPtr = &pool;
-  const std::string labelStr = label;
+  const std::string labelStr = BakeLabel(label);
   const uint64_t cancelGen = dgg::VariantPoolBaker808::Instance().CancelGeneration();
 
   auto bakeSlot = [=](int slot) {
@@ -259,7 +259,8 @@ void EnqueueHiHatSet(const dgg::VariantKey128808& key, int target, bool loadIfCo
 // as soon as its runs are rendered. Variant k is rendered with the noise seed k, so a bake can be repeated and the variants of a set differ only in the noise.
 // A set whose accent is not validated is never baked. Each baker thread keeps its own model runner, so the propagators of a model are built once per thread.
 // cancelGen: the cancel generation the caller works for; nothing more is queued once it has changed.
-void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen)
+// first: the sets of a released knob, baked ahead of everything that is waiting.
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen, bool first)
 {
   auto& baker = dgg::VariantPoolBaker808::Instance();
   dgg::VariantPool909& pool = dgg::VariantPool909::Instance();
@@ -287,9 +288,6 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
 
   // variant 1 of every set first, so every set becomes playable early
   std::stable_sort(missing.begin(), missing.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
-  // A set of a knob-set pot state stops at the next knob edit of its voice; the factory sets (params 0) only at Pause / Close.
-  const std::atomic<unsigned>* editGen = keys.front().params != 0 ? &gEditGen909[static_cast<int>(keys.front().voice)] : nullptr;
-  const unsigned ownEditGen = editGen ? editGen->load(std::memory_order_relaxed) : 0;
   auto plan = std::make_shared<dgg::BakePlan909>();
   int early = 0;   // runs of the first two variants
   for (const auto& m : missing) { plan->Add(m.first, m.second); if (m.second <= 2) early = plan->RunCount(); }
@@ -301,7 +299,7 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
 
   auto bakeRun = [=](int r) {
     return [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
-      const dgg::BakeScope bakeScope(abortGen, editGen, ownEditGen);   // Pause, Close or (knob-set pot state) a new knob edit: a hit being rendered then stops and is not stored
+      const dgg::BakeScope bakeScope(abortGen);   // Pause or Close: a hit being rendered then stops and is not stored
       thread_local dgg::BakeRunner909 runner([](const std::string& m) { DGG_Log(m); });   // the complete circuit (Net909) renders the hit; the PCM voices have their own models
       std::vector<int> ready;
       if (!dgg::BakeAborted()) plan->Execute(r, runner, ready);
@@ -328,15 +326,42 @@ void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool lo
     };
   };
 
+  // The label names the instrument family in the progress display; a bake of several families is just "909".
+  auto family = [](dgg::Voice909 v) -> const char* {
+    switch (v)
+    {
+      case dgg::Voice909::Bd: return "kick";
+      case dgg::Voice909::Sd: return "snare";
+      case dgg::Voice909::Lt: case dgg::Voice909::Mt: case dgg::Voice909::Ht: return "tom";
+      case dgg::Voice909::Hc: return "handclap";
+      case dgg::Voice909::Cr: return "cymbal";
+      case dgg::Voice909::Ri: return "ride";
+      case dgg::Voice909::Hh: case dgg::Voice909::Ho: return "hihat";
+      default: return "909";
+    }
+  };
+  std::string label = family(missing.front().first.voice);
+  for (const auto& m : missing)
+    if (label != family(m.first.voice)) { label = "909"; break; }
+  label = BakeLabel(label);
+
+  if (first)
+  {
+    std::vector<std::function<void(const dgg::VariantPoolBaker808::ProgressFn&)>> all;
+    for (int r = 0; r < jobs; r++) all.push_back(bakeRun(r));
+    baker.EnqueueFront(label, std::move(all));
+    return;
+  }
+
   for (int r = 0; r < immediate; r++)
   {
     auto job = bakeRun(r);
-    baker.Enqueue("909",
+    baker.Enqueue(label,
       [=](const dgg::VariantPoolBaker808::ProgressFn& report) {
         // the rest is queued when the last early job has started, not when it has finished: no worker waits for the longest early job
         if (remainingImmediate->fetch_sub(1) == 1 && dgg::VariantPoolBaker808::Instance().CancelGeneration() == cancelGen)
           for (int j = immediate; j < jobs; j++)
-            dgg::VariantPoolBaker808::Instance().Enqueue("909", bakeRun(j));
+            dgg::VariantPoolBaker808::Instance().Enqueue(label, bakeRun(j));
         job(report);
       });
   }

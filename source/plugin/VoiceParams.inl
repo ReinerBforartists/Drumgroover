@@ -430,11 +430,16 @@ nlohmann::json CustomParamsToJson909(const dgg::CachedVoice909& v)
 // A circuit pot of a voice moved during a knob drag: its pot state, until the preview sample of it has been requested (ServiceKnobPreview909).
 std::atomic<bool> gPotDirty909[static_cast<int>(dgg::Voice909::kCount)];
 std::atomic<uint64_t> gPotDirtyParams909[static_cast<int>(dgg::Voice909::kCount)];
-// Counts the knob edits of each voice: a bake of an earlier pot state of the voice stops at the next edit (Enqueue909Sets).
-std::atomic<unsigned> gEditGen909[static_cast<int>(dgg::Voice909::kCount)];
-// Released pot states whose cache sets are not queued yet (ServiceKnobPreview909 queues them once the knobs rest). UI thread only.
-std::vector<std::pair<dgg::Voice909, uint64_t>> gPendingBake909;
-bool BakePending909(dgg::Voice909 v, uint64_t params) { return std::find(gPendingBake909.begin(), gPendingBake909.end(), std::make_pair(v, params)) != gPendingBake909.end(); }
+// Pot states released with the mouse wheel whose cache sets are not queued yet (ServiceKnobPreview909 queues them once the knobs rest). UI thread only.
+// One entry per card: the next wheel step of the card replaces it. A queued set is always baked to the end, whatever is edited afterwards.
+struct PendingBake909 { const void* card; dgg::Voice909 voice; uint64_t params; std::string name; };
+// The name of the card whose release is being queued: part of the job label, so the progress display can name what is pending. Empty for every other bake.
+thread_local std::string gBakeCard;
+struct BakeCardScope { explicit BakeCardScope(std::string name) { gBakeCard = std::move(name); } ~BakeCardScope() { gBakeCard.clear(); } };
+std::string BakeLabel(const std::string& family) { return gBakeCard.empty() ? family : family + "|" + gBakeCard; }
+std::vector<PendingBake909> gPendingBake909;
+bool BakePending909(dgg::Voice909 v, uint64_t params) { return std::any_of(gPendingBake909.begin(), gPendingBake909.end(), [&](const PendingBake909& e) { return e.voice == v && e.params == params; }); }
+void DropPendingBake909(const void* card) { gPendingBake909.erase(std::remove_if(gPendingBake909.begin(), gPendingBake909.end(), [card](const PendingBake909& e) { return e.card == card; }), gPendingBake909.end()); }
 void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val, bool fromUi = true)
 {
   if (v.SetPot(p, val))   // a circuit pot: part of the set key
@@ -442,8 +447,6 @@ void SetCustomParam909(dgg::CachedVoice909& v, const std::string& p, double val,
     if (fromUi && dgg::KnobEditing909().load(std::memory_order_relaxed))
     {
       const int i = static_cast<int>(v.voice());
-      gEditGen909[i].fetch_add(1, std::memory_order_relaxed);
-      gPendingBake909.erase(std::remove_if(gPendingBake909.begin(), gPendingBake909.end(), [&](const auto& e) { return e.first == v.voice(); }), gPendingBake909.end());
       gPotDirtyParams909[i].store(v.Params(), std::memory_order_relaxed); gPotDirty909[i].store(true, std::memory_order_release);
     }
     return;
@@ -489,7 +492,7 @@ bool Preview909Key(dgg::Voice909 voice, uint64_t params, double hostRate, dgg::S
   return k.sampleRateHz > 0;
 }
 void Apply909KnobReference(const dgg::SetKey909& key);   // defined with the other bake queues below
-void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
+void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen, bool first = false);
 int gPendingBakeTarget909 = 0;   // variants per set, as at the release
 // Circuit voices: the sample put together from the reference hits follows the knob at once (called with every knob edit, so a hit right after it finds the sample instead of being computed live on the
 // audio thread); while a library is not ready the voice renders its preview sample once the knob rests (ServiceKnobPreview909).
@@ -510,8 +513,11 @@ void ServiceKnobPreview909(double hostRate)
   if (!gPendingBake909.empty() && !DragActive909() && NowMs() - gEditMs909.load(std::memory_order_relaxed) >= kBakeRestMs)
   {
     for (const auto& e : gPendingBake909)
-      Enqueue909Sets(dgg::KeysForParams909(e.first, e.second, static_cast<int>(std::lround(hostRate))),
-        gPendingBakeTarget909, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration());
+    {
+      const BakeCardScope card(e.name);
+      Enqueue909Sets(dgg::KeysForParams909(e.voice, e.params, static_cast<int>(std::lround(hostRate))),
+        gPendingBakeTarget909, /*loadIfComplete=*/true, dgg::VariantPoolBaker808::Instance().CancelGeneration(), /*first=*/true);
+    }
     gPendingBake909.clear();
   }
   constexpr int64_t kRestMs = 50;   // a stale preview stops within 16-47 ms (PreviewLane909), so a false start during a drag costs little
@@ -528,7 +534,6 @@ void ServiceKnobPreview909(double hostRate)
   }
 }
 void Enqueue909Set(const dgg::SetKey909& key, int target, bool loadIfComplete);
-void Enqueue909Sets(const std::vector<dgg::SetKey909>& keys, int target, bool loadIfComplete, uint64_t cancelGen);
 void Set909RimParam(dgg::RimLiveVoice909& v, const std::string& p, double val)
 {
   if (p == "levelKnob") v.levelKnob = val;
