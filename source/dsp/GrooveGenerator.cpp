@@ -695,6 +695,81 @@ void applyArticulationVariation(Block& block, const Grid& grid, const std::strin
   }
 }
 
+// =========================================
+// Triplet / Straight zones
+// =========================================
+namespace {
+// Beat ranges of the block in which a group plays triplets. The zone row marks the opposite of the Snap grid: with a straight Snap the
+// marked ranges play triplets, with a triplet Snap they stay straight and the rest of the block plays triplets. No zone: no triplets.
+std::vector<BeatRange> tripletAreas(const Block& block, const Grid& grid, const std::string& zoneKey) {
+  auto it = block.tripletLayers.find(zoneKey);
+  if (it == block.tripletLayers.end() || it->second.empty()) return {};
+  std::vector<BeatRange> marked = it->second;
+  std::sort(marked.begin(), marked.end(), [](const BeatRange& a, const BeatRange& b) { return a.from < b.from; });
+  std::vector<BeatRange> merged;
+  for (const auto& r : marked) {
+    if (!merged.empty() && r.from <= merged.back().to) merged.back().to = std::max(merged.back().to, r.to);
+    else merged.push_back(r);
+  }
+  const bool tripletSnap = grid.snap > 0.0 && std::lround(1.0 / grid.snap) % 3 == 0;
+  if (!tripletSnap) return merged;
+  const double blockBeats = std::max(1.0, std::round(block.length)) * grid.numerator;
+  std::vector<BeatRange> rest;
+  double pos = 0.0;
+  for (const auto& r : merged) {
+    if (r.from > pos) rest.push_back({pos, std::min(r.from, blockBeats)});
+    pos = std::max(pos, r.to);
+  }
+  if (pos < blockBeats) rest.push_back({pos, blockBeats});
+  return rest;
+}
+
+// Replaces the plain notes of a group's triplet areas by hits on the triplet grid (1.5 x the group's subdivision). Turnaround fill
+// notes stay. Called after replicateGroupAcrossLength, so the zones count in block beats, not in the beats of the phrase.
+void applyTripletZones(Block& block, const Grid& grid, const std::string& zoneKey, const std::string& trackId,
+                       double densityPct, double subdivision, int vel, double ghostDensityPct = 0.0, int ghostVel = 0) {
+  const std::vector<BeatRange> areas = tripletAreas(block, grid, zoneKey);
+  if (areas.empty()) return;
+  const int len = std::max(1, static_cast<int>(std::round(block.length > 0.0 ? block.length : 1.0)));
+  const int num = grid.numerator;
+  const int tripletSubdivision = static_cast<int>(std::lround(subdivision * 1.5));
+
+  std::vector<Note>& notes = block.data[trackId];
+  notes.erase(std::remove_if(notes.begin(), notes.end(), [&](const Note& n) {
+    if (n.turnaround) return false;
+    for (const auto& a : areas) if (n.beat >= a.from - 1e-6 && n.beat < a.to - 1e-6) return true;
+    return false;
+  }), notes.end());
+  std::vector<double> fillBeats;
+  for (const auto& n : notes) if (n.turnaround) fillBeats.push_back(n.beat);
+
+  auto add = [&](double beat, int velocity) {
+    if (beat < 0.0 || beat >= len * num - 1e-6 || hasNoteNear(fillBeats, beat)) return;
+    const int bar = static_cast<int>(beat / num + 1e-9);
+    const bool turnaround = block.turnaroundInterval > 0 && ((bar + 1) % block.turnaroundInterval == 0);
+    if (turnaround && trackId == "chh" && !block.turnaroundHiHat && beat - bar * num >= num - resolveTurnaroundLengthBeats(block, num) - 1e-6) return;
+    if (block.velocityBuild > 0.0 && len > 1)
+      velocity = std::min(127, static_cast<int>(std::round(velocity + static_cast<double>(bar) / (len - 1) * 20.0 * block.velocityBuild)));
+    notes.push_back({beat, velocity, false});
+  };
+
+  for (const auto& area : areas) {
+    const std::vector<double> hits = generateTripletLayerBeats({area}, densityPct, tripletSubdivision);
+    for (double b : hits) add(b, vel);
+    if (ghostDensityPct <= 0.0) continue;
+    std::vector<double> empty;
+    const int end = static_cast<int>(std::lround(area.to * tripletSubdivision));
+    for (int step = static_cast<int>(std::lround(area.from * tripletSubdivision)); step < end; step++) {
+      const double beat = static_cast<double>(step) / tripletSubdivision;
+      if (!hasNoteNear(hits, beat)) empty.push_back(beat);
+    }
+    const auto mask = euclideanRhythm(static_cast<int>(std::round(ghostDensityPct / 100.0 * empty.size())), static_cast<int>(empty.size()));
+    for (size_t i = 0; i < mask.size(); i++) if (mask[i]) add(empty[i], ghostVel);
+  }
+  std::sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) { return a.beat < b.beat; });
+}
+}  // namespace
+
 void applyKickGroupToBlock(Block& block, const Grid& grid, double densityPct, double variationPct,
                             int subdivisionIndex, Feel feel, int phrase, TurnaroundFillCache& cache,
                             const std::vector<double>& anchorBeats) {
@@ -702,25 +777,16 @@ void applyKickGroupToBlock(Block& block, const Grid& grid, double densityPct, do
   const uint32_t seed = groupSeed(block, "kick");
   const int hits = static_cast<int>(std::round((densityPct / 100.0) * grid.numerator * subdivision));
 
-  // Add triplet overlay if enabled.
-  std::vector<double> tripletBeats;
-  auto tlIt = block.tripletLayers.find("kick");
-  if (tlIt != block.tripletLayers.end() && !tlIt->second.empty()) {
-    const int tripletSubdivision = static_cast<int>(std::round(subdivision * 1.5));
-    tripletBeats = generateTripletLayerBeats(tlIt->second, densityPct, tripletSubdivision);
-  }
-
   std::vector<Note> notes;
   for (int barIdx = 0; barIdx < phrase; barIdx++) {
     const uint32_t barSeed = barSeedFor(seed, phrase, barIdx);
     auto beats = generateAnchoredPattern(grid.numerator, subdivision, hits, feel, barSeed, anchorBeats,
                                          withBar(patternModeFor(block, "kick"), barIdx, phrase));
-    // Main beats first, then triplet beats.
     for (const auto& ab : beats) notes.push_back({ab.beat + barIdx * grid.numerator, 110});
-    for (double b : tripletBeats) notes.push_back({b + barIdx * grid.numerator, 110});
   }
   block.data["kick"] = notes;
   replicateGroupAcrossLength(block, grid, {"kick"}, phrase, cache);
+  applyTripletZones(block, grid, "kick", "kick", densityPct, subdivision, 110);
 
   applyArticulationVariation(block, grid, "kick", kKickArticulationTiers, variationPct, seed + 3, phrase);
 }
@@ -743,6 +809,7 @@ void applyCustomGroupToBlock(Block& block, const Grid& grid, const std::string& 
   std::sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) { return a.beat < b.beat; });
   block.data[trackId] = std::move(notes);
   replicateGroupAcrossLength(block, grid, { trackId }, phrase, cache);
+  applyTripletZones(block, grid, "custom:" + trackId, trackId, densityPct, subdivision, 110);
 }
 
 // Snare ghost notes: velocity 45 is about 9 dB below a full hit (the velocity scales the snare's output linearly). Must stay at or below
@@ -795,6 +862,7 @@ void applySnareGroupToBlock(Block& block, const Grid& grid, double densityPct, d
   std::sort(notes.begin(), notes.end(), [](const Note& a, const Note& b) { return a.beat < b.beat; });
   block.data["snare"] = notes;
   replicateGroupAcrossLength(block, grid, {"snare"}, phrase, cache);
+  applyTripletZones(block, grid, "snare", "snare", densityPct, subdivision, 110, ghostDensityPct, kSnareGhostVel);
 
   // Variation applies only to main hits (vel > 60); ghosts stay plain snare.
   applyArticulationVariation(block, grid, "snare", kSnareArticulationTiers, variationPct, seed + 2, phrase,
@@ -881,6 +949,7 @@ void applyPulseGroupToBlock(Block& block, const Grid& grid, const std::string& g
   }
   block.data[primaryTrack] = notes;
   replicateGroupAcrossLength(block, grid, {primaryTrack}, phrase, cache);
+  applyTripletZones(block, grid, groupId, primaryTrack, densityPct, subdivision, mainVel);
 
   applyArticulationVariation(block, grid, primaryTrack, tiers, variationPct, seed + variationSeedOffset, phrase);
 }

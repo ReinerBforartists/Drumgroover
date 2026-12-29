@@ -202,7 +202,7 @@ function neBuildControlsPanel(ctx) {
         resizeBlockLength(block, g, v);
         block.generated = false;
         // Growing only copies the plain notes into the new bars; the turnaround fills of the unlocked groups are laid out over the whole new length.
-        if ((block.turnaroundInterval || 0) > 0) applyAllUnlockedGroups(block, g);
+        if ((block.turnaroundInterval || 0) > 0 || Object.values(block.tripletLayers || {}).some(z => z.length)) await applyAllUnlockedGroups(block, g);
         suppressKnobRegen = true;
         syncPhraseKnobRanges(block);
         suppressKnobRegen = false;
@@ -426,7 +426,7 @@ function neBuildTurnaroundPanel(panel, ctx) {
     neUndoable('Fill every', () => {
       block.turnaroundInterval = v;
       block.generated = false;
-      applyAllUnlockedGroups(block, g);
+      return applyAllUnlockedGroups(block, g);
     });
   };
   // Leaving the field after a commit lets Ctrl+Z reach the app instead of the text box.
@@ -438,9 +438,9 @@ function neBuildTurnaroundPanel(panel, ctx) {
 
   const applyTurnaroundChange = () => {
     block.generated = false;
-    applyAllUnlockedGroups(block, g);
+    return applyAllUnlockedGroups(block, g);
   };
-  const turnaroundUndoable = (label, mutate) => neUndoable(label, () => { mutate(); applyTurnaroundChange(); });
+  const turnaroundUndoable = (label, mutate) => neUndoable(label, () => { mutate(); return applyTurnaroundChange(); });
 
   // Turnaround Length (Beats)
   const tlGroup = document.createElement('div');

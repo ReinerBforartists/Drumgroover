@@ -50,11 +50,14 @@ function attachTripletRangeDrag(row, block, numerator, pxPerBeat, g, engineGroup
       let toBeat = Math.min(maxBeat, neQuantize((Math.max(x1,x2)-NE_LEFT_PAD)/pxPerBeat, zoneSnap));
       if (drag.rect) drag.rect.remove();
       if (toBeat - fromBeat >= Math.max(zoneSnap*0.5, 0.05)) {
-        block.tripletLayers = block.tripletLayers || {};
-        block.tripletLayers[engineGroup] = block.tripletLayers[engineGroup] || [];
-        block.tripletLayers[engineGroup].push({ from: fromBeat, to: toBeat });
-        if (engineGroup === 'kick') applyKickGroupToBlock(block, g);
-        rebuildFullFromEditedBlocks();
+        neUndoable('Add zone', async () => {
+          block.tripletLayers = block.tripletLayers || {};
+          block.tripletLayers[engineGroup] = block.tripletLayers[engineGroup] || [];
+          block.tripletLayers[engineGroup].push({ from: fromBeat, to: toBeat });
+          await neRegenerateZoneGroup(block, engineGroup);
+          rebuildFullFromEditedBlocks();
+          renderNoteEditor();
+        });
       }
       renderNoteEditor();
     }
@@ -100,11 +103,16 @@ function attachTripletRangeResize(handle, side, row, block, engineGroup, range, 
     e.stopPropagation();
     handle.classList.remove('resizing');
     const changed = drag.startFrom !== range.from || drag.startTo !== range.to;
+    const to = { from: range.from, to: range.to };
+    Object.assign(range, { from: drag.startFrom, to: drag.startTo });   // the undo step starts from the range as it was
     drag = null;
     if (changed) {
-      if (engineGroup === 'kick') applyKickGroupToBlock(block, g);
-      rebuildFullFromEditedBlocks();
-      renderNoteEditor();
+      neUndoable('Resize zone', async () => {
+        Object.assign(range, to);
+        await neRegenerateZoneGroup(block, engineGroup);
+        rebuildFullFromEditedBlocks();
+        renderNoteEditor();
+      });
     }
   };
   handle.addEventListener('pointerup', finish);

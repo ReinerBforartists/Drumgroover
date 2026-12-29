@@ -7,7 +7,7 @@
 void DrumGroover::HandleExportSong(const nlohmann::json& payload)
 {
   dgg::FullPattern fullPattern = FullPatternFromJson(payload.at("fullPattern"));
-  dgg::ExportParams params     = ExportParamsFromJson(payload.at("params"));
+  dgg::ExportParams params     = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid                = GridFromJson(payload.at("grid"));
 
 #ifdef OS_WIN
@@ -31,7 +31,7 @@ void DrumGroover::HandleExportSong(const nlohmann::json& payload)
 void DrumGroover::HandleExportBlock(const nlohmann::json& payload)
 {
   dgg::Block block          = BlockFromJson(payload.at("block"));
-  dgg::ExportParams params  = ExportParamsFromJson(payload.at("params"));
+  dgg::ExportParams params  = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid            = GridFromJson(payload.at("grid"));
 
 #ifdef OS_WIN
@@ -58,7 +58,7 @@ void DrumGroover::HandleExportBlock(const nlohmann::json& payload)
 // every block, written as <stem>-<block name>.mid.
 void DrumGroover::HandleExportBlocks(const nlohmann::json& payload)
 {
-  dgg::ExportParams params = ExportParamsFromJson(payload.at("params"));
+  dgg::ExportParams params = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid           = GridFromJson(payload.at("grid"));
   const auto& blocksJson   = payload.at("blocks");
   if (!blocksJson.is_array() || blocksJson.empty()) return;
@@ -130,7 +130,7 @@ bool DrumGroover::RunNativeFileExportDrag(const std::string& path, const char* l
 void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload)
 {
   dgg::Block block          = BlockFromJson(payload.at("block"));
-  dgg::ExportParams params  = ExportParamsFromJson(payload.at("params"));
+  dgg::ExportParams params  = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid            = GridFromJson(payload.at("grid"));
   DGG_Log("HandleStartNativeDragExportBlock: block.id='" + block.id + "'");
 
@@ -167,7 +167,7 @@ void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload
 void DrumGroover::HandleStartNativeDragExportSelection(const nlohmann::json& payload)
 {
   dgg::FullPattern fullPattern = FullPatternFromJson(payload.at("fullPattern"));
-  dgg::ExportParams params     = ExportParamsFromJson(payload.at("params"));
+  dgg::ExportParams params     = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid                = GridFromJson(payload.at("grid"));
   DGG_Log("HandleStartNativeDragExportSelection: events=" + std::to_string(fullPattern.events.size()) + " totalBeats=" + std::to_string(fullPattern.totalBeats));
 

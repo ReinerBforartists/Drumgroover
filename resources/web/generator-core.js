@@ -864,6 +864,57 @@ function applyArticulationVariation(block, g, defaultTrackId, tiers, variationPc
 // =========================================
 // GROUP GENERATORS
 // =========================================
+// Beat ranges of the block in which a group plays triplets (dsp/GrooveGenerator.cpp tripletAreas).
+function tripletAreas(block, g, zoneKey) {
+  const marked = [...((block.tripletLayers && block.tripletLayers[zoneKey]) || [])].sort((a, b) => a.from - b.from);
+  if (!marked.length) return [];
+  const merged = [];
+  marked.forEach(r => {
+    const last = merged[merged.length - 1];
+    if (last && r.from <= last.to) last.to = Math.max(last.to, r.to); else merged.push({ from: r.from, to: r.to });
+  });
+  if (!isTripletSubdivision(g.subdivision)) return merged;
+  const blockBeats = Math.max(1, block.length || 1) * g.numerator;
+  const rest = [];
+  let pos = 0;
+  merged.forEach(r => {
+    if (r.from > pos) rest.push({ from: pos, to: Math.min(r.from, blockBeats) });
+    pos = Math.max(pos, r.to);
+  });
+  if (pos < blockBeats) rest.push({ from: pos, to: blockBeats });
+  return rest;
+}
+
+// Replaces the plain notes of a group's triplet areas by hits on the triplet grid (dsp/GrooveGenerator.cpp applyTripletZones).
+function applyTripletZones(block, g, zoneKey, trackId, densityPct, subdivision, vel, ghostDensityPct = 0, ghostVel = 0) {
+  const areas = tripletAreas(block, g, zoneKey);
+  if (!areas.length) return;
+  const len = Math.max(1, block.length || 1), num = g.numerator;
+  const tripletSubdivision = Math.round(subdivision * 1.5);
+  const notes = (block.data[trackId] || []).filter(n => n.turnaround || !areas.some(a => n.beat >= a.from - 1e-6 && n.beat < a.to - 1e-6));
+  const fillBeats = notes.filter(n => n.turnaround).map(n => n.beat);
+  const add = (beat, velocity) => {
+    if (beat < 0 || beat >= len * num - 1e-6 || hasNoteNear(fillBeats, beat)) return;
+    const bar = Math.floor(beat / num + 1e-9);
+    if (trackId === 'chh' && block.turnaroundHiHat === false && neIsTurnaroundBar(block, bar) && beat - bar * num >= num - resolveTurnaroundLengthBeats(block, num) - 1e-6) return;
+    if ((block.velocityBuild || 0) > 0 && len > 1) velocity = Math.min(127, Math.round(velocity + bar / (len - 1) * 20 * block.velocityBuild));
+    notes.push({ beat, vel: velocity });
+  };
+  areas.forEach(area => {
+    const hits = generateTripletLayerBeats([area], densityPct, tripletSubdivision);
+    hits.forEach(b => add(b, vel));
+    if (ghostDensityPct <= 0) return;
+    const empty = [];
+    const end = Math.round(area.to * tripletSubdivision);
+    for (let step = Math.round(area.from * tripletSubdivision); step < end; step++) {
+      const beat = step / tripletSubdivision;
+      if (!hasNoteNear(hits, beat)) empty.push(beat);
+    }
+    euclideanRhythm(Math.round(ghostDensityPct / 100 * empty.length), empty.length).forEach((on, i) => { if (on) add(empty[i], ghostVel); });
+  });
+  block.data[trackId] = notes.sort((a, b) => a.beat - b.beat);
+}
+
 function applyKickGroupToBlock(block, g, ov) {
   if (!block) return;
   if (block.lockedGroups && block.lockedGroups.kick) return;
@@ -874,15 +925,15 @@ function applyKickGroupToBlock(block, g, ov) {
   const anchorBeats = ov ? ov.anchorBeats : null;
   const phrase = resolvePhraseLength(block, 'kick', ov, 'kickPhrase');
   const groupSeed = getGroupSeed(block, 'kick');
-  const tripletBeats = generateTripletLayerBeats(block.tripletLayers && block.tripletLayers.kick, densityPct, engineGroupTripletSubdivision('kick'));
   const notes = [];
   for (let barIdx = 0; barIdx < phrase; barIdx++) {
     const barSeed = phrase > 1 ? groupSeed + barIdx * 9973 : groupSeed;
     const beats = generateAnchoredPattern(g.numerator, subdivision, Math.round((densityPct/100)*g.numerator*subdivision), feel, barSeed, anchorBeats, withBar(getPatternMode(block, 'kick'), barIdx, phrase)).map(x => x.beat);
-    beats.concat(tripletBeats).forEach(b => notes.push({ beat: b + barIdx * g.numerator, vel: 110 }));
+    beats.forEach(b => notes.push({ beat: b + barIdx * g.numerator, vel: 110 }));
   }
   block.data['kick'] = notes;
   replicateGroupAcrossLength(block, g, ['kick'], phrase);
+  applyTripletZones(block, g, 'kick', 'kick', densityPct, subdivision, 110);
   const variationPct = ov ? ov.variationPct : getParamNum('kickVariation');
   if (!ov) document.getElementById('kickVariationVal').textContent = variationPct + '%';
   applyArticulationVariation(block, g, 'kick', KICK_ARTICULATION_TIERS, variationPct, groupSeed+3, phrase);
@@ -897,17 +948,34 @@ function applyAllUnlockedGroups(block, g) {
     kick: ['kick'], snare: ['snare'], hihat: ['chh'], ride: ['ride'],
     toms: TOMS_ARTICULATION_TIERS.map(t => t.id), cymbals: CYMBALS_ARTICULATION_TIERS.map(t => t.id),
   };
+  const zoned = [];
   Object.entries(groupTracks).forEach(([groupId, tracks]) => {
     if (block.lockedGroups && block.lockedGroups[groupId]) {
       // The plain notes were edited by hand: only the turnaround follows the Fill controls (unless it was edited as well).
       if (!neTurnaroundLocked(block, groupId)) regenerateTurnaroundOverlay(block, g, tracks);
       return;
     }
+    if (neHasZones(block, groupId)) { zoned.push(groupId); return; }
     replicateGroupAcrossLength(block, g, tracks, getEnginePhrase(block, groupId));
     applyInstrumentPhrases(block, g, groupId);
   });
+  trackList.forEach(t => { if (t.role === 'custom' && neHasZones(block, customGroupId(t.id))) zoned.push(customGroupId(t.id)); });
   rebuildFullFromEditedBlocks();
   renderNoteEditor();
+  return zoned.reduce((done, key) => done.then(() => neRegenerateZoneGroup(block, key)), Promise.resolve());
+}
+
+function neHasZones(block, zoneKey) { return !!(block.tripletLayers && (block.tripletLayers[zoneKey] || []).length); }
+
+// Generates the group of a zone row again (zone added, resized, removed). Locked groups keep their hand edits, and a group
+// without notes stays empty: there the zone only sets the grid for notes placed by hand.
+async function neRegenerateZoneGroup(block, zoneKey) {
+  if (!block || isFillGeneratedBlock(block) || (block.lockedGroups && block.lockedGroups[zoneKey])) return;
+  const custom = zoneKey.indexOf('custom:') === 0;
+  const tracks = custom ? [zoneKey.slice('custom:'.length)] : tracksInEngineGroup(zoneKey);
+  if (!tracks.some(tid => (block.data[tid] || []).length)) return;
+  if (custom) { neSetActiveCustomTrack(tracks[0]); syncKnobsToBlock(block); await regenerateCustomGroup({ suppressUndo: true }); }
+  else await NE_REGENERATE_BY_GROUP[zoneKey]();
 }
 
 // Regeneration wrapper (bridge + local). Returns a Promise.
@@ -985,7 +1053,7 @@ function neSetActiveCustomTrack(trackId) {
   activeCustomTrackId = valid ? trackId : null;
 }
 
-// Single-track pattern: like the Kick generator without variation tiers and triplet overlay.
+// Single-track pattern: like the Kick generator without variation tiers.
 function applyCustomGroupToBlock(block, g, trackId, ov) {
   if (!block) return;
   const groupId = customGroupId(trackId);
@@ -1006,6 +1074,7 @@ function applyCustomGroupToBlock(block, g, trackId, ov) {
   }
   block.data[trackId] = notes.sort((a,b) => a.beat - b.beat);
   replicateGroupAcrossLength(block, g, [trackId], phrase);
+  applyTripletZones(block, g, groupId, trackId, densityPct, subdivision, 110);
   setGroupKnobState(block, groupId, { subdivision, density: densityPct, phrase });
   block.generated = false;
 }
@@ -1082,6 +1151,7 @@ function applySnareGroupToBlock(block, g, ov) {
   }
   block.data['snare'] = notes.sort((a,b) => a.beat-b.beat);
   replicateGroupAcrossLength(block, g, ['snare'], phrase);
+  applyTripletZones(block, g, 'snare', 'snare', densityPct, subdivision, 110, ghostDensityPct, SNARE_GHOST_VEL);
 
   const variationPct = ov ? ov.rimPct : getParamNum('snareRim');
   if (!ov) document.getElementById('snareRimVal').textContent = variationPct + '%';
@@ -1156,6 +1226,7 @@ function applyPulseGroupToBlock(block, g, groupId, primaryTrack, tiers, mainVel,
   }
   block.data[primaryTrack] = notes;
   replicateGroupAcrossLength(block, g, [primaryTrack], phrase);
+  applyTripletZones(block, g, groupId, primaryTrack, densityPct, subdivision, mainVel);
   applyArticulationVariation(block, g, primaryTrack, tiers, variationPct, seed + variationSeedOffset, phrase);
   applyInstrumentPhrases(block, g, groupId);
   setGroupKnobState(block, groupId, { subdivision, density: densityPct, [knobField]: variationPct, phrase });
@@ -1197,6 +1268,7 @@ async function regenerateSnareGhost(opts) {
   const block = findBlock(activeBlockId);
   if (!block) return;
   if (isFillGeneratedBlock(block)) { neMsg('Break/Intro/Outro blocks: use Length/Fill controls in the editor, not these knobs.'); return; }
+  if (neHasZones(block, 'snare')) return regenerateSnareGroup(opts);   // the ghost-only layer does not know the triplet areas
 
   if (opts && opts.deferAudioSync) {
     applySnareGhostLayer(block, readGrid());
@@ -2053,16 +2125,25 @@ const LETTER_EXPANSION = {
   C: ['bridge','bridge','bridge','bridgeBreak'],
 };
 
+// The block a structure entry stands for: the standard block with that id, or for a Break the first Break of that section (a Break added with + has its own id).
+function songBlockId(entry) {
+  if (findBlock(entry)) return entry;
+  const parent = DEFAULT_BREAK_PARENT[entry];
+  const brk = parent && blocksList.find(b => b.breakParentId === parent);
+  return brk ? brk.id : null;
+}
+
 function generateSong(structureKey) {
   const code = STRUCTURE_CODES[structureKey];
   if (!code) return;
   const savedScrollY = window.scrollY;
-  const ids = ['intro', ...[...code].flatMap(letter => LETTER_EXPANSION[letter] || []), 'outro'];
+  const ids = ['intro', ...[...code].flatMap(letter => LETTER_EXPANSION[letter] || []), 'outro'].map(songBlockId).filter(Boolean);
+  if (!ids.length) { neMsg('No Intro, Verse, Chorus, Bridge or Outro block to arrange'); return; }
   withSongSequenceUndo('Generate song', () => {
     songEngine.songSequence = []; songEngine.currentSection = null;
-    ids.forEach(id => { if (findBlock(id)) songEngine.addSlot(id); });
+    ids.forEach(id => songEngine.addSlot(id));
   });
-  activeBlockId = 'verse';
+  activeBlockId = findBlock('verse') ? 'verse' : ids[0];
   renderBlockTabs(); renderNoteEditor();
   fitTimelineZoom();
   rebuildFullFromEditedBlocks();

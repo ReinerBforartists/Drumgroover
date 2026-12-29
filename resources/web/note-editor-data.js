@@ -24,13 +24,13 @@ function tripletZoneAt(block, engineGroup, beat) {
   return zones.some(z => beat >= z.from - 1e-6 && beat < z.to - 1e-6);
 }
 // The triplet-zone key a track's notes quantize against: the mapped engine group for grouped
-// tracks, or a dedicated per-instrument key for custom tracks (one track = one instrument).
+// tracks, or a dedicated per-track key for custom tracks (one track = one instrument).
 // Custom keys have no sidebar subdivision knob, so zone resolution falls back to 4 steps/beat —
 // the same default the regular groups' knobs start at.
 function engineGroupKeyForTrack(track) {
   if (!track) return null;
   if (track.group) return UI_GROUP_TO_ENGINE_GROUP[track.group] || null;
-  if (track.role === 'custom' && track.customInstrument) return 'custom:' + track.customInstrument;
+  if (track.role === 'custom') return 'custom:' + track.id;
   return null;
 }
 

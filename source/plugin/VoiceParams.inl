@@ -23,10 +23,10 @@ dgg::Grid GridFromJson(const nlohmann::json& j)
   return g;
 }
 
-dgg::ExportParams ExportParamsFromJson(const nlohmann::json& j)
+dgg::ExportParams ExportParamsFromJson(const nlohmann::json& j, double hostBpm)
 {
   dgg::ExportParams p;
-  p.bpm     = j.value("bpm", 120.0);
+  p.bpm     = hostBpm > 0.0 ? hostBpm : 120.0;   // the file carries the tempo of the DAW
   p.kitName = j.value("kitName", "DGG-Generated");
   p.genre   = j.value("genre", "Custom");
   return p;

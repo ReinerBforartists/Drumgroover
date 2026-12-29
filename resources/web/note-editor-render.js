@@ -843,10 +843,12 @@ function neRenderGroupHeader(t, ctx, refs) {
       seg.addEventListener('contextmenu', (e) => {
         e.preventDefault(); e.stopPropagation();
         if (suppressNextContextMenu) { suppressNextContextMenu = false; return; }
-        block.tripletLayers[engineGroup].splice(ri2, 1);
-        if (engineGroup === 'kick') applyKickGroupToBlock(block, g);
-        rebuildFullFromEditedBlocks();
-        renderNoteEditor();
+        neUndoable('Remove zone', async () => {
+          block.tripletLayers[engineGroup].splice(ri2, 1);
+          await neRegenerateZoneGroup(block, engineGroup);
+          rebuildFullFromEditedBlocks();
+          renderNoteEditor();
+        });
       });
       const leftHandle = document.createElement('div');
       leftHandle.className = 'ne-triplet-handle ne-triplet-handle-left';
@@ -1551,7 +1553,7 @@ function neBuildVelocityLane(ctx) {
     const commitBuild = (val) => neUndoable('Velocity build', () => {
       block.velocityBuild = val / 100;
       block.generated = false;
-      applyAllUnlockedGroups(block, g);
+      return applyAllUnlockedGroups(block, g);
     });
     buildSlider.addEventListener('input', () => { buildNum.value = buildSlider.value; });
     // Ctrl+Click → Reset to 0 (straight through).
