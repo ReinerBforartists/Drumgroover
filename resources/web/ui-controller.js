@@ -870,7 +870,6 @@ registerToolbarMenu('addBlockBtn', 'addBlockMenu', () => {
 const fileMenu = document.getElementById('fileMenu');
 registerToolbarMenu('fileMenuBtn', 'fileMenu');
 
-registerToolbarMenu('deOptionsMenuBtn', 'deOptionsMenu');
 registerToolbarMenu('deCacheMenuBtn', 'deCacheMenu');
 
 function doCopySelection() {
@@ -923,11 +922,36 @@ document.getElementById('editPasteBtn').addEventListener('click', () => { editMe
 document.getElementById('discardAllEditsBlockBtn').addEventListener('click', () => { editMenu.style.display = 'none'; unlockAllGroups(); });
 document.getElementById('discardAllEditsGlobalBtn').addEventListener('click', () => { editMenu.style.display = 'none'; unlockAllGroupsGlobal(); });
 
-const neSettingsPanel = document.getElementById('neSettingsPanel');
-const neSettingsBtn = document.getElementById('neSettingsBtn');
-registerToolbarMenu('neSettingsBtn', 'neSettingsPanel', () => buildPatternModesMenu());
-registerToolbarMenu('tlOptionsMenuBtn', 'tlOptionsMenu');
-registerToolbarMenu('mxOptionsMenuBtn', 'mxOptionsMenu');
+// Preferences window (Edit > Preferences).
+const prefsOverlay = document.getElementById('prefsOverlay');
+const prefsBox = document.getElementById('prefsBox');
+function openPreferences() {
+  closeAllToolbarMenus();
+  // The scale option nearest to the size the host actually gave the window.
+  const scaleSelect = document.getElementById('prefUiScale');
+  const scale = currentViewportScale();
+  scaleSelect.value = [...scaleSelect.options].map(o => o.value)
+    .reduce((a, b) => Math.abs(b - scale) < Math.abs(a - scale) ? b : a);
+  buildPrefsPatternModes();
+  prefsOverlay.style.display = '';
+  prefsBox.focus();
+}
+function closePreferences() {
+  closePatternModePanel();
+  closeCustomSelectPopup();
+  prefsOverlay.style.display = 'none';
+}
+document.getElementById('preferencesBtn').addEventListener('click', openPreferences);
+document.getElementById('prefsCloseBtn').addEventListener('click', closePreferences);
+prefsOverlay.addEventListener('mousedown', (e) => { if (e.target === prefsOverlay) closePreferences(); });
+// Keys typed in the window must not edit the song behind it.
+prefsOverlay.addEventListener('keydown', (e) => e.stopPropagation());
+// Capture on window, so an open list or formula panel still counts and takes the Escape for itself.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || prefsOverlay.style.display === 'none') return;
+  if (openCustomSelectPopup || patternModePanel) return;
+  closePreferences();
+}, true);
 fileMenu.querySelectorAll('.add-block-menu-item').forEach(btn => {
   btn.addEventListener('click', () => { fileMenu.style.display = 'none'; });
 });
@@ -941,11 +965,9 @@ function currentViewportScale() {
 function fitToViewport() {
   document.documentElement.style.setProperty('--ui-scale', currentViewportScale());
 }
-document.querySelectorAll('#uiScaleSubmenu .add-block-menu-item').forEach(btn => {
-  btn.addEventListener('click', () => {
-    hostBridge.send('setUIScale', { scale: parseFloat(btn.dataset.scale) });
-    fitToViewport(); // immediate consistency; the resize event re-fits once the host applied the new size
-  });
+document.getElementById('prefUiScale').addEventListener('change', (e) => {
+  hostBridge.send('setUIScale', { scale: parseFloat(e.target.value) });
+  fitToViewport(); // immediate consistency; the resize event re-fits once the host applied the new size
 });
 window.addEventListener('resize', fitToViewport);
 fitToViewport();
@@ -996,7 +1018,7 @@ function createFillStyleBlock(anchor) {
   renderBlockTabs(); renderNoteEditor();
 }
 
-// Panel behavior (like the Options menus): clicking an item does NOT close
+// Panel behavior: clicking an item does NOT close
 // the menu — it stays open so several blocks can be created in a row. It
 // closes on mouse-leave or outside click via registerToolbarMenu().
 addBlockMenu.querySelectorAll('.add-block-menu-item[data-kind]').forEach(btn => {
@@ -1472,15 +1494,8 @@ document.getElementById('infoStringToggle').addEventListener('change', (e) => {
 
 const A11Y_ZOOM_KEY = 'dggA11yHoverZoom';
 const A11Y_FACTOR_KEY = 'dggA11yZoomFactor';
-const A11Y_CONTROL_IDS = [
-  ['a11yHoverZoomToggle', 'a11yZoomFactorSelect'],
-  ['a11yHoverZoomToggleDE', 'a11yZoomFactorSelectDE'],
-  ['a11yHoverZoomToggleSG', 'a11yZoomFactorSelectSG'],
-  ['a11yHoverZoomToggleMixer', 'a11yZoomFactorSelectMixer'],
-];
-const a11yControls = A11Y_CONTROL_IDS
-  .map(([toggleId, selectId]) => ({ toggle: document.getElementById(toggleId), select: document.getElementById(selectId) }))
-  .filter(c => c.toggle && c.select);
+const a11yToggle = document.getElementById('a11yHoverZoomToggle');
+const a11yFactorSelect = document.getElementById('a11yZoomFactorSelect');
 
 function applyA11yHoverZoom(enabled) {
   document.body.classList.toggle('a11y-hover-zoom', enabled);
@@ -1489,11 +1504,9 @@ function applyA11yHoverZoom(enabled) {
 function syncA11yControls() {
   const enabled = dggGetItem(A11Y_ZOOM_KEY) !== '0';
   const factor = dggGetItem(A11Y_FACTOR_KEY) || '1.5';
-  a11yControls.forEach(({ toggle, select }) => {
-    toggle.checked = enabled;
-    select.value = factor;
-    select.disabled = !enabled;
-  });
+  a11yToggle.checked = enabled;
+  a11yFactorSelect.value = factor;
+  a11yFactorSelect.disabled = !enabled;
   document.documentElement.style.setProperty('--a11y-zoom-factor', factor);
   applyA11yHoverZoom(enabled);
 }
@@ -1503,26 +1516,24 @@ if (typeof dggOnReady === 'function') {
   syncA11yControls();
 }
 
-a11yControls.forEach(({ toggle, select }) => {
-  toggle.addEventListener('change', (e) => {
-    dggSetItem(A11Y_ZOOM_KEY, e.target.checked ? '1' : '0');
-    syncA11yControls();
-  });
-  select.addEventListener('change', (e) => {
-    dggSetItem(A11Y_FACTOR_KEY, e.target.value);
-    syncA11yControls();
-  });
+a11yToggle.addEventListener('change', (e) => {
+  dggSetItem(A11Y_ZOOM_KEY, e.target.checked ? '1' : '0');
+  syncA11yControls();
+});
+a11yFactorSelect.addEventListener('change', (e) => {
+  dggSetItem(A11Y_FACTOR_KEY, e.target.value);
+  syncA11yControls();
 });
 
 function initConfirmDialogToggles() {
-  document.querySelectorAll('#confirmDialogsSubmenu input[data-confirm]').forEach(box => { box.checked = isConfirmDialogOn(box.dataset.confirm); });
+  document.querySelectorAll('#prefsConfirm input[data-confirm]').forEach(box => { box.checked = isConfirmDialogOn(box.dataset.confirm); });
 }
 if (typeof dggOnReady === 'function') {
   dggOnReady(initConfirmDialogToggles);
 } else {
   initConfirmDialogToggles();
 }
-document.getElementById('confirmDialogsSubmenu').addEventListener('change', (e) => {
+document.getElementById('prefsConfirm').addEventListener('change', (e) => {
   const type = e.target.dataset.confirm;
   if (CONFIRM_DIALOG_TYPES.includes(type)) dggSetItem(confirmDialogKey(type), e.target.checked ? '1' : '0');
 });
@@ -2286,7 +2297,7 @@ function openPatternModePanel(opts) {
 function closeStalePatternModePanel() {
   if (patternModePanel && patternModePanel.blockId !== activeBlockId) closePatternModePanel();
 }
-// Options > Pattern modes: one entry per card that generates a pattern, each with its modes.
+// Preferences > Pattern Modes: one row per card that generates a pattern, each with its modes.
 const PATTERN_GROUP_TITLES = { kick: 'Kick', snare: 'Snare', hihat: 'Hi-Hat', ride: 'Ride', toms: 'Toms', cymbals: 'Cymbals' };
 function patternModeCards() {
   const block = findBlock(activeBlockId);
@@ -2316,50 +2327,54 @@ function patternModeCards() {
   document.querySelectorAll('#neFillClusters > .knob-cluster').forEach(el => { if (el.patternModeCard) cards.push(el.patternModeCard); });
   return cards;
 }
-function patternModeMenuRow(card) {
+function patternModeRow(card) {
   const row = document.createElement('div');
-  row.className = 'add-block-menu-item has-submenu';
+  row.className = 'ne-ctl-group';
   const name = document.createElement('span');
+  name.className = 'ne-ctl-label prefs-label';
   name.textContent = card.title;
-  const current = document.createElement('span');
-  current.className = 'menu-hotkey';
-  const flyout = document.createElement('div');
-  flyout.className = 'add-block-menu submenu-flyout';
-  const buttons = {};
+  const select = document.createElement('select');
+  select.className = 'ne-select';
+  PATTERN_MODES.forEach(m => select.add(new Option(PATTERN_MODE_INFO[m].letter + '  ' + PATTERN_MODE_INFO[m].label, m)));
+  wireCustomSelect(select);
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'btn btn-sm prefs-formula-btn';
+  edit.textContent = '✎';
+  edit.dataset.tooltip = 'Edit Formula\nOpens the formula editor.';
   const paint = () => {
     const mode = card.getMode();
-    current.textContent = PATTERN_MODE_INFO[mode].letter + ' \u25b8';
-    PATTERN_MODES.forEach(m => buttons[m].classList.toggle('active', m === mode));
+    select.value = mode;
+    select.dataset.tooltip = PATTERN_MODE_INFO[mode].label + '\n' + PATTERN_MODE_INFO[mode].tip + ' Density stays exact in every mode.';
+    edit.style.visibility = mode === 'formula' ? '' : 'hidden';
   };
-  PATTERN_MODES.forEach(m => {
-    const info = PATTERN_MODE_INFO[m];
-    const b = document.createElement('button');
-    b.className = 'add-block-menu-item pattern-mode-item';
-    b.textContent = info.letter + '  ' + info.label + (m === 'formula' ? '...' : '');
-    b.dataset.tooltip = info.label + '\n' + info.tip + ' Density stays exact in every mode.';
-    b.addEventListener('click', () => {
-      b.blur();   // a focused button would hold its flyout open
-      if (m !== card.getMode()) card.onApply(m, m === 'formula' && !card.getFormula().trim() ? DEFAULT_PATTERN_FORMULA : card.getFormula());
-      paint();
-      // The formula editor needs a text field, so it opens as the panel.
-      if (m !== 'formula' || card.getMode() !== 'formula') return;
-      closeAllToolbarMenus();
-      openPatternModePanel({ ...card, anchor: neSettingsBtn });
-    });
-    buttons[m] = b;
-    flyout.appendChild(b);
+  // The formula editor needs a text field, so it opens as the panel.
+  const openEditor = () => openPatternModePanel({
+    ...card, anchor: select,
+    onApply: (m, f) => { card.onApply(m, f); paint(); },
   });
+  select.addEventListener('change', () => {
+    const m = select.value;
+    if (m === card.getMode()) return;
+    closePatternModePanel();
+    card.onApply(m, m === 'formula' && !card.getFormula().trim() ? DEFAULT_PATTERN_FORMULA : card.getFormula());
+    paint();
+    if (card.getMode() === 'formula') openEditor();
+  });
+  edit.addEventListener('click', openEditor);
   paint();
-  row.append(name, current, flyout);
+  row.append(name, edit, select);
   return row;
 }
-function buildPatternModesMenu() {
+// The pattern modes belong to the open block, so the section only shows while the Note Editor is in front.
+function buildPrefsPatternModes() {
   closePatternModePanel();
-  const cards = patternModeCards();
-  document.getElementById('patternModesItem').style.display = cards.length ? '' : 'none';
-  document.getElementById('patternModesSubmenu').replaceChildren(...cards.map(patternModeMenuRow));
+  const onNoteEditor = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]').classList.contains('active');
+  const cards = onNoteEditor ? patternModeCards() : [];
+  document.getElementById('prefsPatternSection').style.display = cards.length ? '' : 'none';
+  document.getElementById('prefsPatternRows').replaceChildren(...cards.map(patternModeRow));
 }
-// Options > Show toolbar: off hides the generator controls (toolbar clusters, Genre, Feel, Fill/Break/instrument settings) for people who set notes by hand;
+// Preferences > Show Toolbar: off hides the generator controls (toolbar clusters, Genre, Feel, Fill/Break/instrument settings) for people who set notes by hand;
 // The selection tools (Rnd, Swing, Nudge) live in the sidebar and stay. The choice is remembered like the other options.
 const SHOW_TOOLBAR_KEY = 'dggShowToolbar';
 const showToolbarToggle = document.getElementById('showToolbarToggle');
@@ -2537,7 +2552,7 @@ function toggleNeSidebar() {
   setNeSidebarCollapsed(!neSidebarCollapsed);
 }
 document.getElementById('neSidebarToggle')?.addEventListener('click', toggleNeSidebar);
-// Expand: toolbar and sidebar give their room to the note grid. Not remembered, unlike Options > Show toolbar.
+// Expand: toolbar and sidebar give their room to the note grid. Not remembered, unlike Preferences > Show Toolbar.
 document.getElementById('neExpandBtn')?.addEventListener('click', e => {
   const on = document.getElementById('neLayout').classList.toggle('ne-expanded');
   e.currentTarget.setAttribute('aria-pressed', on);
@@ -2561,12 +2576,9 @@ function initTabs() {
   const blockPaletteSep = document.querySelector('#blockPaletteWrap .toolbar-sep');
   const addBlockMenuWrap = document.getElementById('addBlockMenuWrap');
   const generateSongMenuWrap = document.getElementById('generateSongMenuWrap');
-  const deOptionsMenuWrap = document.getElementById('deOptionsMenuWrap');
   const deCacheMenuWrap = document.getElementById('deCacheMenuWrap');
   const deParamTabs = document.getElementById('deParamTabs');
-  const neSettingsMenuWrap = document.getElementById('neSettingsMenuWrap');
-  const tlOptionsMenuWrap = document.getElementById('tlOptionsMenuWrap');
-  const mxOptionsMenuWrap = document.getElementById('mxOptionsMenuWrap');
+  const mxCloseFxWrap = document.getElementById('mxCloseFxWrap');
   const mxPresetMenuWrap = document.getElementById('mxPresetMenuWrap');
   const fileMenuWrap = document.getElementById('fileMenuWrap');
   const editMenuWrap = document.getElementById('editMenuWrap');
@@ -2593,16 +2605,13 @@ function initTabs() {
       if (target !== 'howto' && target !== 'drumEngine' && target !== 'mixer') requestAnimationFrame(updatePaletteScrollbar);
       if (addBlockMenuWrap) addBlockMenuWrap.style.display = (target === 'noteEditor') ? '' : 'none';
       if (generateSongMenuWrap) generateSongMenuWrap.style.display = (target === 'timeline') ? '' : 'none';
-      if (deOptionsMenuWrap) deOptionsMenuWrap.style.display = (target === 'drumEngine') ? '' : 'none';
       if (deCacheMenuWrap) {
         const showCache = window.deCacheMenuShouldShow ? window.deCacheMenuShouldShow(target) : (target === 'drumEngine');
         deCacheMenuWrap.style.display = showCache ? '' : 'none';
       }
       // Instrument sub-tabs live in the shared transport row; only show them on the Drum Engine tab.
       if (deParamTabs) deParamTabs.style.display = (target === 'drumEngine') ? '' : 'none';
-      if (neSettingsMenuWrap) neSettingsMenuWrap.style.display = (target === 'noteEditor') ? '' : 'none';
-      if (tlOptionsMenuWrap) tlOptionsMenuWrap.style.display = (target === 'timeline') ? '' : 'none';
-      if (mxOptionsMenuWrap) mxOptionsMenuWrap.style.display = (target === 'mixer') ? '' : 'none';
+      if (mxCloseFxWrap) mxCloseFxWrap.style.display = (target === 'mixer') ? '' : 'none';
       const mxTimelineEl = document.getElementById('mxTimeline');
       const showSongTimeline = target === 'mixer' || target === 'drumEngine';
       if (mxTimelineEl) mxTimelineEl.style.display = showSongTimeline ? '' : 'none';
@@ -2612,7 +2621,9 @@ function initTabs() {
       if (showSongTimeline && window.renderMixerTimeline) window.renderMixerTimeline();
       if (mxPresetMenuWrap) mxPresetMenuWrap.style.display = (target === 'mixer') ? '' : 'none';
       if (fileMenuWrap) fileMenuWrap.style.display = (target === 'howto' || target === 'drumEngine') ? 'none' : '';
-      if (editMenuWrap) editMenuWrap.style.display = (target === 'howto' || target === 'drumEngine' || target === 'mixer') ? 'none' : '';
+      document.querySelectorAll('.edit-menu-sel-only').forEach(el => {
+        el.style.display = (target === 'noteEditor' || target === 'timeline') ? '' : 'none';
+      });
       document.querySelectorAll('.edit-menu-ne-only').forEach(el => {
         el.style.display = (target === 'noteEditor') ? '' : 'none';
       });
@@ -3088,60 +3099,50 @@ function wireNudgeButtons() {
 })();
 
 const TOOLTIPS_ENABLED_KEY = 'dggTooltipsEnabled';
-const TOOLTIPS_TOGGLE_IDS = ['tooltipsToggle', 'tooltipsToggleSG', 'tooltipsToggleDE', 'tooltipsToggleMixer'];
-const tooltipsToggles = TOOLTIPS_TOGGLE_IDS.map(id => document.getElementById(id)).filter(Boolean);
+const tooltipsToggle = document.getElementById('tooltipsToggle');
 function tooltipsEnabled() { return dggGetItem(TOOLTIPS_ENABLED_KEY) !== '0'; }
 function syncTooltipsToggles() {
   const enabled = tooltipsEnabled();
-  tooltipsToggles.forEach(t => { t.checked = enabled; });
+  tooltipsToggle.checked = enabled;
 }
 if (typeof dggOnReady === 'function') {
   dggOnReady(syncTooltipsToggles);
 } else {
   syncTooltipsToggles();
 }
-tooltipsToggles.forEach(t => {
-  t.addEventListener('change', (e) => {
-    dggSetItem(TOOLTIPS_ENABLED_KEY, e.target.checked ? '1' : '0');
-    syncTooltipsToggles();
-  });
+tooltipsToggle.addEventListener('change', (e) => {
+  dggSetItem(TOOLTIPS_ENABLED_KEY, e.target.checked ? '1' : '0');
 });
 
 // Developer tools (right-click > Inspect). On by default while debugging (set back to off for a release): only an explicit
 // "off" is remembered. The flag lives in plain localStorage, not in the per-instance dgg* storage, so it survives restarts of
 // the host and applies to every instance.
 const DEVTOOLS_ENABLED_KEY = 'dggDevToolsEnabled.v2';   // the storage key of the flag
-const DEVTOOLS_TOGGLE_IDS = ['devToolsToggle', 'devToolsToggleSG', 'devToolsToggleDE', 'devToolsToggleMixer'];
-const devToolsToggles = DEVTOOLS_TOGGLE_IDS.map(id => document.getElementById(id)).filter(Boolean);
+const devToolsToggle = document.getElementById('devToolsToggle');
 function devToolsEnabled() {
   try { return localStorage.getItem(DEVTOOLS_ENABLED_KEY) !== '0'; } catch (e) { return true; }
 }
 function applyDevTools(enabled) {
   try { localStorage.setItem(DEVTOOLS_ENABLED_KEY, enabled ? '1' : '0'); } catch (e) {}
-  devToolsToggles.forEach(t => { t.checked = enabled; });
+  devToolsToggle.checked = enabled;
   hostBridge.send('setDevTools', { enabled });
 }
-devToolsToggles.forEach(t => {
-  t.addEventListener('change', (e) => applyDevTools(e.target.checked));
-});
+devToolsToggle.addEventListener('change', (e) => applyDevTools(e.target.checked));
 applyDevTools(devToolsEnabled());
 
 // Render cached samples (offline render / song export): on = cached samples like in the DAW, off = live physics synthesis (default).
 // Same storage as the developer tools flag: plain localStorage, machine-wide; the host gets the value at every start.
 const RENDER_CACHED_KEY = 'dggRenderCachedSamples.v2';
-const renderCachedToggles = ['renderCachedToggle', 'renderCachedToggleSG', 'renderCachedToggleDE', 'renderCachedToggleMixer']
-  .map(id => document.getElementById(id)).filter(Boolean);
+const renderCachedToggle = document.getElementById('renderCachedToggle');
 function renderCachedEnabled() {
   try { return localStorage.getItem(RENDER_CACHED_KEY) === '1'; } catch (e) { return false; }
 }
 function applyRenderCached(enabled) {
   try { localStorage.setItem(RENDER_CACHED_KEY, enabled ? '1' : '0'); } catch (e) {}
-  renderCachedToggles.forEach(t => { t.checked = enabled; });
+  renderCachedToggle.checked = enabled;
   hostBridge.send('setRenderCachedSamples', { enabled });
 }
-renderCachedToggles.forEach(t => {
-  t.addEventListener('change', (e) => applyRenderCached(e.target.checked));
-});
+renderCachedToggle.addEventListener('change', (e) => applyRenderCached(e.target.checked));
 applyRenderCached(renderCachedEnabled());
 
 window.dggShowValueTip = function(text, x, y) {

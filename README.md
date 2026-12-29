@@ -120,7 +120,7 @@ Sound baking gets about 4 % faster with identical output. All commands run in `b
 
    The link step reports how many functions were covered by the profile. Remove the copied `pgort140.dll` afterwards. After changes to the DSP code, repeat all steps.
 
-The web view's developer tools (right-click, Inspect) are off by default; switch them on with Options > Developer tools.
+The web view's developer tools (right-click, Inspect) are off by default; switch them on with Edit > Preferences > Developer Tools.
 
 During development you can point the plugin to the web files on disk instead of the embedded copy: set the environment variable `DGG_WEB_ROOT` to the `resources/web` folder, then JavaScript, CSS and HTML changes take effect without a rebuild.
 

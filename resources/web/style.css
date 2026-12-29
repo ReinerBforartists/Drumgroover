@@ -135,8 +135,8 @@ button, input, select { font-family:var(--font-ui); }
 input[type="checkbox"] {
   appearance:none;
   -webkit-appearance:none;
-  width:12px;
-  height:12px;
+  width:14px;
+  height:14px;
   margin:0;
   flex-shrink:0;
   border:1.5px solid var(--muted);
@@ -148,8 +148,8 @@ input[type="checkbox"] {
   transition:background .1s,border-color .1s;
 }
 input[type="checkbox"]:hover:not(:disabled) { border-color:var(--text-bright); }
-input[type="checkbox"]:checked { background:var(--green); border-color:var(--green); }
-input[type="checkbox"]:checked::after { content:''; position:absolute; left:3px; top:-0.5px; width:3px; height:7px; border:solid var(--bg); border-width:0 2px 2px 0; transform:rotate(45deg); }
+input[type="checkbox"]:checked { background:var(--block-1); border-color:var(--block-1); }
+input[type="checkbox"]:checked::after { content:''; position:absolute; left:3.5px; top:0.5px; width:4px; height:8px; box-sizing:border-box; border:solid var(--white); border-width:0 2px 2px 0; transform:rotate(45deg); }
 input[type="checkbox"]:disabled { opacity:.4; cursor:not-allowed; }
 .mono { font-family:var(--font-mono); }
 
@@ -565,8 +565,6 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
   font-size:var(--fs-lg);
 }
 .add-block-menu-item:hover { background:var(--cyan-a12); }
-.pattern-mode-item { justify-content:flex-start; white-space:pre; }
-.pattern-mode-item.active { color:var(--accent); font-weight:700; }
 .menu-hotkey { color:var(--text-dim); font-size:var(--fs-md); flex-shrink:0; }
 .add-block-menu-sep { height:1px; background:var(--border2); margin:4px 2px; }
 /* Submenu flyout. It is a DOM descendant of its parent row, so moving the pointer into it does not trigger the toolbar
@@ -786,13 +784,6 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 .ne-grid-toolbar { display:flex; align-items:center; margin-bottom:6px; }
 .ne-toolbar-corner { width:170px; flex-shrink:0; display:flex; align-items:center; }
 
-.ne-settings-panel.add-block-menu { min-width:150px; }
-.ne-settings-panel .gm-toggle,
-#deOptionsMenu .gm-toggle,
-#tlOptionsMenu .gm-toggle,
-#mxOptionsMenu .gm-toggle {
-  padding:6px 8px;
-}
 #deCacheMenu .gm-toggle { padding:6px 8px; justify-content:space-between; gap:14px; }
 #deCacheMenu .gm-toggle.de-cache-check { justify-content:flex-start; gap:4px; }
 .de-cache-row { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:6px 8px; font-size:var(--fs-sm); color:var(--muted); text-transform:uppercase; letter-spacing:.03em; }
@@ -801,13 +792,6 @@ body.knob-dragging { user-select:none; cursor:ns-resize; }
 .de-cache-edit input[type="number"] { width:52px; height:24px; padding:0 6px; font-size:var(--fs-lg); background:var(--bg); border:1px solid var(--border2); color:var(--value); border-radius:3px; text-align:center; }
 .de-cache-usage { padding:2px 8px 6px 20px; font-size:var(--fs-md); color:var(--muted); }
 #deCacheMenu .add-block-menu-item { padding:6px 8px; }
-/* The zoom-level select is a child setting of the Accessible toggle, indented to show that. */
-.a11y-zoom-select-row { gap:0; }
-.a11y-zoom-select-indent { width:16px; flex-shrink:0; }
-.a11y-zoom-select-row select { margin-left:6px; background:var(--bg); color:var(--text); border:1px solid var(--border2); border-radius:3px; font-size:var(--fs-md); padding:4px 6px; }
-.a11y-zoom-select-row select:disabled { opacity:.4; cursor:not-allowed; }
-
-.de-retrigger-row input[type="number"] { height:24px; padding:5px 8px; font-size:var(--fs-md); background:var(--bg); border:1px solid var(--border2); color:var(--text); border-radius:3px; }
 .ne-grid-toolbar .stat-pills { flex:1; min-width:0; margin:0; }
 .ne-zoom-ctrl { display:flex; align-items:center; gap:6px; flex-shrink:0; }
 /* Anchors the toggle button to the column's left edge, vertically centered. */
@@ -1098,6 +1082,22 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 .mute-marquee-track { display:inline-flex; animation:muteMarquee 6s linear infinite; }
 @keyframes muteMarquee { from { transform:translateX(0); } to { transform:translateX(-50%); } }
 .app-modal-overlay { position:fixed; inset:0; background:var(--black-a60); z-index:5000; display:flex; align-items:center; justify-content:center; }
+
+/* Preferences window: cards like the sidebar of the Note Editor, one row per setting (label left, control right). */
+.app-modal-box.prefs-box { width:600px; max-height:calc(92vh / var(--ui-scale, 1)); overflow-y:auto; background:var(--bg); color:var(--text); }
+.prefs-box:focus { outline:none; }
+.prefs-columns { display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:start; }
+.prefs-column, .prefs-rows { display:flex; flex-direction:column; gap:8px; }
+.prefs-rows { gap:4px; }
+.prefs-box .ne-ctl-group { justify-content:space-between; min-height:24px; }
+.prefs-box .ne-ctl-group > .ne-ctl-label { flex:1; font-size:var(--fs-md); letter-spacing:normal; text-transform:none; color:var(--text); }
+.prefs-box .ne-select { width:96px; flex:none; }
+.prefs-box .ne-len-input { width:96px; box-sizing:border-box; flex:none; }
+.prefs-box select:disabled { opacity:.4; cursor:not-allowed; }
+/* The accent colours of the cards count per column; the second column takes blue so that no two neighbours match. */
+.prefs-column + .prefs-column > .ne-section { --acc:var(--block-1); }
+.prefs-formula-btn { flex:none; }
+.prefs-box .ne-ctl-group > input[type="checkbox"] { order:-1; }
 
 /* Auto gain popup (mixer-tab.js). */
 .auto-box { color:var(--text); font-size:var(--fs-lg); }
@@ -1582,7 +1582,6 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 #mxAutoAllBtn.active { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
 #mxAutoAllBtn:disabled { opacity:.35; cursor:default; }
 /* Mixer Options: the two select rows share one width and sit flush right. */
-#dggMeterPeakHoldSelectMixer { margin-left:auto; box-sizing:border-box; width:62px; }
 
 /* Value row directly above the fader row: the fader value over the fader (28px), the
    read-only peak value over the meter (14px), same gap/centering as .strip-fader-row so

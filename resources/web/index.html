@@ -42,10 +42,10 @@
       <div class="palette-add-buttons" id="editMenuWrap" style="position:relative;">
         <button class="btn btn-refresh" id="editMenuBtn">✎ Edit ▾</button>
         <div id="editMenu" class="add-block-menu" style="display:none;">
-          <button class="add-block-menu-item" id="editSelectAllBtn" data-tooltip="Select All&#10;Selects every note in the current block (the locked groove-copy zone in a Break is excluded)."><span>▦ Select All</span><span class="menu-hotkey" data-hotkey="Ctrl+A"></span></button>
-          <button class="add-block-menu-item" id="editSelectNoneBtn" data-tooltip="Select None&#10;Clears the current selection."><span>▢ Select None</span><span class="menu-hotkey" data-hotkey="Alt+A"></span></button>
-          <button class="add-block-menu-item" id="editInvertSelectionBtn" data-tooltip="Invert Selection&#10;Selects every eligible note that isn't currently selected, and deselects the ones that are."><span>▥ Invert Selection</span><span class="menu-hotkey" data-hotkey="Ctrl+I"></span></button>
-          <div class="add-block-menu-sep"></div>
+          <button class="add-block-menu-item edit-menu-sel-only" id="editSelectAllBtn" data-tooltip="Select All&#10;Selects every note in the current block (the locked groove-copy zone in a Break is excluded)."><span>▦ Select All</span><span class="menu-hotkey" data-hotkey="Ctrl+A"></span></button>
+          <button class="add-block-menu-item edit-menu-sel-only" id="editSelectNoneBtn" data-tooltip="Select None&#10;Clears the current selection."><span>▢ Select None</span><span class="menu-hotkey" data-hotkey="Alt+A"></span></button>
+          <button class="add-block-menu-item edit-menu-sel-only" id="editInvertSelectionBtn" data-tooltip="Invert Selection&#10;Selects every eligible note that isn't currently selected, and deselects the ones that are."><span>▥ Invert Selection</span><span class="menu-hotkey" data-hotkey="Ctrl+I"></span></button>
+          <div class="add-block-menu-sep edit-menu-sel-only"></div>
           <button class="add-block-menu-item edit-menu-ne-only" id="editCopyBtn" data-tooltip="Copy&#10;Copies the selected note(s)."><span>⧉ Copy</span><span class="menu-hotkey" data-hotkey="Ctrl+C"></span></button>
           <button class="add-block-menu-item edit-menu-ne-only" id="editCutBtn" data-tooltip="Cut&#10;Cuts the selected note(s)."><span>✂ Cut</span><span class="menu-hotkey" data-hotkey="Ctrl+X"></span></button>
           <button class="add-block-menu-item edit-menu-ne-only" id="editPasteBtn" data-tooltip="Paste&#10;Pastes at the playhead."><span>📋 Paste</span><span class="menu-hotkey" data-hotkey="Ctrl+V"></span></button>
@@ -62,6 +62,8 @@
               <button class="add-block-menu-item" id="discardAllEditsGlobalBtn" data-tooltip="All Edits (Global)&#10;Same as above, but for every block in this project — regular blocks, Breaks, and Intro/Outro fills alike.">All Edits (Global)</button>
             </div>
           </div>
+          <div class="add-block-menu-sep"></div>
+          <button class="add-block-menu-item" id="preferencesBtn" data-tooltip="Preferences&#10;All settings of the app in one window.">⚙ Preferences…</button>
         </div>
       </div>
 
@@ -76,64 +78,6 @@
           <button class="add-block-menu-item" data-kind="duplicate" data-tooltip="Duplicate Current&#10;A copy of whatever's open.">Duplicate Current</button>
           <div class="add-block-menu-sep"></div>
           <button class="add-block-menu-item" id="clearAllBlocksBtn" data-tooltip="Clear All&#10;Deletes every block (and removes them from the timeline of the Song Generator).">🗑 Clear All</button>
-        </div>
-      </div>
-
-      <!-- Note Editor Options menu -->
-      <div class="palette-add-buttons" id="neSettingsMenuWrap" style="position:relative;">
-        <button class="btn btn-refresh" id="neSettingsBtn" data-tooltip="Options&#10;Note Editor settings.">Options ⚙</button>
-        <div class="add-block-menu ne-settings-panel" id="neSettingsPanel" style="display:none;">
-          <label class="gm-toggle" id="gmToggleLabel" data-tooltip="Show GM Notes&#10;Adds an editable MIDI/GM note-number field to every instrument row — lets you remap a track to a different sample/note without touching your DAW mapping."><input type="checkbox" id="gmNotesToggle"> Show GM Notes</label>
-          <label class="gm-toggle" id="infoStringToggleLabel" data-tooltip="Show Info String&#10;Shows or hides the info strip above the grid (genre and feel, time signature and snap, number of blocks and notes, seed). Purely cosmetic."><input type="checkbox" id="infoStringToggle" checked> Show Info String</label>
-          <label class="gm-toggle" id="showToolbarToggleLabel" data-tooltip="Show toolbar&#10;Shows or hides the generator controls: the group knobs and rerolls in the toolbar, Pattern modes in this menu, Genre and Feel, and the Fill, Break and instrument settings in the sidebar. Snap, Time Signature, the block length and the selection tools (Quant, Swing, Rnd, Nudge) in the sidebar stay. Turn it off if you set your notes by hand."><input type="checkbox" id="showToolbarToggle" checked> Show toolbar</label>
-          <div class="add-block-menu-item has-submenu ne-gen-only" id="patternModesItem">
-            <span>Pattern modes</span><span class="menu-hotkey">▸</span>
-            <div class="add-block-menu submenu-flyout" id="patternModesSubmenu"></div>
-          </div>
-          <div class="add-block-menu-sep"></div>
-          <div class="add-block-menu-item has-submenu">
-            <span>Confirm dialogs</span><span class="menu-hotkey">▸</span>
-            <div class="add-block-menu submenu-flyout" id="confirmDialogsSubmenu">
-              <label class="gm-toggle" data-tooltip="Unsaved project&#10;Asks before New or Load throws away unsaved changes of the project."><input type="checkbox" data-confirm="project" checked> Unsaved project</label>
-              <label class="gm-toggle" data-tooltip="Unsaved mixer&#10;Asks before a preset or an engine switch replaces unsaved mixer changes."><input type="checkbox" data-confirm="mixer" checked> Unsaved mixer</label>
-              <label class="gm-toggle" data-tooltip="Mixer preset files&#10;Asks before a saved mixer preset is replaced or deleted."><input type="checkbox" data-confirm="preset" checked> Mixer preset files</label>
-              <label class="gm-toggle" data-tooltip="Cache and baking&#10;Asks before cached samples are deleted and before a large or oversized bake."><input type="checkbox" data-confirm="cache" checked> Cache and baking</label>
-            </div>
-          </div>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="tooltipsToggleLabel" data-tooltip="Show tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><input type="checkbox" id="tooltipsToggle" checked> Show tooltips</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="devToolsToggleLabel" data-tooltip="Developer tools&#10;Enables right-click Inspect for the web view (debugging). Leave off unless you need it."><input type="checkbox" id="devToolsToggle"> Developer tools</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="renderCachedToggleLabel" data-tooltip="Render cached samples&#10;On: exporting a song (offline render) plays the cached samples, exactly as in the DAW. Off: Hi-Hat, Ride and Cymbal are synthesised live from the physics model during the export - slower, but not limited by real time."><input type="checkbox" id="renderCachedToggle"> Render cached samples</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="a11yToggleLabel" data-tooltip="Accessible Zoom&#10;Enlarges a knob cluster under the cursor on hover — helps reading small controls."><input type="checkbox" id="a11yHoverZoomToggle"> Accessible Zoom</label>
-          <label class="gm-toggle a11y-zoom-select-row" id="a11yZoomSelectLabel" data-tooltip="Zoom Factor&#10;How much larger a knob cluster gets under the cursor when Accessible Zoom is on.">
-            <span class="a11y-zoom-select-indent"></span>
-            <select id="a11yZoomFactorSelect" disabled>
-              <option value="1">100%</option>
-              <option value="1.25">125%</option>
-              <option value="1.5" selected>150%</option>
-              <option value="1.75">175%</option>
-              <option value="2">200%</option>
-              <option value="2.25">225%</option>
-              <option value="2.5">250%</option>
-              <option value="2.75">275%</option>
-              <option value="3">300%</option>
-            </select>
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <div class="add-block-menu-item has-submenu">
-            <span>🔍 UI Scale</span><span class="menu-hotkey">▸</span>
-            <div class="add-block-menu submenu-flyout" id="uiScaleSubmenu">
-              <button class="add-block-menu-item" data-scale="0.75">75%</button>
-              <button class="add-block-menu-item" data-scale="1" data-tooltip="100%&#10;The default UI scale.">100%</button>
-              <button class="add-block-menu-item" data-scale="1.25">125%</button>
-              <button class="add-block-menu-item" data-scale="1.5">150%</button>
-              <button class="add-block-menu-item" data-scale="1.75">175%</button>
-              <button class="add-block-menu-item" data-scale="2">200%</button>
-            </div>
-          </div>
         </div>
       </div>
 
@@ -156,106 +100,6 @@
           <button class="add-block-menu-item" id="consolidateSongBtn" data-tooltip="Consolidate&#10;Closes every gap — shifts each clip left in order, right after the one before it, without changing their order.">↤ Consolidate</button>
           <div class="add-block-menu-sep"></div>
           <button class="add-block-menu-item" id="clearSongBtn" data-tooltip="Clear All&#10;Removes every clip from the timeline. Blocks themselves are untouched.">🗑 Clear All</button>
-        </div>
-      </div>
-
-      <!-- Song Generator Options menu -->
-      <div class="palette-add-buttons" id="tlOptionsMenuWrap" style="position:relative; display:none;">
-        <button class="btn btn-refresh" id="tlOptionsMenuBtn" data-tooltip="Options&#10;Song Generator settings.">Options ⚙</button>
-        <div id="tlOptionsMenu" class="add-block-menu" style="display:none;">
-          <label class="gm-toggle" id="tooltipsToggleLabelSG" data-tooltip="Show tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><input type="checkbox" id="tooltipsToggleSG" checked> Show tooltips</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="devToolsToggleLabelSG" data-tooltip="Developer tools&#10;Enables right-click Inspect for the web view (debugging). Leave off unless you need it."><input type="checkbox" id="devToolsToggleSG"> Developer tools</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="renderCachedToggleLabelSG" data-tooltip="Render cached samples&#10;On: exporting a song (offline render) plays the cached samples, exactly as in the DAW. Off: Hi-Hat, Ride and Cymbal are synthesised live from the physics model during the export - slower, but not limited by real time."><input type="checkbox" id="renderCachedToggleSG"> Render cached samples</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="a11yToggleLabelSG" data-tooltip="Accessible Zoom&#10;Enlarges a knob cluster under the cursor on hover — helps reading small controls."><input type="checkbox" id="a11yHoverZoomToggleSG"> Accessible Zoom</label>
-          <label class="gm-toggle a11y-zoom-select-row" id="a11yZoomSelectLabelSG" data-tooltip="Zoom Factor&#10;How much larger a knob cluster gets under the cursor when Accessible Zoom is on.">
-            <span class="a11y-zoom-select-indent"></span>
-            <select id="a11yZoomFactorSelectSG" disabled>
-              <option value="1">100%</option>
-              <option value="1.25">125%</option>
-              <option value="1.5" selected>150%</option>
-              <option value="1.75">175%</option>
-              <option value="2">200%</option>
-              <option value="2.25">225%</option>
-              <option value="2.5">250%</option>
-              <option value="2.75">275%</option>
-              <option value="3">300%</option>
-            </select>
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <div class="add-block-menu-item has-submenu">
-            <span>🔍 UI Scale</span><span class="menu-hotkey">▸</span>
-            <div class="add-block-menu submenu-flyout" id="uiScaleSubmenu">
-              <button class="add-block-menu-item" data-scale="0.75">75%</button>
-              <button class="add-block-menu-item" data-scale="1" data-tooltip="100%&#10;The default UI scale.">100%</button>
-              <button class="add-block-menu-item" data-scale="1.25">125%</button>
-              <button class="add-block-menu-item" data-scale="1.5">150%</button>
-              <button class="add-block-menu-item" data-scale="1.75">175%</button>
-              <button class="add-block-menu-item" data-scale="2">200%</button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Drum Engine Options menu -->
-      <div class="palette-add-buttons" id="deOptionsMenuWrap" style="position:relative; display:none;">
-        <button class="btn btn-refresh" id="deOptionsMenuBtn" data-tooltip="Options&#10;Drum Engine settings.">Options ⚙</button>
-        <div id="deOptionsMenu" class="add-block-menu" style="display:none;">
-          <label class="gm-toggle de-retrigger-row" data-tooltip="Retrigger&#10;How often the Morph Pads and the knob preview repeat the sound while the mouse button is held, in milliseconds.">
-            Retrigger (ms)
-            <input type="number" id="deRetrigger" min="150" max="1000" step="50" value="450">
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" data-tooltip="Meter Peak Hold&#10;How long the peak marker and the peak value above the meter stay at the loudest level before they fall back, in seconds.">
-            Meter Peak Hold
-            <select id="dggMeterPeakHoldSelect">
-              <option value="0.5">0.5 s</option>
-              <option value="1">1 s</option>
-              <option value="2" selected>2 s</option>
-              <option value="5">5 s</option>
-              <option value="10">10 s</option>
-            </select>
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="deKnobPreviewToggleLabel" data-tooltip="Preview sound on knob turn&#10;Plays the instrument while you turn one of its knobs, repeating at the Retrigger rate as long as you hold it. Turn off if it's annoying.">
-            <input type="checkbox" id="deKnobPreviewToggle"> Preview sound on knob turn
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="tooltipsToggleLabelDE" data-tooltip="Show tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><input type="checkbox" id="tooltipsToggleDE" checked> Show tooltips</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="devToolsToggleLabelDE" data-tooltip="Developer tools&#10;Enables right-click Inspect for the web view (debugging). Leave off unless you need it."><input type="checkbox" id="devToolsToggleDE"> Developer tools</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="renderCachedToggleLabelDE" data-tooltip="Render cached samples&#10;On: exporting a song (offline render) plays the cached samples, exactly as in the DAW. Off: Hi-Hat, Ride and Cymbal are synthesised live from the physics model during the export - slower, but not limited by real time."><input type="checkbox" id="renderCachedToggleDE"> Render cached samples</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="a11yToggleLabelDE" data-tooltip="Accessible Zoom&#10;Enlarges a knob cluster under the cursor on hover — helps reading small controls."><input type="checkbox" id="a11yHoverZoomToggleDE"> Accessible Zoom</label>
-          <label class="gm-toggle a11y-zoom-select-row" id="a11yZoomSelectLabelDE" data-tooltip="Zoom Factor&#10;How much larger a knob cluster gets under the cursor when Accessible Zoom is on.">
-            <span class="a11y-zoom-select-indent"></span>
-            <select id="a11yZoomFactorSelectDE" disabled>
-              <option value="1">100%</option>
-              <option value="1.25">125%</option>
-              <option value="1.5" selected>150%</option>
-              <option value="1.75">175%</option>
-              <option value="2">200%</option>
-              <option value="2.25">225%</option>
-              <option value="2.5">250%</option>
-              <option value="2.75">275%</option>
-              <option value="3">300%</option>
-            </select>
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <div class="add-block-menu-item has-submenu">
-            <span>🔍 UI Scale</span><span class="menu-hotkey">▸</span>
-            <div class="add-block-menu submenu-flyout" id="uiScaleSubmenu">
-              <button class="add-block-menu-item" data-scale="0.75">75%</button>
-              <button class="add-block-menu-item" data-scale="1" data-tooltip="100%&#10;The default UI scale.">100%</button>
-              <button class="add-block-menu-item" data-scale="1.25">125%</button>
-              <button class="add-block-menu-item" data-scale="1.5">150%</button>
-              <button class="add-block-menu-item" data-scale="1.75">175%</button>
-              <button class="add-block-menu-item" data-scale="2">200%</button>
-            </div>
-          </div>
         </div>
       </div>
 
@@ -300,64 +144,17 @@
         </div>
       </div>
 
-      <!-- Mixer presets menu (next to the mixer Options) -->
+      <!-- Mixer presets menu -->
       <div class="palette-add-buttons" id="mxPresetMenuWrap" style="position:relative; display:none;">
         <button class="btn btn-refresh" id="mixerPresetBtn" data-tooltip="Mixer presets&#10;Loads or saves the whole mixer (faders, pan, sends, effects, kit gain). Default is the mixer of the selected engine.">Preset: Default &#9662;</button>
         <div id="mixerPresetMenu" class="add-block-menu" style="display:none;"></div>
       </div>
 
-      <!-- Mixer Options menu -->
-      <div class="palette-add-buttons" id="mxOptionsMenuWrap" style="position:relative; display:none;">
-        <button class="btn btn-refresh" id="mxOptionsMenuBtn" data-tooltip="Options&#10;Mixer settings.">Options ⚙</button>
-        <div id="mxOptionsMenu" class="add-block-menu" style="display:none;">
-          <label class="gm-toggle" data-tooltip="Meter Peak Hold&#10;How long the peak marker and the peak value above the meter stay at the loudest level before they fall back, in seconds.">
-            Meter Peak Hold
-            <select id="dggMeterPeakHoldSelectMixer">
-              <option value="0.5">0.5 s</option>
-              <option value="1">1 s</option>
-              <option value="2" selected>2 s</option>
-              <option value="5">5 s</option>
-              <option value="10">10 s</option>
-            </select>
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <button class="add-block-menu-item" id="closeAllFxBtn" data-tooltip="Close all effect panels&#10;Closes every open effect panel (Limiter, EQ, ...) at once.">Close all effect panels</button>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="tooltipsToggleLabelMixer" data-tooltip="Show tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><input type="checkbox" id="tooltipsToggleMixer" checked> Show tooltips</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="devToolsToggleLabelMixer" data-tooltip="Developer tools&#10;Enables right-click Inspect for the web view (debugging). Leave off unless you need it."><input type="checkbox" id="devToolsToggleMixer"> Developer tools</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="renderCachedToggleLabelMixer" data-tooltip="Render cached samples&#10;On: exporting a song (offline render) plays the cached samples, exactly as in the DAW. Off: Hi-Hat, Ride and Cymbal are synthesised live from the physics model during the export - slower, but not limited by real time."><input type="checkbox" id="renderCachedToggleMixer"> Render cached samples</label>
-          <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" id="a11yToggleLabelMixer" data-tooltip="Accessible Zoom&#10;Enlarges a knob cluster under the cursor on hover — helps reading small controls."><input type="checkbox" id="a11yHoverZoomToggleMixer"> Accessible Zoom</label>
-          <label class="gm-toggle a11y-zoom-select-row" id="a11yZoomSelectLabelMixer" data-tooltip="Zoom Factor&#10;How much larger a knob cluster gets under the cursor when Accessible Zoom is on.">
-            <span class="a11y-zoom-select-indent"></span>
-            <select id="a11yZoomFactorSelectMixer" disabled>
-              <option value="1">100%</option>
-              <option value="1.25">125%</option>
-              <option value="1.5" selected>150%</option>
-              <option value="1.75">175%</option>
-              <option value="2">200%</option>
-              <option value="2.25">225%</option>
-              <option value="2.5">250%</option>
-              <option value="2.75">275%</option>
-              <option value="3">300%</option>
-            </select>
-          </label>
-          <div class="add-block-menu-sep"></div>
-          <div class="add-block-menu-item has-submenu">
-            <span>🔍 UI Scale</span><span class="menu-hotkey">▸</span>
-            <div class="add-block-menu submenu-flyout" id="uiScaleSubmenu">
-              <button class="add-block-menu-item" data-scale="0.75">75%</button>
-              <button class="add-block-menu-item" data-scale="1" data-tooltip="100%&#10;The default UI scale.">100%</button>
-              <button class="add-block-menu-item" data-scale="1.25">125%</button>
-              <button class="add-block-menu-item" data-scale="1.5">150%</button>
-              <button class="add-block-menu-item" data-scale="1.75">175%</button>
-              <button class="add-block-menu-item" data-scale="2">200%</button>
-            </div>
-          </div>
-        </div>
+      <!-- Closes the floating effect panels — only on Mixer tab -->
+      <div class="palette-add-buttons" id="mxCloseFxWrap" style="display:none;">
+        <button class="btn btn-refresh" id="closeAllFxBtn" data-tooltip="Close all effect panels&#10;Closes every open effect panel (Limiter, EQ, ...) at once.">Close FX Panels</button>
       </div>
+
     </div>
 
     <div class="tab-bar" id="mainTabBar">
@@ -757,7 +554,7 @@
     <div class="howto-body" id="howto-export"></div>
   </details>
   <details class="howto-section">
-    <summary>Options &amp; accessibility</summary>
+    <summary>Preferences &amp; accessibility</summary>
     <div class="howto-body" id="howto-options"></div>
   </details>
   <details class="howto-section">
@@ -769,6 +566,81 @@
     <div class="howto-body" id="howto-troubleshooting"></div>
   </details>
 </div>
+</div>
+
+<!-- Preferences window (Edit > Preferences) -->
+<div class="app-modal-overlay" id="prefsOverlay" style="display:none;">
+  <div class="app-modal-box prefs-box" id="prefsBox" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="prefsTitle">
+    <div class="app-modal-title" id="prefsTitle">Preferences</div>
+    <div class="prefs-columns">
+      <div class="prefs-column">
+        <div class="ne-section">
+          <div class="ne-sidebar-heading">General</div>
+          <label class="ne-ctl-group" data-tooltip="UI Scale&#10;Size of the plugin window, if your DAW allows resizing it."><span class="ne-ctl-label">UI Scale</span>
+            <select class="ne-select" id="prefUiScale">
+              <option value="0.75">75%</option>
+              <option value="1">100%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="1.75">175%</option>
+              <option value="2">200%</option>
+            </select>
+          </label>
+          <label class="ne-ctl-group" data-tooltip="Accessible Zoom&#10;Enlarges a knob cluster under the cursor on hover — helps reading small controls."><span class="ne-ctl-label">Accessible Zoom</span><input type="checkbox" id="a11yHoverZoomToggle"></label>
+          <label class="ne-ctl-group" data-tooltip="Zoom Factor&#10;How much larger a knob cluster gets under the cursor when Accessible Zoom is on."><span class="ne-ctl-label">Zoom Factor</span>
+            <select class="ne-select" id="a11yZoomFactorSelect" disabled>
+              <option value="1">100%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5" selected>150%</option>
+              <option value="1.75">175%</option>
+              <option value="2">200%</option>
+              <option value="2.25">225%</option>
+              <option value="2.5">250%</option>
+              <option value="2.75">275%</option>
+              <option value="3">300%</option>
+            </select>
+          </label>
+          <label class="ne-ctl-group" data-tooltip="Show Tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><span class="ne-ctl-label">Show Tooltips</span><input type="checkbox" id="tooltipsToggle" checked></label>
+          <label class="ne-ctl-group" data-tooltip="Render Cached Samples&#10;On: exporting a song (offline render) plays the cached samples, exactly as in the DAW. Off: Hi-Hat, Ride and Cymbal are synthesised live from the physics model during the export - slower, but not limited by real time."><span class="ne-ctl-label">Render Cached Samples</span><input type="checkbox" id="renderCachedToggle"></label>
+          <label class="ne-ctl-group" data-tooltip="Developer Tools&#10;Enables right-click Inspect for the web view (debugging). Leave off unless you need it."><span class="ne-ctl-label">Developer Tools</span><input type="checkbox" id="devToolsToggle"></label>
+        </div>
+        <div class="ne-section">
+          <div class="ne-sidebar-heading">Mixer &amp; Drum Engine</div>
+          <label class="ne-ctl-group" data-tooltip="Meter Peak Hold&#10;How long the peak marker and the peak value above the meter stay at the loudest level before they fall back, in seconds."><span class="ne-ctl-label">Peak Hold</span>
+            <select class="ne-select" id="dggMeterPeakHoldSelect">
+              <option value="0.5">0.5 s</option>
+              <option value="1">1 s</option>
+              <option value="2" selected>2 s</option>
+              <option value="5">5 s</option>
+              <option value="10">10 s</option>
+            </select>
+          </label>
+          <label class="ne-ctl-group" data-tooltip="Retrigger&#10;How often the Morph Pads and the knob preview repeat the sound while the mouse button is held, in milliseconds."><span class="ne-ctl-label">Retrigger (ms)</span><input type="number" class="ne-len-input" id="deRetrigger" min="150" max="1000" step="50" value="450"></label>
+          <label class="ne-ctl-group" data-tooltip="Preview Sound on Knob Turn&#10;Plays the instrument while you turn one of its knobs, repeating at the Retrigger rate as long as you hold it. Turn off if it's annoying."><span class="ne-ctl-label">Preview on Knob Turn</span><input type="checkbox" id="deKnobPreviewToggle"></label>
+        </div>
+        <div class="ne-section" id="prefsConfirm">
+          <div class="ne-sidebar-heading">Confirm Dialogs</div>
+          <label class="ne-ctl-group" data-tooltip="Unsaved Project&#10;Asks before New or Load throws away unsaved changes of the project."><span class="ne-ctl-label">Unsaved Project</span><input type="checkbox" data-confirm="project" checked></label>
+          <label class="ne-ctl-group" data-tooltip="Unsaved Mixer&#10;Asks before a preset or an engine switch replaces unsaved mixer changes."><span class="ne-ctl-label">Unsaved Mixer</span><input type="checkbox" data-confirm="mixer" checked></label>
+          <label class="ne-ctl-group" data-tooltip="Mixer Preset Files&#10;Asks before a saved mixer preset is replaced or deleted."><span class="ne-ctl-label">Mixer Preset Files</span><input type="checkbox" data-confirm="preset" checked></label>
+          <label class="ne-ctl-group" data-tooltip="Cache and Baking&#10;Asks before cached samples are deleted and before a large or oversized bake."><span class="ne-ctl-label">Cache and Baking</span><input type="checkbox" data-confirm="cache" checked></label>
+        </div>
+      </div>
+      <div class="prefs-column">
+        <div class="ne-section">
+          <div class="ne-sidebar-heading">Note Editor</div>
+          <label class="ne-ctl-group" data-tooltip="Show GM Notes&#10;Adds an editable MIDI/GM note-number field to every instrument row — lets you remap a track to a different sample/note without touching your DAW mapping."><span class="ne-ctl-label">Show GM Notes</span><input type="checkbox" id="gmNotesToggle"></label>
+          <label class="ne-ctl-group" data-tooltip="Show Info String&#10;Shows or hides the info strip above the grid (genre and feel, time signature and snap, number of blocks and notes, seed). Purely cosmetic."><span class="ne-ctl-label">Show Info String</span><input type="checkbox" id="infoStringToggle" checked></label>
+          <label class="ne-ctl-group" data-tooltip="Show Toolbar&#10;Shows or hides the generator controls: the group knobs and rerolls in the toolbar, Pattern Modes in this window, Genre and Feel, and the Fill, Break and instrument settings in the sidebar. Snap, Time Signature, the block length and the selection tools (Quant, Swing, Rnd, Nudge) in the sidebar stay. Turn it off if you set your notes by hand."><span class="ne-ctl-label">Show Toolbar</span><input type="checkbox" id="showToolbarToggle" checked></label>
+          <div class="ne-gen-only" id="prefsPatternSection">
+            <div class="app-modal-label">Pattern Modes</div>
+            <div class="prefs-rows" id="prefsPatternRows"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="app-modal-actions"><button class="btn btn-sm btn-refresh" id="prefsCloseBtn">Close</button></div>
+  </div>
 </div>
 
 <!-- ============================================

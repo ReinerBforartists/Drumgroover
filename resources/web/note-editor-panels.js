@@ -354,7 +354,7 @@ function neAddRerollIcon(row, dials, title, onClick) {
   iconHost.appendChild(icon);
 }
 
-// Describes the card's pattern mode for Options > Pattern modes. onApply(mode, formula) runs the caller's undo step.
+// Describes the card's pattern mode for Preferences > Pattern Modes. onApply(mode, formula) runs the caller's undo step.
 function neSetPatternModeCard(cluster, block, key, title, onApply) {
   cluster.patternModeCard = {
     title, block, onApply,

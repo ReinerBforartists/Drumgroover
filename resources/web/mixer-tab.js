@@ -639,8 +639,8 @@
   // is NOT clipped by the rack's overflow and can float over the whole UI - even
   // past the strip that opened it. A CSS transform on .app (UI scale) would make
   // position:fixed children clip inside it, hence body-level + matching scale.
-  // Panels stay open until closed explicitly: their X button, or Options > "Close
-  // all effect panels". Several may be open at once and overlap; drag by the
+  // Panels stay open until closed explicitly: their X button, or the "Close FX
+  // Panels" button. Several may be open at once and overlap; drag by the
   // header to reposition, click a panel to bring it to front.
   const openFxPanels = new Map();   // key chId::fxKey -> { el, chId, fxKey, def, widget }
   let fxPanelZTop = 60;             // base .fx-pop z-index is 50
@@ -660,7 +660,7 @@
     openFxPanels.delete(key);
   }
   function closeAllFxPanels() { for (const key of Array.from(openFxPanels.keys())) closeFxPanel(key); }
-  // Exposed to the Options menu ("Close all effect panels").
+  // Exposed for other scripts.
   window.closeAllMixerFxPanels = closeAllFxPanels;
 
   function positionPanelNear(panelEl, anchorEl) {
@@ -761,12 +761,8 @@
     return el;
   }
 
-  // Options menu: "Close all effect panels".
-  document.getElementById('closeAllFxBtn')?.addEventListener('click', () => {
-    const menu = document.getElementById('mxOptionsMenu');
-    if (menu) menu.style.display = 'none';
-    closeAllFxPanels();
-  });
+  // Toolbar button "Close FX Panels".
+  document.getElementById('closeAllFxBtn')?.addEventListener('click', closeAllFxPanels);
   // ---- EQ panel: response curve + per-band gain faders + Freq/Q knobs. -------
   // The biquad math below mirrors source/dsp/Mixer.h (Biquad::SetPeak /
   // SetLowShelf / SetHighShelf) so the drawn curve matches the actual DSP.
@@ -1080,7 +1076,6 @@
 
   // Effect panels are created on demand by makeFxPanel() above - one per open
   // effect, appended to <body>, draggable by the header, closed via its X or
-  // Options > "Close all effect panels".
 
   // --- FX slot value summary (inline, at-a-glance) ---
   function fxSlotSummary(key, s) {

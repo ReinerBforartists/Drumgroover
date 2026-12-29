@@ -1776,17 +1776,13 @@ function deInitPolyphonyControls() {
     });
   }
 
-  // Meter Peak Hold is global state — accessible as its own select (seconds)
-  // in the options menus of both Drum Engine AND Mixer, both synchronized to the same value.
-  const peakHoldSelects = ['dggMeterPeakHoldSelect', 'dggMeterPeakHoldSelectMixer'].map((id) => document.getElementById(id)).filter(Boolean);
-  peakHoldSelects.forEach((sel) => {
-    sel.value = String(dbMeterPeakHoldSec);
-    if (sel.value !== String(dbMeterPeakHoldSec)) sel.value = '2';
-    sel.addEventListener('change', (e) => {
-      setDbMeterPeakHold(parseFloat(e.target.value));
-      peakHoldSelects.forEach((o) => { o.value = e.target.value; });
-    });
-  });
+  // Meter Peak Hold is global state, shared by every meter.
+  const peakHoldSelect = document.getElementById('dggMeterPeakHoldSelect');
+  if (peakHoldSelect) {
+    peakHoldSelect.value = String(dbMeterPeakHoldSec);
+    if (peakHoldSelect.value !== String(dbMeterPeakHoldSec)) peakHoldSelect.value = '2';
+    peakHoldSelect.addEventListener('change', (e) => setDbMeterPeakHold(parseFloat(e.target.value)));
+  }
 
   if (typeof hostBridge !== 'undefined' && hostBridge.on) {
     hostBridge.on('polyphonyState', (payload) => {
@@ -1816,7 +1812,7 @@ function deFormatBakeDuration(seconds) {
   return (min / 60).toFixed(1) + ' h';
 }
 
-// Cache panel (toolbar, next to Options): variant count per sound plus the
+// Cache panel (toolbar): variant count per sound plus the
 // two clear actions. The count is only a pending value until "Apply…" --
 // the host first reports how many samples the new count would bake, and a
 // large job needs an explicit confirmation (it keeps most CPU cores busy

@@ -89,8 +89,8 @@ function _dbMeterUpdateReadout(readoutEl, peakDb) {
 const DB_METER_FALLOFF_DB_PER_SEC = 150;
 
 // Peak hold time, seconds — how long the peak marker and the peak value stay
-// at the loudest level before they fall back. User-adjustable (Options menu >
-// Meter Peak Hold, available in both Drum Engine and Mixer) and shared by every
+// at the loudest level before they fall back. User-adjustable (Preferences >
+// Meters > Peak Hold) and shared by every
 // meter instance. A louder reading replaces the peak and restarts the hold.
 const DB_METER_PEAK_HOLD_KEY = 'dggMeterPeakHoldSec';
 let dbMeterPeakHoldSec = parseFloat(dggGetItem(DB_METER_PEAK_HOLD_KEY));

@@ -8,7 +8,7 @@ function timestampSlug() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
-// Confirm dialogs: only for actions Undo cannot take back. Each type can be switched off (Options > Confirm dialogs).
+// Confirm dialogs: only for actions Undo cannot take back. Each type can be switched off (Preferences > Confirm Dialogs).
 const CONFIRM_DIALOG_TYPES = ['project', 'mixer', 'preset', 'cache'];
 function confirmDialogKey(type) { return 'dggConfirm_' + type; }
 function isConfirmDialogOn(type) { return dggGetItem(confirmDialogKey(type)) !== '0'; }
