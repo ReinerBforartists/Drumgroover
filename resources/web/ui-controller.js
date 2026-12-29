@@ -321,7 +321,10 @@ function pushUndo(label, undoFn, redoFn, tab) {
   refreshUndoRedoButtons();
 }
 
+// Auto gain keeps its own undo steps on the Mixer tab; they go first.
+function onMixerTab() { return document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab === 'mixer'; }
 function performUndo() {
+  if (onMixerTab() && window.mxUndoAuto?.()) { refreshUndoRedoButtons(); return; }
   const st = undoStack();
   const entry = st.undo.pop();
   if (!entry) return;
@@ -348,9 +351,10 @@ function refreshUndoRedoButtons() {
   const topUndo = st.undo[st.undo.length - 1];
   const topRedo = st.redo[st.redo.length - 1];
   if (undoBtn) {
-    undoBtn.disabled = !topUndo;
-    undoBtn.dataset.tooltip = topUndo ? `Undo\n${topUndo.label}` : 'Undo\nNothing to undo';
-    undoBtn.onclick = topUndo ? performUndo : null;
+    const label = onMixerTab() && window.mxHasAutoUndo?.() ? 'Auto gain' : topUndo?.label;
+    undoBtn.disabled = !label;
+    undoBtn.dataset.tooltip = label ? `Undo\n${label}` : 'Undo\nNothing to undo';
+    undoBtn.onclick = label ? performUndo : null;
   }
   if (redoBtn) {
     redoBtn.disabled = !topRedo;
@@ -895,6 +899,7 @@ function doPasteClipboard() {
 const editMenu = document.getElementById('editMenu');
 registerToolbarMenu('editMenuBtn', 'editMenu', () => {
   const block = findBlock(activeBlockId);
+  refreshUndoRedoButtons();
   if (isTimelineTabActive()) {
     document.getElementById('editSelectAllBtn').disabled = songEngine.songSequence.length === 0;
     document.getElementById('editSelectNoneBtn').disabled = tlSelectedIndices.size === 0;
@@ -2792,9 +2797,8 @@ document.addEventListener('keydown', e => {
     && !(e.target.tagName === 'INPUT' && ['range', 'checkbox', 'radio', 'button'].includes(e.target.type));
   if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !inTextField) {
     e.preventDefault();
-    const onMixer = document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab === 'mixer';
     if (e.shiftKey) performRedo();
-    else if (!(onMixer && window.mxUndoAuto && window.mxUndoAuto())) performUndo();
+    else performUndo();
   }
   if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='y' && !inTextField) {
     e.preventDefault();

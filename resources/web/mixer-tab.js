@@ -1408,6 +1408,7 @@
     return true;
   }
   window.mxUndoAuto = mxUndoAuto;
+  window.mxHasAutoUndo = () => autoUndoStack.length > 0;
   setInterval(autoTick, 150);
 
   // =========================================================================
