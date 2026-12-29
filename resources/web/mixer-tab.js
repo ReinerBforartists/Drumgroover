@@ -48,41 +48,41 @@
 
   const FX_DEFS = {
     eq:  { label:'EQ', title:'EQ (3-Band)', eq:true, params:[
-            {k:'lowFreq',  label:'Low Freq',  min:20,   max:1000,  def:250,  unit:'Hz'},
+            {k:'lowFreq',  label:'Low Freq',  min:20,   max:1000,  step:5, def:250,  unit:'Hz'},
             {k:'lowGain',  label:'Low Gain',  min:-18,  max:18,    def:0,    unit:'dB', type:'slider'},
-            {k:'lowQ',     label:'Low Q',     min:0.3,  max:4,     def:3,    unit:''},
-            {k:'midFreq',  label:'Mid Freq',  min:200,  max:8000,  def:1000, unit:'Hz'},
+            {k:'lowQ',     label:'Low Q',     min:0.3,  max:4,     step:0.1, def:3,    unit:''},
+            {k:'midFreq',  label:'Mid Freq',  min:200,  max:8000,  step:20, def:1000, unit:'Hz'},
             {k:'midGain',  label:'Mid Gain',  min:-18,  max:18,    def:0,    unit:'dB', type:'slider'},
-            {k:'midQ',     label:'Mid Q',     min:0.3,  max:12,    def:1,    unit:''},
-            {k:'highFreq', label:'High Freq', min:1000, max:16000, def:4000, unit:'Hz'},
+            {k:'midQ',     label:'Mid Q',     min:0.3,  max:12,    step:0.1, def:1,    unit:''},
+            {k:'highFreq', label:'High Freq', min:1000, max:16000, step:50, def:4000, unit:'Hz'},
             {k:'highGain', label:'High Gain', min:-18,  max:18,    def:0,    unit:'dB', type:'slider'},
-            {k:'highQ',    label:'High Q',    min:0.3,  max:4,     def:3,    unit:''} ] },
+            {k:'highQ',    label:'High Q',    min:0.3,  max:4,     step:0.1, def:3,    unit:''} ] },
     comp:{ label:'Compressor', title:'Compressor', params:[
-            {k:'threshold', label:'Threshold', min:-40, max:0, def:-18, unit:'dB'},
-            {k:'ratio', label:'Ratio', min:1, max:20, def:4, unit:':1'},
-            {k:'attack', label:'Attack', min:0.1, max:100, def:10, unit:'ms'},
-            {k:'release', label:'Release', min:10, max:1000, def:150, unit:'ms'},
-            {k:'makeup', label:'Makeup', min:0, max:24, def:0, unit:'dB'} ] },
+            {k:'threshold', label:'Threshold', min:-40, max:0, step:0.5, def:-18, unit:'dB'},
+            {k:'ratio', label:'Ratio', min:1, max:20, step:0.1, def:4, unit:':1'},
+            {k:'attack', label:'Attack', min:0.1, max:100, step:0.1, def:10, unit:'ms'},
+            {k:'release', label:'Release', min:10, max:1000, step:5, def:150, unit:'ms'},
+            {k:'makeup', label:'Makeup', min:0, max:24, step:0.1, def:0, unit:'dB'} ] },
     sat: { label:'Saturation',  title:'Saturation', params:[
-            {k:'drive', label:'Drive', min:0, max:100, def:20, unit:'%'} ] },
+            {k:'drive', label:'Drive', min:0, max:100, step:1, def:20, unit:'%'} ] },
     ts:  { label:'Transient Shaper',   title:'Transient Shaper', params:[
-            {k:'attack', label:'Attack', min:-100, max:100, def:0, unit:''},
-            {k:'sustain', label:'Sustain', min:-100, max:100, def:0, unit:''} ] },
+            {k:'attack', label:'Attack', min:-100, max:100, step:1, def:0, unit:''},
+            {k:'sustain', label:'Sustain', min:-100, max:100, step:1, def:0, unit:''} ] },
     reverb: { label:'Reverb', title:'Reverb', params:[
-            {k:'size', label:'Size', min:0, max:100, def:50, unit:'%'},
-            {k:'decay', label:'Decay', min:0.1, max:10, def:2, unit:'s'},
-            {k:'damping', label:'Damping', min:0, max:100, def:40, unit:'%'},
-            {k:'mix', label:'Mix', min:0, max:100, def:100, unit:'%'} ] },
+            {k:'size', label:'Size', min:0, max:100, step:1, def:50, unit:'%'},
+            {k:'decay', label:'Decay', min:0.1, max:10, step:0.1, def:2, unit:'s'},
+            {k:'damping', label:'Damping', min:0, max:100, step:1, def:40, unit:'%'},
+            {k:'mix', label:'Mix', min:0, max:100, step:1, def:100, unit:'%'} ] },
     delay: { label:'Delay', title:'Delay', params:[
-            {k:'time', label:'Time', min:1, max:1000, def:250, unit:'ms'},
-            {k:'feedback', label:'Feedback', min:0, max:95, def:30, unit:'%'},
-            {k:'mix', label:'Mix', min:0, max:100, def:25, unit:'%'},
+            {k:'time', label:'Time', min:1, max:1000, step:1, def:250, unit:'ms'},
+            {k:'feedback', label:'Feedback', min:0, max:95, step:1, def:30, unit:'%'},
+            {k:'mix', label:'Mix', min:0, max:100, step:1, def:25, unit:'%'},
             {k:'mode', label:'Mode', min:0, max:3, def:1, step:1,
              fmt:(v)=>['Mono','Stereo','Ping-Pong','Off'][Math.round(v)]} ] },
     lim: { label:'Limiter', title:'Limiter', params:[
             {k:'ceiling', label:'Ceiling', min:-32, max:12, def:-0.3, step:0.1, unit:'dB'},
-            {k:'attack',  label:'Attack',  min:0,  max:5,  def:0.5, unit:'ms'},
-            {k:'release', label:'Release', min:1, max:500, def:50, unit:'ms'} ] },
+            {k:'attack',  label:'Attack',  min:0,  max:5,  step:0.05, def:0.5, unit:'ms'},
+            {k:'release', label:'Release', min:1, max:500, step:1, def:50, unit:'ms'} ] },
   };
 
   // Shared tooltips for FX parameters — one text per parameter, used identically in the
@@ -113,13 +113,12 @@
   };
   const SLOT_COUNT = 4;
   // Fresh boot: instrument channels start with EMPTY FX slots — the user
-  // builds their own chain. Only the master gets a sensible default (EQ ->
-  // Limiter); its other slots stay empty too.
+  // builds their own chain. The master starts with a flat EQ only.
   const CHANNEL_FX_DEFAULT = [null,null,null,null];
-  const MASTER_FX_DEFAULT = ['eq','lim',null,null];
-  // Master FX chain: EQ, Limiter.
+  const MASTER_FX_DEFAULT = ['eq',null,null,null];
+  // Modules with prepared settings on the Master: the EQ and a Limiter for when the user puts one into a slot.
   const MASTER_FX = ['eq','lim'];
-  const MASTER_CEILING_DB = 0;   // default of the Master limiter (FxSlotDefaultLim in Mixer.h); a limiter added elsewhere starts at FX_DEFS
+  const MASTER_CEILING_DB = 0;   // ceiling a limiter on the Master starts with; on other strips it starts at FX_DEFS
 
   const BUS_CHANNELS = [
     { id:'reverbBus', name:'Reverb', isBus:true, fxKeys:['reverb'] },
@@ -350,11 +349,11 @@
 
     state[ch.id] = {
       gainDb: MIXER_DEFAULTS.gainDb, pan: MIXER_DEFAULTS.pan, mute: false, solo: false,
-      autoTargetDb: isMaster ? -0.3 : 0,   // Master: headroom below the limiter ceiling
+      autoTargetDb: isMaster ? -0.3 : 0,   // Master: headroom below 0 dBFS
       sendReverb: hasSends ? MIXER_DEFAULTS.sendReverb : null,
       sendDelay: hasSends ? MIXER_DEFAULTS.sendDelay : null,
       fxSlots,
-      fx: isBus ? makeFxState(ch.fxKeys, FX_DEFS) : makeFxState(fxSlots.filter(Boolean), FX_DEFS),
+      fx: makeFxState(isBus ? ch.fxKeys : isMaster ? MASTER_FX : fxSlots.filter(Boolean), FX_DEFS),
       meter: null,
     };
     const s = state[ch.id];
@@ -498,7 +497,7 @@
       updateDbLabel();
       commitMixer();
     });
-    // Ctrl+Click on the fader → Reset to default (-6 dB).
+    // Ctrl+Click on the fader → Reset to 0 dB.
     faderEl.addEventListener('pointerdown', (e) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
@@ -581,9 +580,9 @@
         const pdef = def.params.find(p => p.k === k);
         if (!pdef) return;
         s['busKnob_' + k] = createKnob(host, {
-          label: busKnobShort(k), title: (FX_PARAM_TIPS[busKey] || {})[k] || pdef.label, min: pdef.min, max: pdef.max, def: pdef.def, step: pdef.step || 1,
+          label: busKnobShort(k), title: (FX_PARAM_TIPS[busKey] || {})[k] || pdef.label, min: pdef.min, max: pdef.max, def: pdef.def, step: pdef.step,
           format: pdef.fmt || (v => busKnobFmt(v, pdef.unit)),
-          onChange: v => { if (!s.fx[busKey]) s.fx[busKey] = { on:true, params:{} }; s.fx[busKey].params[k] = (pdef.step ? Math.round(v) : v); commitMixer(); },
+          onChange: v => { if (!s.fx[busKey]) s.fx[busKey] = { on:true, params:{} }; s.fx[busKey].params[k] = +v.toFixed(2); commitMixer(); },
         });
       });
     }
@@ -745,7 +744,7 @@
     } else {
       const items = document.createElement('div'); items.className = 'ne-dial-row-items';
       def.params.forEach(p => {
-        const step = (p.max - p.min) / 100;
+        const step = p.step;
         const fmt = v => (step >= 1 ? String(Math.round(v)) : v.toFixed(1)) + (p.unit || '');
         const dial = neCreateDial({
           label: p.label, min: p.min, max: p.max, step, value: s.fx[fxKey].params[p.k],
@@ -868,7 +867,7 @@
       const col = document.createElement('div'); col.className = 'eq-band-col';
       [['Freq', v => String(Math.round(v))], ['Q', v => v.toFixed(2)]].forEach(([suffix, fmt]) => {
         const pr = def.params.find(x => x.k === band + suffix);
-        const step = (pr.max - pr.min) / 100;
+        const step = pr.step;
         const dial = neCreateDial({ label: '', min: pr.min, max: pr.max, step, value: p[band + suffix], def: pr.def,
           title: FX_PARAM_TIPS.eq[suffix.toLowerCase()], format: fmt, onInput: v => { p[band + suffix] = v; refresh(); } });
         dial.slider.dataset.fxk = pr.k;
@@ -1070,7 +1069,7 @@
     knobsRow.appendChild(knobs);
     const refresh = () => { updateFxSlotValues(chId); commitMixer(); };
     def.params.forEach(pr => {
-      const step = pr.step != null ? pr.step : (pr.max - pr.min) / 100;
+      const step = pr.step;
       const fmt = v => (step >= 1 ? String(Math.round(v)) : v.toFixed(1)) + (pr.unit || '');
       const dial = neCreateDial({
         label: pr.label, min: pr.min, max: pr.max, step, value: p[pr.k], format: fmt, def: chId === 'master' && pr.k === 'ceiling' ? MASTER_CEILING_DB : pr.def,
@@ -1130,7 +1129,6 @@
   const AUTO_RAMP_MS = 400;       // fader glide to the result
   const autoRuns = new Map();     // channel id -> { maxDb } of the measurement in the popup
   let autoSession = null;         // open popup: { armAt, lastTick, stableMs, measuredMs, ramping, rampTimer, askMaster, asking, undoEntry, ui }
-  const autoUndoStack = [];       // one entry per Auto / Auto All: { items: [{ id, gainDb }] } with the fader values before the run
   let hostPlaying = false;
 
   function transportActive() {
@@ -1253,7 +1251,7 @@
     };
     document.addEventListener('keydown', ui.onKey, true);
     if (document.activeElement) document.activeElement.blur();
-    autoSession = { ui, rampTimer: 0, askMaster, undoEntry: null };
+    autoSession = { ui, rampTimer: 0, askMaster, undoItems: null };
     autoMeasure(title, ids);
   }
   function autoMeasure(title, ids) {
@@ -1357,10 +1355,12 @@
     const ses = autoSession; if (!ses || ses.ramping || !autoHasSignal()) return;
     const moves = [];
     for (const id of autoRuns.keys()) { const p = autoPlan(id); if (!p.note) moves.push({ id, from: p.from, to: p.to }); }
-    const items = moves.map(m => ({ id: m.id, gainDb: m.from }));
-    // The Master of an Auto All run joins the undo step of the instruments.
-    if (ses.undoEntry) ses.undoEntry.items.push(...items);
-    else if (items.length) autoUndoStack.push(ses.undoEntry = { items });
+    // One undo step per run, in the order of all mixer edits; the Master of an Auto All run joins the step of the instruments.
+    if (ses.undoItems) ses.undoItems.push(...moves);
+    else if (moves.length && typeof pushUndo === 'function') {
+      const items = ses.undoItems = moves.slice();
+      pushUndo('Auto gain', () => autoSetFaders(items, 'from'), () => autoSetFaders(items, 'to'), 'mixer');
+    }
     ses.ramping = true;
     autoRender();
     const t0 = performance.now();
@@ -1382,13 +1382,16 @@
     };
     step();
   }
-  function autoRestore(items) {
-    for (let i = items.length - 1; i >= 0; i--) {
-      const s = autoStateOf(items[i].id);
+  // Undo / redo of a run: the faders it moved, back to their values before or after it.
+  function autoSetFaders(items, key) {
+    autoClose();
+    for (const m of items) {
+      const s = autoStateOf(m.id);
       if (!s || !s.faderEl) continue;
-      s.faderEl.value = String(items[i].gainDb);
+      s.faderEl.value = String(m[key]);
       s.faderEl.dispatchEvent(new Event('input'));
     }
+    mixerUndoRebase();
   }
   // Ends the popup.
   function autoClose() {
@@ -1400,17 +1403,8 @@
     ses.ui.overlay.remove();
   }
   function autoToggle(chId) { autoOpen('Auto · ' + autoNameOf(chId), [chId]); }
-  // Ctrl+Z on the Mixer tab: an open Auto popup is cancelled, otherwise the last Auto / Auto All is
-  // taken back. Returns false when there is nothing to undo here (the caller then does the normal undo).
-  function mxUndoAuto() {
-    if (autoSession) { autoClose(); return true; }
-    const entry = autoUndoStack.pop();
-    if (!entry) return false;
-    autoRestore(entry.items);
-    return true;
-  }
-  window.mxUndoAuto = mxUndoAuto;
-  window.mxHasAutoUndo = () => autoUndoStack.length > 0;
+  // Ctrl+Z on the Mixer tab cancels an open Auto popup first. Returns false when none is open.
+  window.mxCancelAuto = () => { if (!autoSession) return false; autoClose(); return true; };
   setInterval(autoTick, 150);
 
   // =========================================================================
@@ -1695,7 +1689,6 @@
     if (!json) return;
     if (!automation) {
       autoClose(); // a loaded state replaces the fader the run was measuring against
-      autoUndoStack.length = 0;
     }
     if (typeof json.kitAutoTargetDb === 'number') { kitState.autoTargetDb = json.kitAutoTargetDb; updateAutoTargetLabel(kitState); }
     if (typeof json.kitGainDb === 'number') {

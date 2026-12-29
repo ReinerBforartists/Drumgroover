@@ -144,6 +144,7 @@ inline void FxSlotDefaultEq(FxSlotState& s)   {
   s.p[FxParam::EqMidFreqHz]  = 1000.0; s.p[FxParam::EqMidGainDb]  = 0.0; s.p[FxParam::EqMidQ]  = 1.0;
   s.p[FxParam::EqHighFreqHz] = 4000.0; s.p[FxParam::EqHighGainDb] = 0.0; s.p[FxParam::EqHighQ] = 3.0;
 }
+
 inline void FxSlotDefaultLim(FxSlotState& s)  { s.type = static_cast<int>(FxType::Lim);  s.on = true; s.p[FxParam::LimCeilingDb] = 0.0; s.p[FxParam::LimAttackMs] = 0.5; s.p[FxParam::LimReleaseMs] = 50; }
 
 // The bus modules with the defaults of the UI (FX_DEFS.reverb / FX_DEFS.delay).
@@ -188,19 +189,18 @@ struct MixerState
   bool AnyBusSolo() const { return reverbBus.solo || delayBus.solo; }
 
   // Fresh-boot default: every instrument channel starts with EMPTY FX slots —
-  // the user builds their own chain. Only the master strip gets a sensible
-  // default (EQ -> Limiter); its remaining slots stay empty too. Called once
-  // from the plugin constructor.
+  // the user builds their own chain. The master strip starts with a flat EQ;
+  // a limiter is the user's choice. Called once from the plugin constructor.
   void ApplyDefaults()
   {
     for (auto& c : channels)
       for (auto& fx : c.fx) fx = FxSlotState();   // all slots empty (type Off)
 
     FxSlotDefaultEq(master.fx[0]);   // EQ
-    FxSlotDefaultLim(master.fx[1]);  // Limiter
+    master.fx[1] = FxSlotState();    // empty
     master.fx[2] = FxSlotState();    // empty
     master.fx[3] = FxSlotState();    // empty
-    master.autoTargetDb = -0.3;      // Auto gain target: headroom below the limiter ceiling
+    master.autoTargetDb = -0.3;      // Auto gain target: headroom below 0 dBFS
 
     FxSlotDefaultReverb(reverbBus.fx[0]);
     FxSlotDefaultDelay(delayBus.fx[0]);
@@ -333,13 +333,13 @@ struct VcaCompressor
   {
     const double abs = std::fabs(x);
     const double coef = (abs > mEnv) ? mA : mR;
-    mEnv += coef * (abs - mEnv);
+    mEnv += (1.0 - coef) * (abs - mEnv);
 
     double target = 1.0;
     if (mEnv > mThr)
       target = (mThr + (mEnv - mThr) / mRatio) / mEnv;
 
-    mGainSm += mG * (target - mGainSm);
+    mGainSm += (1.0 - mG) * (target - mGainSm);
     return x * mGainSm * mMakeup;
   }
 };
@@ -367,35 +367,40 @@ struct Saturation
 };
 
 // ---------------------------------------------------------------------------
-// Transient shaper: gain jumps toward (1+attack) on rising signal, relaxes
-// toward (1+sustain) — amounts in -1..+1.
+// Transient shaper, independent of the level. Onset: a follower with a fast attack is above one with a slow attack. Body: a follower
+// with a slow release is above one with a fast release. Each difference, relative to the larger one, weights its amount (-1..+1,
+// full weight = 12 dB).
 // ---------------------------------------------------------------------------
 struct TransientShaper
 {
-  double mFast = 0.0, mPrevAbs = 0.0, mGain = 1.0;
-  double mFastDecay = 1.0, mRelax = 1.0;
-  double mAtkG = 1.0, mSusG = 1.0;
+  double mFast = 0.0, mSlow = 0.0, mShort = 0.0, mLong = 0.0;   // followers: onset pair, body pair
+  double mGainDb = 0.0;
+  double mAtkQuick = 0.0, mAtkSlow = 0.0, mRel = 0.0, mRelShort = 0.0, mRelLong = 0.0, mSmooth = 0.0;   // one-pole coefficients
+  double mAtk = 0.0, mSus = 0.0;
 
   void SetParams(double atkAmt, double susAmt, double sr)
   {
-    const double dt = 1.0 / sr;
-    mFastDecay = std::exp(-dt / 0.008);  // ~8 ms transient tail
-    mRelax = std::exp(-dt / 0.004);      // gain relaxation toward sustain level
-    mAtkG = 1.0 + std::max(-1.0, std::min(1.0, atkAmt));
-    mSusG = 1.0 + std::max(-1.0, std::min(1.0, susAmt));
+    const auto coef = [sr](double ms) { return std::exp(-1.0 / (ms * 1e-3 * sr)); };
+    mAtkQuick = coef(0.1); mAtkSlow = coef(15.0); mRel = coef(80.0);
+    mRelShort = coef(40.0); mRelLong = coef(400.0); mSmooth = coef(1.0);
+    mAtk = std::max(-1.0, std::min(1.0, atkAmt));
+    mSus = std::max(-1.0, std::min(1.0, susAmt));
   }
 
-  void Reset() { mFast = 0.0; mPrevAbs = 0.0; mGain = 1.0; }
+  void Reset() { mFast = mSlow = mShort = mLong = mGainDb = 0.0; }
 
   inline double Process(double x)
   {
     const double abs = std::fabs(x);
-    const bool rising = (abs > mPrevAbs);
-    mPrevAbs = abs;
-    if (abs > mFast) mFast = abs; else mFast *= mFastDecay;
-    const double target = rising ? mAtkG : mSusG;
-    mGain += mRelax * (target - mGain);
-    return x * mGain;
+    const auto follow = [abs](double& env, double up, double down) { env += (1.0 - (abs > env ? up : down)) * (abs - env); };
+    follow(mFast, mAtkQuick, mRel);
+    follow(mSlow, mAtkSlow, mRel);
+    follow(mShort, mAtkQuick, mRelShort);
+    follow(mLong, mAtkQuick, mRelLong);
+    const double onset = mFast > 1e-5 ? std::max(0.0, (mFast - mSlow) / mFast) : 0.0;
+    const double body = mLong > 1e-5 ? std::max(0.0, (mLong - mShort) / mLong) : 0.0;
+    mGainDb += (1.0 - mSmooth) * (12.0 * (mAtk * onset + mSus * body) - mGainDb);
+    return mGainDb == 0.0 ? x : x * std::exp(mGainDb * 0.11512925464970228);   // ln(10) / 20
   }
 };
 
@@ -549,12 +554,11 @@ struct ReverbUnit
     for (int i = 0; i < kNumCombs; ++i)
     {
       const int d = std::max(1, static_cast<int>(kBaseDelays[i] * (sr / 48000.0) * (0.5 + size)));
-      // Per-comb loop gain for the target T60, corrected for N parallel
-      // incoherent paths (power adds): g = 1000^(-D/(2*T60)).
+      // Per-comb loop gain: every comb falls by 60 dB within T60, g = 1000^(-D/T60).
       const double Dsec = d / sr;
-      double g = std::pow(1000.0, -Dsec / (2.0 * T60));
+      double g = std::pow(1000.0, -Dsec / T60);
       mCombs[i].SetDelay(d, static_cast<int>(kBaseDelays[i] * (sr / 48000.0) * 1.5) + 1);
-      mCombs[i].mFb = std::min(0.97, g);
+      mCombs[i].mFb = std::min(0.999, g);
     }
 
     // Damping: one-pole LP cutoff from ~8 kHz (bright) to ~1.5 kHz (dark).

@@ -321,10 +321,10 @@ function pushUndo(label, undoFn, redoFn, tab) {
   refreshUndoRedoButtons();
 }
 
-// Auto gain keeps its own undo steps on the Mixer tab; they go first.
+// An open Auto gain popup of the Mixer tab is cancelled by Undo.
 function onMixerTab() { return document.querySelector('#mainTabBar .tab-btn.active')?.dataset.tab === 'mixer'; }
 function performUndo() {
-  if (onMixerTab() && window.mxUndoAuto?.()) { refreshUndoRedoButtons(); return; }
+  if (onMixerTab() && window.mxCancelAuto?.()) { refreshUndoRedoButtons(); return; }
   const st = undoStack();
   const entry = st.undo.pop();
   if (!entry) return;
@@ -351,7 +351,7 @@ function refreshUndoRedoButtons() {
   const topUndo = st.undo[st.undo.length - 1];
   const topRedo = st.redo[st.redo.length - 1];
   if (undoBtn) {
-    const label = onMixerTab() && window.mxHasAutoUndo?.() ? 'Auto gain' : topUndo?.label;
+    const label = topUndo?.label;
     undoBtn.disabled = !label;
     undoBtn.dataset.tooltip = label ? `Undo\n${label}` : 'Undo\nNothing to undo';
     undoBtn.onclick = label ? performUndo : null;
