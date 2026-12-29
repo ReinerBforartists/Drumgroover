@@ -397,7 +397,7 @@ function withBlockDataUndo(label, block, mutateFn) {
     updateGroupLockUI();
     if (activeBlockId === block.id) syncKnobsToBlock(block);
   };
-  pushUndo(label, () => restore(beforeData, beforeLocked, beforeKnobs, beforeFeel, beforeShape, beforeModes), () => restore(afterData, afterLocked, afterKnobs, afterFeel, afterShape, afterModes));
+  pushUndo(label, () => restore(beforeData, beforeLocked, beforeKnobs, beforeFeel, beforeShape, beforeModes), () => restore(afterData, afterLocked, afterKnobs, afterFeel, afterShape, afterModes), 'noteEditor');
 }
 
 // Undo step over the whole block list, for changes that also touch other blocks (e.g. a length change resizing its Breaks).
@@ -449,7 +449,7 @@ async function withBlockDataUndoAsync(label, block, asyncMutateFn) {
     updateGroupLockUI();
     if (activeBlockId === block.id) syncKnobsToBlock(block);
   };
-  pushUndo(label, () => restore(beforeData, beforeLocked, beforeKnobs, beforeFeel, beforeShape, beforeModes), () => restore(afterData, afterLocked, afterKnobs, afterFeel, afterShape, afterModes));
+  pushUndo(label, () => restore(beforeData, beforeLocked, beforeKnobs, beforeFeel, beforeShape, beforeModes), () => restore(afterData, afterLocked, afterKnobs, afterFeel, afterShape, afterModes), 'noteEditor');
 }
 
 function withSongSequenceUndo(label, mutateFn) {
@@ -2366,11 +2366,12 @@ function patternModeRow(card) {
   row.append(name, edit, select);
   return row;
 }
-// The pattern modes belong to the open block, so the section only shows while the Note Editor is in front.
+// The pattern modes belong to the open block; the heading names it, because the window also opens on the other tabs.
 function buildPrefsPatternModes() {
   closePatternModePanel();
-  const onNoteEditor = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]').classList.contains('active');
-  const cards = onNoteEditor ? patternModeCards() : [];
+  const cards = patternModeCards();
+  const block = findBlock(activeBlockId);
+  document.getElementById('prefsPatternHeading').textContent = block ? 'Pattern Modes: ' + blockDisplayName(block) : 'Pattern Modes';
   document.getElementById('prefsPatternSection').style.display = cards.length ? '' : 'none';
   document.getElementById('prefsPatternRows').replaceChildren(...cards.map(patternModeRow));
 }
