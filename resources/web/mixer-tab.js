@@ -412,7 +412,7 @@
       <div class="strip-fx">${isBus ? busSettingsHtml : slotsHtml}</div>
       <div class="strip-knobs${hasPan && !hasSends ? ' pan-only' : ''}">
         <div class="strip-knobs-row">${hasPan ? '<div class="pan-knob-host"></div>' : ''}</div>
-        <div class="strip-knobs-row">${hasSends ? '<div class="rev-knob-host"></div><div class="del-knob-host"></div>' : ''}</div>
+        <div class="strip-knobs-row">${hasSends ? '<div class="rev-knob-host"></div><div class="del-knob-host"></div>' : ''}${hasSends ? '' : '<div class="auto-all-cell"><div class="auto-all-ghost"></div>' + (isMaster ? '<button class="auto-btn" data-auto-all>Auto All</button>' : '') + '</div>'}</div>
       </div>
       <div class="strip-auto-row">${hasAuto ? `<button class="auto-btn" data-auto>Auto</button><div class="auto-target" data-auto-target><span class="auto-target-val">+0.0</span><input class="strip-db-input" type="text" inputmode="decimal" spellcheck="false"></div>` : ''}</div>
       <!-- Fader value above the fader, peak value above the meter, one row (same
@@ -436,6 +436,14 @@
     // Gear button tooltip via the custom system (set in JS so the line break survives).
     strip.querySelectorAll('.fx-settings-btn').forEach(b => { b.dataset.tooltip = 'Settings\nOpens the parameter panel for this effect.'; });
     container.appendChild(strip);
+
+    // An invisible send knob gives the second row the height of the channel strips' Rev/Del row at any zoom.
+    if (!hasSends) createKnob(strip.querySelector('.auto-all-ghost'), { label:'Rev', title:'Rev', min: 0, max: 100, def: 0, format: v => String(v), onChange: () => {} });
+    if (isMaster) {
+      const allBtn = strip.querySelector('[data-auto-all]');
+      allBtn.dataset.tooltip = 'Auto All\nAuto gain for all instruments: measures all instrument channels at once and sets their faders to their target peaks. Channels without signal are skipped. Afterwards it offers to measure the Master too. Kit Gain is not changed. Starts playback if it is not running.';
+      allBtn.addEventListener('click', () => autoOpen('Auto All', Object.keys(state).filter(id => id !== 'master' && state[id].autoBtn), true));
+    }
 
     const meterHost = strip.querySelector('.strip-meter-host');
     // All strips use clean level bars (no numbers on the meter itself) — the
@@ -639,7 +647,7 @@
   // is NOT clipped by the rack's overflow and can float over the whole UI - even
   // past the strip that opened it. A CSS transform on .app (UI scale) would make
   // position:fixed children clip inside it, hence body-level + matching scale.
-  // Panels stay open until closed explicitly: their X button, or the "Close FX
+  // Panels stay open until closed explicitly: their X button, or the "Close All FX
   // Panels" button. Several may be open at once and overlap; drag by the
   // header to reposition, click a panel to bring it to front.
   const openFxPanels = new Map();   // key chId::fxKey -> { el, chId, fxKey, def, widget }
@@ -662,6 +670,7 @@
   function closeAllFxPanels() { for (const key of Array.from(openFxPanels.keys())) closeFxPanel(key); }
   // Exposed for other scripts.
   window.closeAllMixerFxPanels = closeAllFxPanels;
+  window.hasMixerFxPanels = () => openFxPanels.size > 0;
 
   function positionPanelNear(panelEl, anchorEl) {
     const s = (typeof currentUIScale === 'function') ? currentUIScale() : 1;
@@ -761,8 +770,8 @@
     return el;
   }
 
-  // Toolbar button "Close FX Panels".
-  document.getElementById('closeAllFxBtn')?.addEventListener('click', closeAllFxPanels);
+  // Edit menu entry "Close All FX Panels".
+  document.getElementById('closeAllFxBtn')?.addEventListener('click', () => { document.getElementById('editMenu').style.display = 'none'; closeAllFxPanels(); });
   // ---- EQ panel: response curve + per-band gain faders + Freq/Q knobs. -------
   // The biquad math below mirrors source/dsp/Mixer.h (Biquad::SetPeak /
   // SetLowShelf / SetHighShelf) so the drawn curve matches the actual DSP.
@@ -1104,12 +1113,12 @@
   }
 
   // =========================================================================
-  // AUTO GAIN — per strip, or all strips (Auto Inst). A popup measures the loudest
+  // AUTO GAIN — per strip, or all strips (Auto All). A popup measures the loudest
   // peak of each strip (the same value the meter shows, post fader) while the song
   // plays and goes on until the user applies or cancels; after AUTO_STABLE_MS without a
   // higher peak the popup says so. It rests while the playback is stopped; "Measure more" continues with the peaks collected so far.
   // Apply moves each fader once by (target - recorded peak). The signal is linear
-  // in the fader, so the recorded peak lands on the target. Auto Inst measures all
+  // in the fader, so the recorded peak lands on the target. Auto All measures all
   // instrument channels at once and, after Apply, offers to measure the Master too;
   // Kit Gain has its own Auto button only.
   // =========================================================================
@@ -1119,8 +1128,7 @@
   const AUTO_RAMP_MS = 400;       // fader glide to the result
   const autoRuns = new Map();     // channel id -> { maxDb } of the measurement in the popup
   let autoSession = null;         // open popup: { armAt, lastTick, stableMs, measuredMs, ramping, rampTimer, askMaster, asking, undoEntry, ui }
-  const autoUndoStack = [];       // one entry per Auto / Auto Inst: { items: [{ id, gainDb }] } with the fader values before the run
-  const autoAllBtn = document.getElementById('mxAutoAllBtn');
+  const autoUndoStack = [];       // one entry per Auto / Auto All: { items: [{ id, gainDb }] } with the fader values before the run
   let hostPlaying = false;
 
   function transportActive() {
@@ -1268,7 +1276,7 @@
     ui.cancel.disabled = ui.apply.disabled = false;
   }
   function autoMaster() {
-    if (autoEnsurePlayback()) { autoMeasure('Auto Inst · Master', ['master']); autoSession.ui.cancel.textContent = 'Skip Master'; }
+    if (autoEnsurePlayback()) { autoMeasure('Auto All · Master', ['master']); autoSession.ui.cancel.textContent = 'Skip Master'; }
   }
   function autoUnlock() {
     for (const id of autoRuns.keys()) autoSetLocked(id, false);
@@ -1348,7 +1356,7 @@
     const moves = [];
     for (const id of autoRuns.keys()) { const p = autoPlan(id); if (!p.note) moves.push({ id, from: p.from, to: p.to }); }
     const items = moves.map(m => ({ id: m.id, gainDb: m.from }));
-    // The Master of an Auto Inst run joins the undo step of the instruments.
+    // The Master of an Auto All run joins the undo step of the instruments.
     if (ses.undoEntry) ses.undoEntry.items.push(...items);
     else if (items.length) autoUndoStack.push(ses.undoEntry = { items });
     ses.ramping = true;
@@ -1390,7 +1398,7 @@
     ses.ui.overlay.remove();
   }
   function autoToggle(chId) { autoOpen('Auto · ' + autoNameOf(chId), [chId]); }
-  // Ctrl+Z on the Mixer tab: an open Auto popup is cancelled, otherwise the last Auto / Auto Inst is
+  // Ctrl+Z on the Mixer tab: an open Auto popup is cancelled, otherwise the last Auto / Auto All is
   // taken back. Returns false when there is nothing to undo here (the caller then does the normal undo).
   function mxUndoAuto() {
     if (autoSession) { autoClose(); return true; }
@@ -1400,7 +1408,6 @@
     return true;
   }
   window.mxUndoAuto = mxUndoAuto;
-  if (autoAllBtn) autoAllBtn.addEventListener('click', () => autoOpen('Auto Inst', Object.keys(state).filter(id => id !== 'master' && state[id].autoBtn), true));
   setInterval(autoTick, 150);
 
   // =========================================================================
@@ -1544,7 +1551,7 @@
     };
     mxTl.addEventListener('pointerup', endDrag);
     mxTl.addEventListener('pointercancel', endDrag);
-    // Redraw whenever the available width changes (tab switch, window or UI scale, the Auto Inst button appearing).
+    // Redraw whenever the available width changes (tab switch, window or UI scale, the Auto All button appearing).
     if (typeof ResizeObserver === 'function') {
       // Always redraw when the box changes size (drawing does not resize it, so this cannot loop).
       new ResizeObserver(() => { if (mxTl.clientWidth) renderMixerTimeline(); }).observe(mxTl);

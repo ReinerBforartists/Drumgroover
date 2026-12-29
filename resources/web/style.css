@@ -187,9 +187,6 @@ body { overflow:hidden; }
 #playBtn:disabled { opacity:1; color:#D3D4D7; background:transparent; }
 #playBtn .led { width:8px; height:8px; border-radius:50%; background:#6A707C; flex:none; }
 #playBtn.on .led { background:#9BE15D; box-shadow:0 0 8px #9BE15D; }
-/* Auto Inst (Mixer tab only) is not a transport control: set it apart with a gap and a divider. */
-#mxAutoAllBtn { position:relative; margin-left:14px; }
-#mxAutoAllBtn::before { content:''; position:absolute; left:-10px; top:4px; bottom:4px; width:1px; background:var(--border); }
 .btn-refresh { color:#D1D4DA; border-color:var(--border); }
 .btn-refresh:hover:not(:disabled) { border-color:var(--text-bright); background:rgba(255,255,255,.05); }
 /* Toolbar menus as plain text: no frame at rest, a frame on hover */
@@ -1456,7 +1453,8 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .mixer-rack { display:flex; align-items:stretch; gap:5px; overflow-x:auto; padding:10px 6px; background:var(--panel); border-radius:var(--r); position:relative; }
 
-.mixer-rack.master-group { flex:0 0 auto; width:auto; }
+/* Fixed width, never scrolls: a zoomed knob panel at its edge may reach past it without bringing up a scrollbar. */
+.mixer-rack.master-group { flex:0 0 auto; width:auto; overflow:visible; }
 
 .mixer-rack.instrument-group { flex:1 1 auto; }
 
@@ -1484,7 +1482,8 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .strip.is-bus { border-top-color:var(--bus); }
 
-.strip-fx { display:flex; flex-direction:column; gap:2px; height:auto; min-height:100px; }
+/* min-height = the two knob rows of the Reverb/Delay settings, so the Pan knobs of all strips share one line. */
+.strip-fx { display:flex; flex-direction:column; gap:2px; height:auto; min-height:114px; }
 
 .strip:not(.is-bus) .strip-fx { padding-bottom:6px; }
 
@@ -1573,14 +1572,17 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 /* Auto gain row (instrument strips): button + target peak. Every strip carries
    the row (empty on master/buses) so all faders stay aligned. */
 .strip-auto-row { display:flex; align-items:center; justify-content:center; gap:3px; height:18px; margin-top:4px; }
-.auto-btn { font-size:var(--fs-2xs); font-weight:700; padding:3px 4px; border-radius:2px; cursor:pointer; background:var(--raised); border:0; color:var(--muted); line-height:1; }
-.auto-btn:hover:not(:disabled) { border-color:var(--accent); color:var(--text); }
-.auto-btn.active { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.auto-btn { font-size:var(--fs-2xs); font-weight:700; padding:3px 4px; border-radius:2px; cursor:pointer; background:transparent; border:0; color:var(--muted); line-height:1; }
+.auto-btn:hover:not(:disabled):not(.active) { background:rgba(255,255,255,.10); color:var(--white); }
+.auto-btn.active { background:var(--accent); color:var(--on-accent); }
 .auto-btn:disabled { opacity:.35; cursor:default; }
 .auto-target { position:relative; font-size:var(--fs-value); font-weight:var(--fw-value); color:var(--value); font-variant-numeric:tabular-nums; cursor:pointer; white-space:nowrap; }
 .fader:disabled { opacity:.5; }
-#mxAutoAllBtn.active { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
-#mxAutoAllBtn:disabled { opacity:.35; cursor:default; }
+/* Strips without sends (Master, Reverb, Delay) hold an invisible knob in the second row; the Master shows Auto All there. */
+.auto-all-cell { position:relative; flex:1; display:flex; justify-content:center; }
+.auto-all-ghost { visibility:hidden; }
+/* Same box as an effect slot. */
+.auto-all-cell .auto-btn { position:absolute; left:0; width:100%; height:19px; top:50%; transform:translateY(-50%); white-space:nowrap; }
 /* Mixer Options: the two select rows share one width and sit flush right. */
 
 /* Value row directly above the fader row: the fader value over the fader (28px), the
@@ -1668,7 +1670,8 @@ body.plugin-muted #statusText { display:none; }   /* the marquee takes its place
 
 .strip-btns { display:flex; gap:3px; }
 
-.strip-btns button { flex:1; font-size:var(--fs-2xs); font-weight:700; padding:4px 0; border-radius:2px; cursor:pointer; background:var(--raised); border:0; color:var(--muted); }
+.strip-btns button { flex:1; font-size:var(--fs-2xs); font-weight:700; padding:4px 0; border-radius:2px; cursor:pointer; background:transparent; border:0; color:var(--muted); }
+.strip-btns button:hover:not(.active) { background:rgba(255,255,255,.10); color:var(--white); }
 
 .strip-btns button.mute.active { background:var(--red); color:var(--white); }
 

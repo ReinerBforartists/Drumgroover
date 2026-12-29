@@ -912,6 +912,7 @@ registerToolbarMenu('editMenuBtn', 'editMenu', () => {
   document.getElementById('discardAllEditsBlockBtn').disabled = !blockLocked;
   const anyBlockLocked = blocksList.some(blockHasDiscardableEdits);
   document.getElementById('discardAllEditsGlobalBtn').disabled = !anyBlockLocked;
+  document.getElementById('closeAllFxBtn').disabled = !window.hasMixerFxPanels?.();
 });
 document.getElementById('editSelectAllBtn').addEventListener('click', () => { editMenu.style.display = 'none'; if (isTimelineTabActive()) tlSelectAll(); else selectAllNotes(); });
 document.getElementById('editSelectNoneBtn').addEventListener('click', () => { editMenu.style.display = 'none'; if (isTimelineTabActive()) tlSelectNone(); else selectNoneNotes(); });
@@ -2579,7 +2580,6 @@ function initTabs() {
   const generateSongMenuWrap = document.getElementById('generateSongMenuWrap');
   const deCacheMenuWrap = document.getElementById('deCacheMenuWrap');
   const deParamTabs = document.getElementById('deParamTabs');
-  const mxCloseFxWrap = document.getElementById('mxCloseFxWrap');
   const mxPresetMenuWrap = document.getElementById('mxPresetMenuWrap');
   const fileMenuWrap = document.getElementById('fileMenuWrap');
   const editMenuWrap = document.getElementById('editMenuWrap');
@@ -2612,18 +2612,18 @@ function initTabs() {
       }
       // Instrument sub-tabs live in the shared transport row; only show them on the Drum Engine tab.
       if (deParamTabs) deParamTabs.style.display = (target === 'drumEngine') ? '' : 'none';
-      if (mxCloseFxWrap) mxCloseFxWrap.style.display = (target === 'mixer') ? '' : 'none';
       const mxTimelineEl = document.getElementById('mxTimeline');
       const showSongTimeline = target === 'mixer' || target === 'drumEngine';
       if (mxTimelineEl) mxTimelineEl.style.display = showSongTimeline ? '' : 'none';
       if (blockPaletteWrap) blockPaletteWrap.classList.toggle('mx-timeline-on', showSongTimeline);
-      const mxAutoAllBtn = document.getElementById('mxAutoAllBtn');
-      if (mxAutoAllBtn) mxAutoAllBtn.style.display = (target === 'mixer') ? '' : 'none';
       if (showSongTimeline && window.renderMixerTimeline) window.renderMixerTimeline();
       if (mxPresetMenuWrap) mxPresetMenuWrap.style.display = (target === 'mixer') ? '' : 'none';
       if (fileMenuWrap) fileMenuWrap.style.display = (target === 'howto' || target === 'drumEngine') ? 'none' : '';
       document.querySelectorAll('.edit-menu-sel-only').forEach(el => {
         el.style.display = (target === 'noteEditor' || target === 'timeline') ? '' : 'none';
+      });
+      document.querySelectorAll('.edit-menu-mx-only').forEach(el => {
+        el.style.display = (target === 'mixer') ? '' : 'none';
       });
       document.querySelectorAll('.edit-menu-ne-only').forEach(el => {
         el.style.display = (target === 'noteEditor') ? '' : 'none';

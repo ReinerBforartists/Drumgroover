@@ -52,6 +52,8 @@
           <div class="add-block-menu-sep edit-menu-ne-only"></div>
           <button class="add-block-menu-item" id="undoBtn" disabled data-tooltip="Undo&#10;Nothing to undo."><span>↶ Undo</span><span class="menu-hotkey" data-hotkey="Ctrl+Z"></span></button>
           <button class="add-block-menu-item" id="redoBtn" disabled data-tooltip="Redo&#10;Nothing to redo."><span>↷ Redo</span><span class="menu-hotkey" data-hotkey="Ctrl+Shift+Z"></span></button>
+          <div class="add-block-menu-sep edit-menu-mx-only" style="display:none;"></div>
+          <button class="add-block-menu-item edit-menu-mx-only" id="closeAllFxBtn" style="display:none;" data-tooltip="Close All FX Panels&#10;Closes every open effect panel (Limiter, EQ, ...) at once.">✕ Close All FX Panels</button>
           <div class="add-block-menu-sep edit-menu-ne-only"></div>
           <button class="add-block-menu-item edit-menu-ne-only" id="snapToGridBtn" data-tooltip="Snap to Grid&#10;Snaps the selected note(s) back onto the current grid. A post-processing tool on your Note Editor selection — does nothing without a selection.">🧲 Snap to Grid</button>
           <div class="add-block-menu-sep edit-menu-ne-only"></div>
@@ -150,11 +152,6 @@
         <div id="mixerPresetMenu" class="add-block-menu" style="display:none;"></div>
       </div>
 
-      <!-- Closes the floating effect panels — only on Mixer tab -->
-      <div class="palette-add-buttons" id="mxCloseFxWrap" style="display:none;">
-        <button class="btn btn-refresh" id="closeAllFxBtn" data-tooltip="Close all effect panels&#10;Closes every open effect panel (Limiter, EQ, ...) at once.">Close FX Panels</button>
-      </div>
-
     </div>
 
     <div class="tab-bar" id="mainTabBar">
@@ -183,7 +180,6 @@
   <div id="blockPaletteWrap">
     <div class="transport-group">
       <button class="btn primary" id="playBtn" data-tooltip="Play&#10;Starts playback, a second click stops it."><span class="led" aria-hidden="true"></span>Play</button>
-      <button class="btn" id="mxAutoAllBtn" style="display:none;" data-tooltip="Auto Inst&#10;Measures all instrument channels at once and sets their faders to their target peaks. Channels without signal are skipped. Afterwards it offers to measure the Master too. Kit Gain is not changed. Starts playback if it is not running.">Auto Inst</button>
     </div>
     <!-- Read-only view of the song timeline, shown on the Mixer and Drum Engine tabs (see renderMixerTimeline in mixer-tab.js). -->
     <div id="mxTimeline" style="display:none;"></div>
