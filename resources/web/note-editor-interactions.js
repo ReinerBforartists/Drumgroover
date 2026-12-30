@@ -171,7 +171,7 @@ function attachRowPaintDrag(row, block, t, ctx, refs) {
 
   row.addEventListener('pointerdown', (e) => {
     if (e.button === 0) {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey && !e.metaKey) return;   // Cmd on macOS, where Ctrl+click is a right click
       const dia = e.target.classList.contains('ne-note') && !e.target.classList.contains('ne-note-locked') ? e.target : null;
       if (e.target !== row && !dia) return;
       e.stopPropagation();
@@ -382,7 +382,7 @@ function attachNoteDrag(dia, block, trackId, idx, numerator, g, pxPerBeat) {
   let lastPreviewSig=null;
   dia.addEventListener('click', (e) => e.stopPropagation());
   dia.addEventListener('pointerdown', (e) => {
-    if (e.button===2 || e.ctrlKey) return;   // Ctrl+drag belongs to the row's pencil (attachRowPaintDrag)
+    if (e.button===2 || e.ctrlKey || e.metaKey) return;   // Ctrl/Cmd+drag belongs to the row's pencil (attachRowPaintDrag)
     e.stopPropagation();
     dragging=true; moved=false; startX=e.clientX; startY=e.clientY; origBeat=block.data[trackId][idx].beat;
     targetTrackId = trackId;
