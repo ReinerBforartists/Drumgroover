@@ -916,7 +916,8 @@ nlohmann::json DrumGroover::BuildVoiceParamsJson() const
     dgg::Voice909 v909;
     if (!dgg::VoiceForInstrument909(d, v909) || m909Pools[i].Voices().empty()) continue;
     nlohmann::json& card = voiceParams[std::string(d.family) + ":" + std::to_string(d.paramIndex)];
-    for (auto& [key, value] : CustomParamsToJson909(m909Pools[i].Voices()[0]).items())
+    const nlohmann::json pots = CustomParamsToJson909(m909Pools[i].Voices()[0]);   // items() does not keep a temporary alive
+    for (auto& [key, value] : pots.items())
       if (dgg::CachedVoice909::IsPotName(key)) card[key] = value;
   }
   return voiceParams;
