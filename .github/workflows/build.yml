@@ -16,7 +16,7 @@ jobs:
 
     steps:
       - name: Check out the project
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The revision is the one pinned in CMakeLists.txt. It has to be there before the VST3 SDK can be put into it.
       - name: Fetch iPlug2
@@ -59,10 +59,11 @@ jobs:
 
       # Uploaded before the validation, so there is a file to try even if the validation fails.
       - name: Upload the artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: DrumGroover-macOS
           path: DrumGroover-macOS.zip
+          overwrite: true   # "Re-run jobs" uploads the same name again
 
       - name: Validate with pluginval
         run: |
@@ -71,7 +72,7 @@ jobs:
           ./pluginval.app/Contents/MacOS/pluginval --validate build/out/DrumGroover.vst3 --timeout-ms 600000
 
       # Runs even if pluginval failed: it answers a different question (does it make sound, does the UI load).
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           python-version: '3.12'
@@ -85,13 +86,14 @@ jobs:
 
       - name: Upload the test output
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: smoke-test
           path: smoke/
+          overwrite: true
 
       - name: Attach to the release
         if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: DrumGroover-macOS.zip

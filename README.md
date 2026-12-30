@@ -21,9 +21,9 @@ It is a randomizer. You can randomize every instrument.
 
 It is a drum VST. The 808 engine is a TR-808 clone based on the circuit of the [Yocto V2.0](https://github.com/e-licktronic/Yocto-V2.0) hardware clone, the 909 engine a TR-909 clone based on the circuit of the [Nava](https://github.com/e-licktronic/Nava-v1.0).
 
-And it plays nice with your DAW. Export the song or single parts as MIDI, or drag them straight into your project.
+And it plays nice with your DAW. Export the song or single parts as MIDI, or (on Windows) drag them straight into your project.
 
- ⚠️ **Beta (first beta release).** Feature complete; bugs are still possible. Windows 11, 64 bit, VST3 only for now. The macOS code paths exist but have never been built or run; see [Status](#-status).
+ ⚠️ **Beta (first beta release).** Feature complete; bugs are still possible. VST3 only: Windows 11, 64 bit, and macOS (untested in a DAW); see [Status](#-status).
 
 ## 📸 Preview
 
@@ -69,13 +69,13 @@ It started as a small HTML tool that randomized drum patterns for Superior Drumm
 
 ## 📋 Requirements
 
-- Windows 11, 64 bit, and a VST3 host. Windows 10 is not supported.
-- The Microsoft Edge WebView2 Runtime (included with Windows 11; if it is missing, the plugin says so and offers the download page). The user interface is a web page shown in a WebView2 control; it is compiled into the plugin DLL, so no files besides the `.vst3` are needed.
+- Windows 11, 64 bit, and a VST3 host. Windows 10 is not supported. Or macOS 10.15 or later (Intel or Apple Silicon); see [Status](#-status).
+- On Windows the Microsoft Edge WebView2 Runtime (included with Windows 11; if it is missing, the plugin says so and offers the download page). The user interface is a web page shown in a WebView2 control; it is compiled into the plugin DLL, so no files besides the `.vst3` are needed.
 - A CPU with AVX2 is not required. A build with `-DDGG_AVX2=ON` is faster at baking.
 
 ## 🚀 First start
 
-Hi-hat, ride and cymbal sounds are rendered once and cached in `%APPDATA%\DrumGroover\Cache`. The first start shows a short "Preparing the sound cache" dialog. On a recent desktop CPU this takes a few seconds. The cache size limit is set in the Drum Engine tab (Cache panel).
+Hi-hat, ride and cymbal sounds are rendered once and cached in `%APPDATA%\DrumGroover\Cache` (macOS: `~/Library/Application Support/DrumGroover/Cache`). The first start shows a short "Preparing the sound cache" dialog. On a recent desktop CPU this takes a few seconds. The cache size limit is set in the Drum Engine tab (Cache panel).
 
 ## 🔨 Building from source
 
@@ -141,7 +141,14 @@ The NGSpice simulation of the circuit that the 808 engine is based on is not par
 ## 🧪 Status
 
 - Windows 11 VST3: built and used. Beta, feature complete.
-- Windows only for now. macOS: the file dialogs and the WKWebView loading path are written but never built. No other plugin formats. Tested with the DAW the author uses; other DAWs should work but haven't been tried.
+- macOS VST3 (Intel and Apple Silicon, macOS 10.15 or later): built by GitHub Actions, where it passes pluginval, makes sound and loads its interface. **Nobody has used it in a DAW yet**, the author has no Mac. Dragging clips or blocks into the DAW is not available on macOS; use the MIDI export.
+- macOS installation: copy `DrumGroover.vst3` to `~/Library/Audio/Plug-Ins/VST3`. The plugin is not notarised by Apple, so remove the quarantine mark once:
+
+  ```bash
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/DrumGroover.vst3
+  ```
+
+- No other plugin formats. Tested with the DAW the author uses; other DAWs should work but haven't been tried.
 - Bug reports and test results from other DAWs are welcome.
 
 ## 🙏 Credits

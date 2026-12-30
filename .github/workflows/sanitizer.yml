@@ -1,0 +1,72 @@
+name: Address Sanitizer (macOS)
+
+# Started by hand (Actions tab, "Run workflow"). Builds the plugin with AddressSanitizer and runs it in pluginval and
+# in the smoke test: any access to freed or foreign memory in the code that runs stops with a report in the log.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  sanitizer:
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v7
+
+      - name: Fetch iPlug2
+        run: |
+          COMMIT=$(sed -n 's/^set(DGG_IPLUG2_COMMIT "\([0-9a-f]*\)")/\1/p' CMakeLists.txt)
+          test -n "$COMMIT"
+          git init -q iPlug2
+          cd iPlug2
+          git remote add origin https://github.com/iPlug2/iPlug2.git
+          git fetch -q --depth 1 origin "$COMMIT"
+          git checkout -q --force FETCH_HEAD
+          git submodule update -q --init --recursive
+
+      - name: Download the VST3 SDK
+        working-directory: iPlug2/Dependencies/IPlug
+        run: bash download-vst3-sdk.sh v3.8.0_build_66
+
+      # Only the runner's own architecture: nothing is distributed from this build.
+      - name: Configure
+        run: |
+          FLAGS="-fsanitize=address -fno-omit-frame-pointer -g"
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DIPLUG2_UNIVERSAL=OFF \
+            -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" \
+            -DCMAKE_OBJC_FLAGS="$FLAGS" -DCMAKE_OBJCXX_FLAGS="$FLAGS" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=address" -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address"
+
+      - name: Build
+        id: build
+        run: |
+          cmake --build build --config Release --parallel 3
+          codesign --force --deep -s - build/out/DrumGroover.vst3
+
+      # The hosts are not instrumented, so the sanitizer runtime has to be loaded into them first.
+      # pluginval is signed again without the hardened runtime, which would ignore that.
+      - name: pluginval with the sanitizer
+        timeout-minutes: 40
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          codesign --force -s - pluginval.app/Contents/MacOS/pluginval
+          export ASAN_OPTIONS=detect_container_overflow=0
+          DYLD_INSERT_LIBRARIES="$(clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib)" \
+            ./pluginval.app/Contents/MacOS/pluginval --validate-in-process --validate build/out/DrumGroover.vst3 --timeout-ms 1200000
+
+      - uses: actions/setup-python@v7
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          python-version: '3.12'
+
+      - name: Smoke test with the sanitizer
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          pip install -q pedalboard numpy
+          export ASAN_OPTIONS=detect_container_overflow=0
+          DYLD_INSERT_LIBRARIES="$(clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib)" \
+            python .github/smoke_test.py build/out/DrumGroover.vst3 smoke
