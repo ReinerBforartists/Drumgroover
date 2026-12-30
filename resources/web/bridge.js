@@ -60,7 +60,7 @@ const hostBridge = (() => {
     if (window.chrome && window.chrome.webview) {
       window.chrome.webview.postMessage(envelope);
     } else if (window.webkit && window.webkit.messageHandlers) {
-      const handler = window.webkit.messageHandlers.iplug || Object.values(window.webkit.messageHandlers)[0];
+      const handler = window.webkit.messageHandlers.callback;   // the name iPlug2 registers on WKWebView
       if (handler) handler.postMessage(envelope);
       else return false;
     } else {
@@ -119,6 +119,16 @@ const hostBridge = (() => {
       dispatch('nativeNoteOff', { note: data1 });
     }
   };
+
+  // macOS: iPlug2's key forwarding script (on document) cancels the default action of every key outside an input of type
+  // "text". Keys typed into other fields (number inputs, text areas) stop at the body, so they can be edited.
+  if (window.webkit && window.webkit.messageHandlers) {
+    const keepInField = e => {
+      const t = e.target;
+      if (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && ['number', 'search'].includes(t.type))) e.stopPropagation();
+    };
+    window.addEventListener('DOMContentLoaded', () => ['keydown', 'keyup'].forEach(type => document.body.addEventListener(type, keepInField)));
+  }
 
   return { isEmbedded: embedded, send, on };
 })();

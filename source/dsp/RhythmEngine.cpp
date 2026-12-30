@@ -6,6 +6,10 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#ifndef _MSC_VER
+#include <locale>
+#include <sstream>
+#endif
 
 // The formula iterations (mandel, julia, logi) must round exactly like the JavaScript version: no fused multiply-add.
 #ifdef _MSC_VER
@@ -252,7 +256,14 @@ struct FormulaParser {
       const std::string numText = src.substr(start, pos - start);
       if (numText == ".") { failed = true; return; }
       FOp o{FOpType::Num};
+#ifdef _MSC_VER
       std::from_chars(numText.data(), numText.data() + numText.size(), o.value);
+#else
+      // Apple's libc++ has no from_chars for double; the stream uses the "C" locale, not the host's.
+      std::istringstream in(numText);
+      in.imbue(std::locale::classic());
+      in >> o.value;
+#endif
       ops.push_back(o);
     } else if (isAlpha(c)) {
       const size_t start = pos;

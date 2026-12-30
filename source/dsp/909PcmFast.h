@@ -250,7 +250,7 @@ template <int Rows, int Cols> inline void MatVecAdd(const double* A, const doubl
   for (; i < Rows; ++i) y[i] += Dot(A + static_cast<size_t>(i) * Cols, x, Cols);   // a single last row
   _mm256_zeroupper();
 }
-#elif !defined(PCMFAST_DOT_SCALAR)
+#elif !defined(PCMFAST_DOT_SCALAR) && (defined(_M_X64) || defined(__SSE2__))
 #include <emmintrin.h>
 inline double Dot(const double* a, const double* b, int n)   // SSE2 dot product (baseline x64, no mixing with VEX code), four 2-wide accumulators over 8 elements per pass
 {
@@ -262,6 +262,16 @@ inline double Dot(const double* a, const double* b, int n)   // SSE2 dot product
   }
   for (; k + 2 <= n; k += 2) s0 = _mm_add_pd(s0, _mm_mul_pd(_mm_loadu_pd(a + k), _mm_loadu_pd(b + k)));
   s0 = _mm_add_pd(_mm_add_pd(s0, s1), _mm_add_pd(s2, s3)); double r = _mm_cvtsd_f64(_mm_add_sd(s0, _mm_unpackhi_pd(s0, s0)));
+  for (; k < n; ++k) r += a[k] * b[k];
+  return r;
+}
+#elif !defined(PCMFAST_DOT_SCALAR)
+inline double Dot(const double* a, const double* b, int n)   // other CPUs (Apple Silicon): the order of the SSE2 loop, so the sums round the same; the compiler vectorises it
+{
+  double s[8] = {}; int k = 0;
+  for (; k + 8 <= n; k += 8) for (int i = 0; i < 8; ++i) s[i] += a[k + i] * b[k + i];
+  for (; k + 2 <= n; k += 2) { s[0] += a[k] * b[k]; s[1] += a[k + 1] * b[k + 1]; }
+  double r = ((s[0] + s[2]) + (s[4] + s[6])) + ((s[1] + s[3]) + (s[5] + s[7]));
   for (; k < n; ++k) r += a[k] * b[k];
   return r;
 }

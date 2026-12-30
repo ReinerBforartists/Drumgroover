@@ -52,6 +52,18 @@ void DggSetWebViewDevTools(iplug::IWebView* owner, bool enable);
 #include "PlatformFileDialog.h"
 #endif
 
+// Local calendar time of t (localtime_s and localtime_r take their arguments in opposite order).
+static std::tm DggLocalTime(std::time_t t)
+{
+  std::tm tm{};
+#ifdef _WIN32
+  localtime_s(&tm, &t);
+#else
+  localtime_r(&t, &tm);
+#endif
+  return tm;
+}
+
 namespace {
 // Debug log to <temp>/DrumGroover_debug.log, compiled in only with -DDGG_DEBUG_LOG=1 (off in release builds, where DGG_Log() and its
 // arguments vanish). Only messages starting with one of the prefixes below are written.
@@ -74,10 +86,9 @@ void DggLogWrite(const std::string& msg)
     auto now = std::chrono::system_clock::now();
     std::time_t t = std::chrono::system_clock::to_time_t(now);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
-    std::tm tmBuf;
-    localtime_s(&tmBuf, &t);
+    const std::tm tmBuf = DggLocalTime(t);
     char timeBuf[16];
-    sprintf_s(timeBuf, "%02d:%02d:%02d.%03lld", tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec, (long long)ms);
+    std::snprintf(timeBuf, sizeof(timeBuf), "%02d:%02d:%02d.%03lld", tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec, (long long)ms);
 
     f << "[" << timeBuf << "] " << msg << "\n";
   }
@@ -95,10 +106,9 @@ std::string TimestampSlug()
 {
   auto now = std::chrono::system_clock::now();
   std::time_t t = std::chrono::system_clock::to_time_t(now);
-  std::tm tmBuf;
-  localtime_s(&tmBuf, &t);
+  const std::tm tmBuf = DggLocalTime(t);
   char buf[32];
-  sprintf_s(buf, "%04d-%02d-%02d_%02d%02d%02d",
+  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d_%02d%02d%02d",
     tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday,
     tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec);
   return buf;
@@ -417,9 +427,8 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
   // Set initial JS message buffer size; will grow as needed.
   SetMaxJSStringLength(mMaxJSBufferSize);
 
-  // DevTools (right-click > Inspect) start on while debugging; the Options menu switches them off (HandleSetDevTools).
-  // Set this back to false for a release build.
-  SetEnableDevTools(true);
+  // DevTools (right-click > Inspect) start off; Preferences switches them on (HandleSetDevTools).
+  SetEnableDevTools(false);
 
 #ifdef OS_WIN
   // The web UI lives inside the DLL. Setting DGG_WEB_ROOT to a folder with index.html loads it from there

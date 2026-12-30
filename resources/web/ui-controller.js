@@ -3141,13 +3141,12 @@ tooltipsToggle.addEventListener('change', (e) => {
   dggSetPref(TOOLTIPS_ENABLED_KEY, e.target.checked ? '1' : '0');
 });
 
-// Developer tools (right-click > Inspect). On by default while debugging (set back to off for a release): only an explicit
-// "off" is remembered. The flag lives in plain localStorage, not in the per-instance dgg* storage, so it survives restarts of
+// Developer tools (right-click > Inspect). Off by default. The flag lives in plain localStorage, not in the per-instance dgg* storage, so it survives restarts of
 // the host and applies to every instance.
-const DEVTOOLS_ENABLED_KEY = 'dggDevToolsEnabled.v2';   // the storage key of the flag
+const DEVTOOLS_ENABLED_KEY = 'dggDevToolsEnabled.v3';   // the storage key of the flag
 const devToolsToggle = document.getElementById('devToolsToggle');
 function devToolsEnabled() {
-  try { return localStorage.getItem(DEVTOOLS_ENABLED_KEY) !== '0'; } catch (e) { return true; }
+  try { return localStorage.getItem(DEVTOOLS_ENABLED_KEY) === '1'; } catch (e) { return false; }
 }
 function applyDevTools(enabled) {
   try { localStorage.setItem(DEVTOOLS_ENABLED_KEY, enabled ? '1' : '0'); } catch (e) {}

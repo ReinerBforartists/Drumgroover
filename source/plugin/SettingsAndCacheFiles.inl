@@ -23,6 +23,22 @@ constexpr int kMaxCacheLimitGiB = 1000;
 constexpr double kBakeWarmupStepSec = 0.2173;
 constexpr double kBakeSaltMaxSec = 5.0;
 
+// Folder for per-user application data: %APPDATA% on Windows, ~/Library/Application Support on macOS, else the temp folder. Never throws.
+std::filesystem::path AppDataBaseDir()
+{
+#ifdef __APPLE__
+  const char* home = std::getenv("HOME");
+  if (home && *home) return std::filesystem::path(home) / "Library" / "Application Support";
+#else
+  const char* appData = std::getenv("APPDATA");
+  if (appData && *appData) return std::filesystem::path(appData);
+#endif
+  std::error_code ec;
+  std::filesystem::path base = std::filesystem::temp_directory_path(ec);
+  if (ec) base = std::filesystem::path(".");
+  return base;
+}
+
 // GetCacheDir() is reachable from the audio thread during offline rendering
 // (ProcessBlock -> WaitForCacheBeforeOfflineRender -> Enqueue*VariantBake ->
 // ... -> VariantFilePath() -> GetCacheDir()), which has no try/catch anywhere
@@ -32,16 +48,7 @@ constexpr double kBakeSaltMaxSec = 5.0;
 // relative-path fallback: no exception can propagate out of ProcessBlock.
 std::filesystem::path GetCacheDir()
 {
-  std::filesystem::path base;
-  const char* appData = std::getenv("APPDATA");
-  if (appData && *appData) base = std::filesystem::path(appData);
-  else
-  {
-    std::error_code ec;
-    base = std::filesystem::temp_directory_path(ec);
-    if (ec) base = std::filesystem::path(".");
-  }
-  std::filesystem::path dir = base / "DrumGroover" / "Cache";
+  std::filesystem::path dir = AppDataBaseDir() / "DrumGroover" / "Cache";
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   return dir;
@@ -67,10 +74,9 @@ void DggAppLog(const std::string& msg)
     const auto now = std::chrono::system_clock::now();
     const std::time_t t = std::chrono::system_clock::to_time_t(now);
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000;
-    std::tm tmBuf;
-    localtime_s(&tmBuf, &t);
+    const std::tm tmBuf = DggLocalTime(t);
     char timeBuf[40];
-    sprintf_s(timeBuf, "%04d-%02d-%02d %02d:%02d:%02d.%03lld", tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday, tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec, (long long)ms);
+    std::snprintf(timeBuf, sizeof(timeBuf), "%04d-%02d-%02d %02d:%02d:%02d.%03lld", tmBuf.tm_year + 1900, tmBuf.tm_mon + 1, tmBuf.tm_mday, tmBuf.tm_hour, tmBuf.tm_min, tmBuf.tm_sec, (long long)ms);
     f << "[" << timeBuf << "] " << msg << "\n";
   }
   catch (...) { /* logging must never crash the plugin */ }
@@ -82,16 +88,7 @@ void CountFactoryDefaultFiles(double sr, int target, int& ready, int& total);   
 
 std::filesystem::path GetSettingsPath()
 {
-  std::filesystem::path base;
-  const char* appData = std::getenv("APPDATA");
-  if (appData && *appData) base = std::filesystem::path(appData);
-  else
-  {
-    std::error_code ec;
-    base = std::filesystem::temp_directory_path(ec);
-    if (ec) base = std::filesystem::path(".");
-  }
-  std::filesystem::path dir = base / "DrumGroover";
+  std::filesystem::path dir = AppDataBaseDir() / "DrumGroover";
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
   return dir / "settings.json";

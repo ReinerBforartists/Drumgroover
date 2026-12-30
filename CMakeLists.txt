@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Reiner Prokein
 cmake_minimum_required(VERSION 3.16)
 
-project(DrumGroover VERSION 0.8.1 LANGUAGES C CXX)
+project(DrumGroover VERSION 0.9.0 LANGUAGES C CXX)
 
 set(IPLUG2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/iPlug2")
 
@@ -38,6 +38,13 @@ endif()
 if(NOT EXISTS "${IPLUG2_DIR}/iPlug2.cmake")
   message(FATAL_ERROR "iPlug2.cmake not found in ${IPLUG2_DIR}")
 endif()
+# macOS: one binary for Intel and Apple Silicon; std::filesystem needs 10.15. No fused multiply-add, so the DSP rounds as in the Windows build.
+if(APPLE)
+  set(IPLUG2_UNIVERSAL ON CACHE BOOL "Build universal binaries (arm64 + x86_64)")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS version")
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-ffp-contract=off>)
+endif()
+
 include("${IPLUG2_DIR}/iPlug2.cmake")
 
 find_package(iPlug2 REQUIRED)
@@ -162,6 +169,8 @@ iplug_add_plugin(${PROJECT_NAME}
 )
 
 if(APPLE)
+  # used by resources/DrumGroover-VST3-Info.plist
+  set_target_properties(${PROJECT_NAME}-vst3 PROPERTIES MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}" MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
   find_package(ZLIB REQUIRED)
   target_link_libraries(${PROJECT_NAME}-vst3 PRIVATE ZLIB::ZLIB)
   add_custom_command(TARGET ${PROJECT_NAME}-vst3 POST_BUILD

@@ -1,0 +1,97 @@
+name: Build VST3 for macOS
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [created]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the zip to a release
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+
+      # The revision is the one pinned in CMakeLists.txt. It has to be there before the VST3 SDK can be put into it.
+      - name: Fetch iPlug2
+        run: |
+          COMMIT=$(sed -n 's/^set(DGG_IPLUG2_COMMIT "\([0-9a-f]*\)")/\1/p' CMakeLists.txt)
+          test -n "$COMMIT"
+          git init -q iPlug2
+          cd iPlug2
+          git remote add origin https://github.com/iPlug2/iPlug2.git
+          git fetch -q --depth 1 origin "$COMMIT"
+          git checkout -q --force FETCH_HEAD
+          git submodule update -q --init --recursive
+
+      - name: Download the VST3 SDK
+        working-directory: iPlug2/Dependencies/IPlug
+        run: bash download-vst3-sdk.sh v3.8.0_build_66
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        id: build
+        run: cmake --build build --config Release --parallel 3
+
+      - name: Check the bundle
+        run: |
+          B=build/out/DrumGroover.vst3/Contents
+          lipo -info "$B/MacOS/DrumGroover"
+          lipo "$B/MacOS/DrumGroover" -verify_arch arm64 x86_64
+          plutil -lint "$B/Info.plist"
+          test -f "$B/Resources/web/index.html"
+          test -f "$B/Resources/ref909/bd.kra"
+
+      # Ad hoc signature: Apple Silicon loads no unsigned code. It is not notarised.
+      - name: Sign and zip
+        run: |
+          codesign --force --deep -s - build/out/DrumGroover.vst3
+          codesign --verify --deep --strict build/out/DrumGroover.vst3
+          ditto -c -k --keepParent build/out/DrumGroover.vst3 DrumGroover-macOS.zip
+
+      # Uploaded before the validation, so there is a file to try even if the validation fails.
+      - name: Upload the artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DrumGroover-macOS
+          path: DrumGroover-macOS.zip
+
+      - name: Validate with pluginval
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          ./pluginval.app/Contents/MacOS/pluginval --validate build/out/DrumGroover.vst3 --timeout-ms 600000
+
+      # Runs even if pluginval failed: it answers a different question (does it make sound, does the UI load).
+      - uses: actions/setup-python@v5
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          python-version: '3.12'
+
+      - name: Smoke test (sound and UI)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          pip install -q pedalboard numpy
+          python .github/smoke_test.py build/out/DrumGroover.vst3 smoke
+
+      - name: Upload the test output
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-test
+          path: smoke/
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: DrumGroover-macOS.zip
