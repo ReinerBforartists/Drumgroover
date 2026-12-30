@@ -271,7 +271,7 @@ DrumGroover::DrumGroover(const InstanceInfo& info)
     std::uniform_int_distribution<uint64_t> dis;
     uint64_t v1 = dis(gen);
     uint64_t v2 = dis(gen);
-    char buf[32];
+    char buf[33];
     std::snprintf(buf, sizeof(buf), "%016llx%016llx", static_cast<unsigned long long>(v1), static_cast<unsigned long long>(v2));
     mInstanceId = buf;
   }

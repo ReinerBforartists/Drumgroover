@@ -5,9 +5,10 @@
 // CMakeLists.txt's `if(APPLE)` source guard); OS_MAC is also checked here
 // so this file is inert (compiles to nothing) if it ever gets included in
 // a non-Mac build by mistake.
+#include "PlatformFileDialog.h"   // first: it defines OS_MAC
+
 #ifdef OS_MAC
 
-#include "PlatformFileDialog.h"
 #import <Cocoa/Cocoa.h>
 
 // allowedFileTypes (extension-string based) is deprecated in favor of

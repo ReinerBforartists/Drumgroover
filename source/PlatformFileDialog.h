@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Reiner Prokein
 #pragma once
 #include <string>
+#include "IPlugPlatform.h"   // defines OS_MAC
 
 // Native macOS Save/Open panels (NSSavePanel/NSOpenPanel).
 // nsView: WebViewEditorDelegate::mView (void*) — currently unused, kept for parity with Win32.
