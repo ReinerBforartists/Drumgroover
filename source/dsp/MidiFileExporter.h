@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "ArticulationAndCCMapper.h"
+#include "ArticulationMapper.h"
 #include "Types.h"
 
 namespace dgg {
@@ -36,7 +36,7 @@ public:
 
 private:
   int                     tpq_ = 480;
-  ArticulationAndCCMapper mapper_;
+  ArticulationMapper mapper_;
 
   static std::vector<uint8_t> vlq(int n);
   static std::vector<uint8_t> writeMetaEvent(uint8_t type, const std::vector<uint8_t>& data);

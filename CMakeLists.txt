@@ -147,7 +147,7 @@ iplug_add_plugin(${PROJECT_NAME}
     ${DGG_PLATFORM_SOURCES}
     source/dsp/RhythmEngine.cpp
     source/dsp/Types.cpp
-    source/dsp/ArticulationAndCCMapper.cpp
+    source/dsp/ArticulationMapper.cpp
     source/dsp/MidiFileExporter.cpp
     source/dsp/MidiExportService.cpp
     source/dsp/GrooveGenerator.cpp

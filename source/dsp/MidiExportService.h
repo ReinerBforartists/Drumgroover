@@ -20,6 +20,9 @@ class MidiExportService {
 public:
   explicit MidiExportService(std::vector<Track> tracks);
 
+  // Replaces the track roster (kit tracks plus the assigned custom tracks).
+  void SetTracks(std::vector<Track> tracks) { tracks_ = std::move(tracks); }
+
   // Exports the given full pattern to a multi‑track MIDI file.
   bool exportSong(const FullPattern& fullPattern, const ExportParams& params,
                    const Grid& grid, const std::string& path);

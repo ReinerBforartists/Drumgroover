@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Reiner Prokein
-class ArticulationAndCCMapper {
+class ArticulationMapper {
   constructor() {
     // Articulation velocity bands tailored for SD3 & Battery 4 sample triggering
     this.articulationProfiles = {
@@ -19,24 +19,6 @@ class ArticulationAndCCMapper {
       crash2: { soft: [1, 50], normal: [51, 90], hard: [91, 115], accent: [116, 127] },
       custom: { soft: [1, 45], normal: [46, 80], hard: [81, 105], accent: [106, 127] }
     };
-
-    // Default CC values per role optimized for SD3 / Battery 4 dynamics & panning
-    this.ccDefaults = {
-      kick:   { cc1: 80, cc10: 64, cc11: 100 },
-      snare:  { cc1: 80, cc10: 64, cc11: 95 },
-      rim:    { cc1: 75, cc10: 60, cc11: 90 },
-      chh:    { cc1: 85, cc10: 40, cc11: 100 },
-      ohh:    { cc1: 85, cc10: 80, cc11: 100 },
-      hhPedal:{ cc1: 70, cc10: 64, cc11: 85 },
-      ride:   { cc1: 80, cc10: 70, cc11: 95 },
-      rideBell:{ cc1: 75, cc10: 65, cc11: 90 },
-      tomLow: { cc1: 80, cc10: 30, cc11: 95 },
-      tomMid: { cc1: 80, cc10: 50, cc11: 95 },
-      tomHi:  { cc1: 80, cc10: 70, cc11: 95 },
-      crash1: { cc1: 85, cc10: 75, cc11: 100 },
-      crash2: { cc1: 85, cc10: 80, cc11: 100 },
-      custom: { cc1: 80, cc10: 64, cc11: 90 }
-    };
   }
 
   mapArticulation(role, velocity) {
@@ -47,37 +29,20 @@ class ArticulationAndCCMapper {
     return { type: 'accent', index: 3 };
   }
 
-  // Generate CC automation events for a role over totalTicks. Step resolution
-  // is fixed to one quarter-note (tpq) regardless of denominator — only
-  // totalTicks is denominator-aware, via the caller's ticksPerPulse math.
-  generateCCAutomation(role, totalTicks, tpq) {
-    const cc = this.ccDefaults[role] || this.ccDefaults.custom;
-    const events = [];
-    const step = tpq;
-    for (let tick = 0; tick <= totalTicks; tick += step) {
-      events.push({ tick, data: [0xb9, 1, cc.cc1] });
-      events.push({ tick, data: [0xb9, 10, cc.cc10] });
-      events.push({ tick, data: [0xb9, 11, cc.cc11] });
-    }
-    return events;
-  }
-
-  // Enrich fullPattern with articulation metadata and CC tracks for export
+  // Enrich fullPattern with articulation metadata for export
   enrichExportPayload(fullPattern, grid, params) {
-    const { events, totalBeats } = fullPattern;
+    const { events } = fullPattern;
     const tpq = 480;
     // beatAbs is a PULSE index (numerator per bar), not a quarter note:
     // ticksPerPulse = tpq * (4 / denominator).
     const denominator = (grid && grid.denominator) || 4;
     const ticksPerPulse = tpq * (4 / denominator);
-    const totalTicks = totalBeats * ticksPerPulse;
     const enriched = {
       meta: [],
-      tracks: {},
-      cc: {}
+      tracks: {}
     };
 
-    trackList.forEach(t => { enriched.tracks[t.id] = []; enriched.cc[t.id] = []; });
+    trackList.forEach(t => { enriched.tracks[t.id] = []; });
 
     events.forEach(ev => {
       const track = trackList.find(t => t.id === ev.trackId);
@@ -92,10 +57,6 @@ class ArticulationAndCCMapper {
       });
     });
 
-    trackList.forEach(t => {
-      enriched.cc[t.id] = this.generateCCAutomation(t.role, totalTicks, tpq);
-    });
-
     return enriched;
   }
 }
@@ -104,14 +65,14 @@ class ArticulationAndCCMapper {
 // MIDI FILE EXPORTER (Type 1, Multi-Track, SD3/B4 Compatible + Markers)
 // =========================================
 // Embedded in the plugin, byte generation is done by the C++ port
-// (dsp/MidiFileExporter.cpp, dsp/ArticulationAndCCMapper.cpp): exportSong /
+// (dsp/MidiFileExporter.cpp, dsp/ArticulationMapper.cpp): exportSong /
 // exportBlock / exportAllBlocks ship the pattern data to C++ over hostBridge,
 // and C++ encodes the file and shows the native Save dialog. Standalone in a
 // browser, this class does the byte generation itself.
 class MidiFileExporter {
   constructor() {
     this.tpq = 480;
-    this.mapper = new ArticulationAndCCMapper();
+    this.mapper = new ArticulationMapper();
   }
 
   vlq(n) {
@@ -221,15 +182,7 @@ class MidiFileExporter {
       trackChunks.push(this.writeTrackChunk(trackData));
     }
 
-    // 3. CC Tracks
-    for (const track of trackList) {
-      const ccEvts = enriched.cc[track.id] || [];
-      if (ccEvts.length === 0) continue;
-      const trackData = ccEvts;
-      trackChunks.push(this.writeTrackChunk(trackData));
-    }
-
-    // 4. Header
+    // 3. Header
     const header = new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, trackChunks.length, (tpq >> 8) & 0xff, tpq & 0xff]);
     const totalSize = header.length + trackChunks.reduce((n, c) => n + c.length, 0);
     const out = new Uint8Array(totalSize);
@@ -253,6 +206,7 @@ class MidiFileExporter {
   // Whole-song export. Embedded: ships {fullPattern, params, grid} to C++,
   // shaped to match the dgg::FullPattern / dgg::ExportParams / dgg::Grid types.
   exportSong(fullPattern, params, grid) {
+    fullPattern = neMidiPattern(fullPattern);
     if (hostBridge.isEmbedded) {
       hostBridge.send('exportSong', { fullPattern, params, grid });
       return;
@@ -265,13 +219,14 @@ class MidiFileExporter {
   // Single-block export. Embedded: ships the Block to C++ — id/name/length/
   // numerator/data match dgg::Block field-for-field.
   exportBlock(block, params, grid, stamp) {
+    block = neMidiBlock(block);
     if (hostBridge.isEmbedded) {
       hostBridge.send('exportBlock', { block, params, grid, stamp: stamp || timestampSlug() });
       return `dgg-block-${this.slugify(block.name)}-${stamp || timestampSlug()}.mid`;
     }
     const events = [];
     trackList.forEach(t => {
-      (block.data[t.id] || []).forEach(note => events.push({ trackId: t.id, beatAbs: note.beat, vel: note.acc && neAccentable(t.id) && deEngineMode === '909' ? Math.min(127, note.vel + NE_ACCENT_MIDI_STEP) : note.vel }));
+      (block.data[t.id] || []).forEach(note => events.push({ trackId: t.id, beatAbs: note.beat, vel: note.vel }));
     });
     events.sort((a, b) => a.beatAbs - b.beatAbs);
     const totalBeats = (block.length || 1) * block.numerator;
@@ -294,7 +249,7 @@ class MidiFileExporter {
     }
     const stamp = timestampSlug();
     if (hostBridge.isEmbedded) {
-      hostBridge.send('exportBlocks', { blocks, params, grid });   // one save dialog for the whole batch
+      hostBridge.send('exportBlocks', { blocks: blocks.map(neMidiBlock), params, grid });   // one save dialog for the whole batch
       return;
     }
     blocks.forEach((block, i) => {

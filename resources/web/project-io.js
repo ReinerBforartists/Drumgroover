@@ -191,7 +191,10 @@ async function newProject() {
   const label = document.getElementById('tlSongTypeLabel');
   if (label) label.textContent = '';
 
-  // trackList is static; left untouched.
+  // The kit tracks stay; custom tracks belong to the discarded project.
+  trackList = trackList.filter(t => !t.customInstrument);
+  activeCustomTrackId = null;
+  focusedTrackId = null;
   await generateSequence(true);
   updateGroupLockUI();
   refreshUndoRedoButtons();

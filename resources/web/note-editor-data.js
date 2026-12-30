@@ -491,6 +491,17 @@ function neAccentable(trackId) {
 }
 function neShowsStrong(trackId, note) { return !!note.acc && neAccentable(trackId); }
 
+// MIDI files carry the 909 instrument accent as a velocity step.
+function neMidiVel(trackId, note) { return note.acc && neAccentable(trackId) && deEngineMode === '909' ? Math.min(127, note.vel + NE_ACCENT_MIDI_STEP) : note.vel; }
+function neMidiBlock(block) {
+  const data = {};
+  for (const id in block.data) data[id] = id === 'accent' ? block.data[id] : block.data[id].map(n => ({ ...n, vel: neMidiVel(id, n) }));
+  return { ...block, data };
+}
+function neMidiPattern(pattern) {
+  return { ...pattern, events: pattern.events.map(e => e.st ? { ...e, vel: neMidiVel(e.trackId, { acc: true, vel: e.vel }) } : e) };
+}
+
 // Accents the selected notes, or removes the accent if all of them have it already (909 engine only).
 function neToggleNoteAccent() {
   if (deEngineMode !== '909') return;

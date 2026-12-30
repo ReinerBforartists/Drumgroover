@@ -62,8 +62,12 @@ void DrumGroover::TriggerGmNoteVoices(int note, double velocity01, bool accent)
       : mArticulationGain[note].load(std::memory_order_relaxed);
   const double g_vel = std::min(1.0, velocity01 * gain);   // LoFi voices only: their volume still scales the velocity
 
+  int customK = -1;   // a note of a track with a custom instrument plays that instrument (checked before the kit notes)
+  for (int k = 0; k < dgg::kNumCustomInstruments && customK < 0; k++)
+    if (note >= 0 && note == mCustomNote[k].load(std::memory_order_relaxed)) customK = k;
+
   const int familyIdx = NoteToFamilyIndex(note);
-  if (familyIdx >= 0 &&
+  if (customK < 0 && familyIdx >= 0 &&
       engineMode == static_cast<int>(EngineMode::LoFi))
   {
     // Per-voice mixer routing: the LoFi pools are family-granular, so each
@@ -75,9 +79,6 @@ void DrumGroover::TriggerGmNoteVoices(int note, double velocity01, bool accent)
     return;
   }
 
-  int customK = -1;   // a note of a track with a custom instrument plays that instrument (checked before the kit notes)
-  for (int k = 0; k < dgg::kNumCustomInstruments && customK < 0; k++)
-    if (note >= 0 && note == mCustomNote[k].load(std::memory_order_relaxed)) customK = k;
   if (customK >= 0) TriggerCustom(customK, std::min(1.0, velocity01), gain, accent);
   else if (const dgg::InstrumentDef* inst = dgg::FindInstrumentByNote(note))
   {

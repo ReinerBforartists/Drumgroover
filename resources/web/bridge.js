@@ -199,6 +199,10 @@ function dggSetItem(key, value) {
   if (k) localStorage.setItem(k, value);
 }
 
+// Settings of the Preferences window: machine-wide, so that they survive a reload of the plugin (the instance id does not).
+function dggGetPref(key) { try { return localStorage.getItem('dgg:pref:' + key); } catch (e) { return null; } }
+function dggSetPref(key, value) { try { localStorage.setItem('dgg:pref:' + key, value); } catch (e) {} }
+
 // Suppress WebView2/Chromium page zoom (Ctrl+wheel, pinch): the app has its
 // own dedicated zoom control where it's wanted (Timeline), and there's no
 // scrollbar fallback if the whole page zooms instead. preventDefault() on

@@ -141,6 +141,7 @@ private:
   bool RunNativeFileExportDrag(const std::string& path, const char* logPrefix);
 #endif
   void HandlePreviewVelocity(const nlohmann::json& payload);
+  void UpdateExportTracks();
   void HandleSaveProject(const nlohmann::json& payload);
 
   // Saves the How-To as a standalone HTML file chosen in a save dialog; payload: { html, suggestedFilename }.

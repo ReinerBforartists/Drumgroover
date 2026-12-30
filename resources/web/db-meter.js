@@ -93,12 +93,12 @@ const DB_METER_FALLOFF_DB_PER_SEC = 150;
 // Meters > Peak Hold) and shared by every
 // meter instance. A louder reading replaces the peak and restarts the hold.
 const DB_METER_PEAK_HOLD_KEY = 'dggMeterPeakHoldSec';
-let dbMeterPeakHoldSec = parseFloat(dggGetItem(DB_METER_PEAK_HOLD_KEY));
+let dbMeterPeakHoldSec = parseFloat(dggGetPref(DB_METER_PEAK_HOLD_KEY));
 if (!(dbMeterPeakHoldSec > 0)) dbMeterPeakHoldSec = 2;
 
 function setDbMeterPeakHold(sec) {
   dbMeterPeakHoldSec = sec;
-  dggSetItem(DB_METER_PEAK_HOLD_KEY, String(sec));
+  dggSetPref(DB_METER_PEAK_HOLD_KEY, String(sec));
 }
 
 // One shared requestAnimationFrame loop drives every live meter instance

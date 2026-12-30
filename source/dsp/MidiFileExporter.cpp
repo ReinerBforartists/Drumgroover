@@ -155,13 +155,6 @@ std::vector<uint8_t> MidiFileExporter::buildMidiBytes(const FullPattern& fullPat
     trackChunks.push_back(writeTrackChunk(trackData));
   }
 
-  // CC automation tracks
-  for (const auto& track : tracks) {
-    auto it = enriched.cc.find(track.id);
-    if (it == enriched.cc.end() || it->second.empty()) continue;
-    trackChunks.push_back(writeTrackChunk(it->second));
-  }
-
   // Header. Track count fits in one byte (assumes <256 tracks).
   std::vector<uint8_t> header = {
     0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1,

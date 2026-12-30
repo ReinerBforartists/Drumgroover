@@ -32,7 +32,7 @@
           <button class="add-block-menu-item" id="exportBlocksBtn" data-tooltip="Export All Blocks&#10;Exports every block (not just the open one) as its own .mid file — useful before you've built a full song sequence, or to edit parts elsewhere. The name you choose is used as a prefix for each file.">⇩ Export All Blocks</button>
           <div class="add-block-menu-sep"></div>
           <button class="add-block-menu-item" id="newProjectBtn" data-tooltip="New&#10;Starts a new, empty project. Discards the current one (with confirmation if there are unsaved changes).">🆕 New</button>
-          <button class="add-block-menu-item" id="saveProjectBtn" data-tooltip="Save&#10;Saves the whole project — blocks, song sequence, settings — as a .json file.">💾 Save</button>
+          <button class="add-block-menu-item" id="saveProjectBtn" data-tooltip="Save&#10;Saves blocks, song sequence and tracks as a .json file. Sound settings and mixer are stored by the DAW.">💾 Save</button>
           <button class="add-block-menu-item" id="loadProjectBtn" data-tooltip="Load&#10;Loads a previously saved .json project file.">📂 Load</button>
         </div>
         <input type="file" id="loadProjectInput" accept="application/json,.json" style="display:none;">
@@ -126,7 +126,7 @@
             </div>
           </div>
           <div class="add-block-menu-sep"></div>
-          <label class="gm-toggle" data-tooltip="Cache Size Limit&#10;Maximum disk space for baked sound variants (machine-wide, all projects). When it is exceeded, the least recently used sets are deleted; the factory defaults are never deleted.&#10;Lowering the limit deletes sets immediately if the cache is larger.">
+          <label class="gm-toggle" data-tooltip="Cache Size Limit&#10;Maximum disk space for baked sound variants (machine-wide, all projects). When it is exceeded, the oldest sets are deleted; the factory defaults are never deleted.&#10;Lowering the limit deletes sets immediately if the cache is larger.">
             Size limit
             <select id="deCacheLimitSelect">
               <option value="2">2 GB</option>
@@ -137,7 +137,7 @@
             </select>
           </label>
           <div id="deCacheUsageLabel" class="de-cache-usage"></div>
-          <label class="gm-toggle de-cache-check" data-tooltip="Rebake at value change&#10;Bakes a completely new set of variants each time a knob is released and replaces the cached one, even if that setting was baked before.">
+          <label class="gm-toggle de-cache-check" data-tooltip="Rebake at value change&#10;808 Hi-Hat, Ride and Cymbal: bakes a completely new set of variants each time a knob is released and replaces the cached one, even if that setting was baked before.">
             <input type="checkbox" id="deRebakeOnChangeCheck"> Rebake at value change
           </label>
           <div class="add-block-menu-sep"></div>

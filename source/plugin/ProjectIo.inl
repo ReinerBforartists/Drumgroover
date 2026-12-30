@@ -4,8 +4,22 @@
 // MIDI export, native drag, project save / load and the cached project state.
 // Part of DrumGroover.cpp: included there once, at this place in the translation unit; not compiled on its own.
 
+// The exported files carry the kit tracks and the custom tracks that have a note.
+void DrumGroover::UpdateExportTracks()
+{
+  std::vector<dgg::Track> tracks = mTracks;
+  std::lock_guard<std::mutex> lock(mCustomMutex);
+  for (int k = 0; k < dgg::kNumCustomInstruments; k++)
+  {
+    const int note = mCustomNote[k].load(std::memory_order_relaxed);
+    if (note >= 0 && !mCustomTrackId[k].empty()) tracks.push_back({mCustomTrackId[k], mCustomTrackId[k], note, dgg::CustomInstrument(k).name});
+  }
+  mMidiExport.SetTracks(std::move(tracks));
+}
+
 void DrumGroover::HandleExportSong(const nlohmann::json& payload)
 {
+  UpdateExportTracks();
   dgg::FullPattern fullPattern = FullPatternFromJson(payload.at("fullPattern"));
   dgg::ExportParams params     = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid                = GridFromJson(payload.at("grid"));
@@ -30,6 +44,7 @@ void DrumGroover::HandleExportSong(const nlohmann::json& payload)
 
 void DrumGroover::HandleExportBlock(const nlohmann::json& payload)
 {
+  UpdateExportTracks();
   dgg::Block block          = BlockFromJson(payload.at("block"));
   dgg::ExportParams params  = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid            = GridFromJson(payload.at("grid"));
@@ -58,6 +73,7 @@ void DrumGroover::HandleExportBlock(const nlohmann::json& payload)
 // every block, written as <stem>-<block name>.mid.
 void DrumGroover::HandleExportBlocks(const nlohmann::json& payload)
 {
+  UpdateExportTracks();
   dgg::ExportParams params = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid           = GridFromJson(payload.at("grid"));
   const auto& blocksJson   = payload.at("blocks");
@@ -129,6 +145,7 @@ bool DrumGroover::RunNativeFileExportDrag(const std::string& path, const char* l
 
 void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload)
 {
+  UpdateExportTracks();
   dgg::Block block          = BlockFromJson(payload.at("block"));
   dgg::ExportParams params  = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid            = GridFromJson(payload.at("grid"));
@@ -166,6 +183,7 @@ void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload
 
 void DrumGroover::HandleStartNativeDragExportSelection(const nlohmann::json& payload)
 {
+  UpdateExportTracks();
   dgg::FullPattern fullPattern = FullPatternFromJson(payload.at("fullPattern"));
   dgg::ExportParams params     = ExportParamsFromJson(payload.at("params"), GetTempo());
   dgg::Grid grid                = GridFromJson(payload.at("grid"));

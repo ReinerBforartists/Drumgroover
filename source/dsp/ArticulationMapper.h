@@ -22,9 +22,6 @@ struct ArticulationProfile {
   VelocityBand soft, normal, hard, accent;
 };
 
-// Default CC values for each role (CC1, CC10, CC11).
-struct CCDefaults { uint8_t cc1; uint8_t cc10; uint8_t cc11; };
-
 // Result of mapArticulation: articulation type and its index within the role.
 struct ArticulationResult { std::string type; int index; };
 
@@ -42,33 +39,25 @@ struct EnrichedNoteEvent {
 
 struct EnrichedPayload {
   std::unordered_map<std::string, std::vector<EnrichedNoteEvent>> tracks;
-  std::unordered_map<std::string, std::vector<MidiEvent>>         cc;
 };
 
-// Maps note velocity to articulation band and generates CC automation
-// streams for SD3/Battery 4-style sample instruments.
-class ArticulationAndCCMapper {
+// Maps note velocity to articulation band and builds the note events for export.
+class ArticulationMapper {
 public:
-  ArticulationAndCCMapper();
+  ArticulationMapper();
 
   // Determines articulation type and index for a given role and velocity.
   // Unknown roles fall back to the "custom" profile.
   ArticulationResult mapArticulation(const std::string& role, int velocity) const;
 
-  // Generates CC1/CC10/CC11 automation events for the given role over the
-  // total duration (in ticks) at the specified TPQ.
-  std::vector<MidiEvent> generateCCAutomation(const std::string& role, double totalTicks, int tpq) const;
-
-  // Enriches the full pattern with articulation and CC data for the given tracks.
+  // Enriches the full pattern with articulation data for the given tracks.
   EnrichedPayload enrichExportPayload(const FullPattern& fullPattern, const Grid& grid,
                                        const std::vector<Track>& tracks) const;
 
 private:
   std::unordered_map<std::string, ArticulationProfile> articulationProfiles_;
-  std::unordered_map<std::string, CCDefaults>           ccDefaults_;
 
   const ArticulationProfile& profileFor(const std::string& role) const;
-  const CCDefaults&          ccFor(const std::string& role) const;
 };
 
 } // namespace dgg

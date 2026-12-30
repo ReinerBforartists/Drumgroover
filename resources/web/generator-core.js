@@ -11,7 +11,7 @@ function timestampSlug() {
 // Confirm dialogs: only for actions Undo cannot take back. Each type can be switched off (Preferences > Confirm Dialogs).
 const CONFIRM_DIALOG_TYPES = ['project', 'mixer', 'preset', 'cache'];
 function confirmDialogKey(type) { return 'dggConfirm_' + type; }
-function isConfirmDialogOn(type) { return dggGetItem(confirmDialogKey(type)) !== '0'; }
+function isConfirmDialogOn(type) { return dggGetPref(confirmDialogKey(type)) !== '0'; }
 // Resolves to true when the action may go on: confirmed, or this type of dialog is off.
 async function dggConfirm(type, options) {
   return isConfirmDialogOn(type) ? showModal(options) : true;

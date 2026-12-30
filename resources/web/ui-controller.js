@@ -505,7 +505,7 @@ function attachPaletteDrag(item, b) {
       hideDropMarker();
       try { item.releasePointerCapture(e.pointerId); } catch(_) {}
       drag = null;
-      if (hostBridge.isEmbedded && b.id) hostBridge.send('startNativeDragExportBlock', { block: b, params: readParams(), grid: readGrid() });
+      if (hostBridge.isEmbedded && b.id) hostBridge.send('startNativeDragExportBlock', { block: neMidiBlock(b), params: readParams(), grid: readGrid() });
       return;
     }
     if (drag.ghost) {
@@ -1492,12 +1492,23 @@ document.getElementById('consolidateSongBtn').addEventListener('click', () => {
   generateSongMenu.style.display = 'none';
   consolidateSong();
 });
+const GM_NOTES_KEY = 'dggShowGmNotes';
+const INFO_STRING_KEY = 'dggShowInfoString';
+showGmNotes = dggGetPref(GM_NOTES_KEY) === '1';
+document.getElementById('gmNotesToggle').checked = showGmNotes;
 document.getElementById('gmNotesToggle').addEventListener('change', (e) => {
   showGmNotes = e.target.checked;
+  dggSetPref(GM_NOTES_KEY, showGmNotes ? '1' : '0');
   renderNoteEditor();
 });
+function applyInfoString(show) {
+  document.getElementById('infoStringToggle').checked = show;
+  document.getElementById('statPills').style.visibility = show ? '' : 'hidden';
+}
+applyInfoString(dggGetPref(INFO_STRING_KEY) !== '0');
 document.getElementById('infoStringToggle').addEventListener('change', (e) => {
-  document.getElementById('statPills').style.visibility = e.target.checked ? '' : 'hidden';
+  dggSetPref(INFO_STRING_KEY, e.target.checked ? '1' : '0');
+  applyInfoString(e.target.checked);
 });
 
 const A11Y_ZOOM_KEY = 'dggA11yHoverZoom';
@@ -1510,8 +1521,8 @@ function applyA11yHoverZoom(enabled) {
 }
 
 function syncA11yControls() {
-  const enabled = dggGetItem(A11Y_ZOOM_KEY) !== '0';
-  const factor = dggGetItem(A11Y_FACTOR_KEY) || '1.5';
+  const enabled = dggGetPref(A11Y_ZOOM_KEY) !== '0';
+  const factor = dggGetPref(A11Y_FACTOR_KEY) || '1.5';
   a11yToggle.checked = enabled;
   a11yFactorSelect.value = factor;
   a11yFactorSelect.disabled = !enabled;
@@ -1525,11 +1536,11 @@ if (typeof dggOnReady === 'function') {
 }
 
 a11yToggle.addEventListener('change', (e) => {
-  dggSetItem(A11Y_ZOOM_KEY, e.target.checked ? '1' : '0');
+  dggSetPref(A11Y_ZOOM_KEY, e.target.checked ? '1' : '0');
   syncA11yControls();
 });
 a11yFactorSelect.addEventListener('change', (e) => {
-  dggSetItem(A11Y_FACTOR_KEY, e.target.value);
+  dggSetPref(A11Y_FACTOR_KEY, e.target.value);
   syncA11yControls();
 });
 
@@ -1543,7 +1554,7 @@ if (typeof dggOnReady === 'function') {
 }
 document.getElementById('prefsConfirm').addEventListener('change', (e) => {
   const type = e.target.dataset.confirm;
-  if (CONFIRM_DIALOG_TYPES.includes(type)) dggSetItem(confirmDialogKey(type), e.target.checked ? '1' : '0');
+  if (CONFIRM_DIALOG_TYPES.includes(type)) dggSetPref(confirmDialogKey(type), e.target.checked ? '1' : '0');
 });
 
 // ============================================================================
@@ -2388,7 +2399,7 @@ function buildPrefsPatternModes() {
 const SHOW_TOOLBAR_KEY = 'dggShowToolbar';
 const showToolbarToggle = document.getElementById('showToolbarToggle');
 function applyShowToolbar() {
-  const show = dggGetItem(SHOW_TOOLBAR_KEY) !== '0';
+  const show = dggGetPref(SHOW_TOOLBAR_KEY) !== '0';
   showToolbarToggle.checked = show;
   document.getElementById('neEditingToolbar').classList.toggle('collapsed', !show);
   document.body.classList.toggle('ne-hand-mode', !show);
@@ -2399,7 +2410,7 @@ function applyShowToolbar() {
 }
 if (typeof dggOnReady === 'function') dggOnReady(applyShowToolbar); else applyShowToolbar();
 showToolbarToggle.addEventListener('change', (e) => {
-  dggSetItem(SHOW_TOOLBAR_KEY, e.target.checked ? '1' : '0');
+  dggSetPref(SHOW_TOOLBAR_KEY, e.target.checked ? '1' : '0');
   applyShowToolbar();
 });
 // Click feedback for every dice (static, Main, Custom and the Break/Fill/Turnaround rows).
@@ -2726,11 +2737,19 @@ function invertNoteSelection() {
   renderNoteEditor();
 }
 
+// True for a control that uses the keys itself: a text field or a list. A slider or checkbox keeps the focus after use but has nothing to type into.
+function isTypingTarget(t) {
+  if (!t) return false;
+  if (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) return true;
+  return t.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(t.type);
+}
+
 document.addEventListener('keydown', e => {
-  if (e.code==='Space' && e.target.tagName!=='INPUT' && e.target.tagName!=='SELECT') {
+  if ([...document.querySelectorAll('.app-modal-overlay')].some(o => o.style.display !== 'none')) return;   // an open dialog owns the keyboard
+  const inField = isTypingTarget(e.target);
+  if (e.code==='Space' && !inField) {
     e.preventDefault(); document.getElementById('playBtn').click();
   }
-  const inField = e.target.tagName==='INPUT' || e.target.tagName==='TEXTAREA' || e.target.tagName==='SELECT';
   const onNoteEditor = !!document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
   if (e.key === 'Tab' && !inField) {
     const noteEditorActive = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
@@ -2743,7 +2762,7 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     neToggleNoteAccent();
   }
-  if (e.key === 'f' && !inField) {
+  if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !inField) {
     const timelineActive = document.querySelector('.tab-panel[data-tab-panel="timeline"]')?.classList.contains('active');
     const noteEditorActiveForFit = document.querySelector('.tab-panel[data-tab-panel="noteEditor"]')?.classList.contains('active');
     if (timelineActive) {
@@ -2795,9 +2814,8 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     doPasteClipboard();
   }
-  // A <select>, slider or checkbox keeps focus after use but has no text to undo, so the shortcut must still reach the app.
-  const inTextField = inField && e.target.tagName !== 'SELECT'
-    && !(e.target.tagName === 'INPUT' && ['range', 'checkbox', 'radio', 'button'].includes(e.target.type));
+  // A <select> has no text to undo, so undo and redo must still reach the app.
+  const inTextField = inField && e.target.tagName !== 'SELECT';
   if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='z' && !inTextField) {
     e.preventDefault();
     if (e.shiftKey) performRedo();
@@ -2808,7 +2826,7 @@ document.addEventListener('keydown', e => {
     performRedo();
   }
   const isArrow = e.key==='ArrowLeft' || e.key==='ArrowRight' || e.key==='ArrowUp' || e.key==='ArrowDown';
-  if (isArrow && !inField && onNoteEditor && selectedNotes.size > 0) {
+  if (isArrow && !inField && e.target.tagName !== 'INPUT' && onNoteEditor && selectedNotes.size > 0) {
     e.preventDefault();
     const block = findBlock(activeBlockId);
     if (block) {
@@ -3109,7 +3127,7 @@ function wireNudgeButtons() {
 
 const TOOLTIPS_ENABLED_KEY = 'dggTooltipsEnabled';
 const tooltipsToggle = document.getElementById('tooltipsToggle');
-function tooltipsEnabled() { return dggGetItem(TOOLTIPS_ENABLED_KEY) !== '0'; }
+function tooltipsEnabled() { return dggGetPref(TOOLTIPS_ENABLED_KEY) !== '0'; }
 function syncTooltipsToggles() {
   const enabled = tooltipsEnabled();
   tooltipsToggle.checked = enabled;
@@ -3120,7 +3138,7 @@ if (typeof dggOnReady === 'function') {
   syncTooltipsToggles();
 }
 tooltipsToggle.addEventListener('change', (e) => {
-  dggSetItem(TOOLTIPS_ENABLED_KEY, e.target.checked ? '1' : '0');
+  dggSetPref(TOOLTIPS_ENABLED_KEY, e.target.checked ? '1' : '0');
 });
 
 // Developer tools (right-click > Inspect). On by default while debugging (set back to off for a release): only an explicit
@@ -3303,7 +3321,7 @@ function updatePaletteScrollbar() {
   window.addEventListener('resize', () => { if (panel) place(); });
   document.addEventListener('keydown', (e) => {
     const t = e.target;
-    const inField = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    const inField = isTypingTarget(t);
     if (e.key === 'Escape' && panel) { close(); return; }
     if (inField || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'F1' || e.key === '?') { e.preventDefault(); toggle(); }

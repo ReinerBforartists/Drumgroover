@@ -677,7 +677,7 @@ function buildSelectionFullPattern(indices, g) {
     const startBeat = (slot.startBar - minStartBar) * g.numerator;
     trackList.forEach(t => {
       (block.data[t.id] || []).forEach(note => {
-        events.push({ trackId: t.id, beatAbs: startBeat + note.beat, vel: note.acc && neAccentable(t.id) && deEngineMode === '909' ? Math.min(127, note.vel + NE_ACCENT_MIDI_STEP) : note.vel });
+        events.push({ trackId: t.id, beatAbs: startBeat + note.beat, vel: neMidiVel(t.id, note) });
       });
     });
     maxEndBeat = Math.max(maxEndBeat, startBeat + (block.length || 1) * g.numerator);

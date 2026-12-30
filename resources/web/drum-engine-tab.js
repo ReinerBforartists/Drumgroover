@@ -1072,10 +1072,11 @@ const DE_KNOB_PREVIEW_KEY = 'dggKnobPreviewSound';
 function deKnobPreviewAllowed() { return deKnobPreviewEnabled() && !transportRunning(); }
 
 function deKnobPreviewEnabled() {
-  return dggGetItem(DE_KNOB_PREVIEW_KEY) !== '0';
+  return dggGetPref(DE_KNOB_PREVIEW_KEY) !== '0';
 }
 
-let deKickRetriggerMs = 450;
+const DE_RETRIGGER_KEY = 'dggRetriggerMs';
+let deKickRetriggerMs = Number(dggGetPref(DE_RETRIGGER_KEY)) || 450;
 
 function deApplyVoiceValues(values, root) {
   const sliders = deGetKickSliders(root);
@@ -1771,6 +1772,7 @@ function deInitPolyphonyControls() {
 
   const retrigInput = document.getElementById('deRetrigger');
   if (retrigInput) {
+    retrigInput.value = String(deKickRetriggerMs);
     const clamp = (v) => Math.min(1000, Math.max(150, Math.round(v / 50) * 50));
     retrigInput.addEventListener('input', () => {
       const v = Number(retrigInput.value);
@@ -1781,6 +1783,7 @@ function deInitPolyphonyControls() {
       const v = clamp(Number(retrigInput.value) || deKickRetriggerMs);
       retrigInput.value = String(v);
       deKickRetriggerMs = v;
+      dggSetPref(DE_RETRIGGER_KEY, String(v));
     });
   }
 
@@ -1788,7 +1791,7 @@ function deInitPolyphonyControls() {
   if (knobPreviewToggle) {
     knobPreviewToggle.checked = deKnobPreviewEnabled();
     knobPreviewToggle.addEventListener('change', (e) => {
-      dggSetItem(DE_KNOB_PREVIEW_KEY, e.target.checked ? '1' : '0');
+      dggSetPref(DE_KNOB_PREVIEW_KEY, e.target.checked ? '1' : '0');
     });
   }
 
