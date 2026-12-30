@@ -765,8 +765,7 @@ function deBuildParamPanel(family, schema) {
         resetBtn.dataset.tooltip = 'Reset\nRestores all parameters to the default sound.';
         resetSlot.appendChild(resetBtn);
         resetBtn.addEventListener('click', () => {
-          container.dispatchEvent(new CustomEvent('de-reset-pads'));
-          deApplyVoiceValues(deHiHatInstanceDefaults(idx), container);
+          deResetCard(family, idx, deHiHatInstanceDefaults(idx), container);
         });
 
         // Only the per-note volume knob (same note-gain function as
@@ -827,7 +826,7 @@ function deBuildParamPanel(family, schema) {
       // The morph pad of the 909 pots (closed and open hats).
       if (family === 'hihat' && groups909) {
         const unit909 = deBuildInstancePadUnit({
-          inst, container, titleRowEl: resetSlot, family, padFamily: 'hihat909', noVolume: true, commitOnRelease: true,
+          inst, container, titleRowEl: resetSlot, family, padFamily: 'hihat909', noVolume: true,
           axisConfig: DE_FAMILY_PAD909_AXIS.hihat, logParams: new Set(), cornersCache: deHiHat909PadCornersCache,
           instanceDefaults: deHiHatInstanceDefaults,
         });
@@ -925,7 +924,7 @@ function deBuildTomInstanceCard(schema, inst) {
   resetBtn.dataset.tooltip = 'Reset\nRestores all parameters to the default sound.';
   resetSlot.appendChild(resetBtn);
   resetBtn.addEventListener('click', () => {
-    deApplyVoiceValues(inst.defaults, container);
+    deResetCard(inst.family || 'tom', inst.index, inst.defaults, container);
   });
 
   // Volume of this articulation (same note-gain function the pad cards embed).
@@ -1090,6 +1089,25 @@ function deApplyVoiceValues(values, root) {
   deKickIsWritingSliders = false;
 }
 
+// The Reset button of a card restores what the card shows: the knobs of the current engine (Lo-Fi shows only Volume), and ends like a knob release.
+function deResetCard(family, index, defaults, container) {
+  if (deEngineMode === 'lofi' && family !== 'custom') {
+    const dial = container.querySelector('.de-artic-vol-knob');
+    if (dial) deUndoSetDial(dial, dial.dataset.def);
+    return;
+  }
+  const values = {};
+  let changed = null;
+  container.querySelectorAll('.ctrl[data-param-key]').forEach((ctrl) => {
+    const key = ctrl.dataset.paramKey;
+    if (!(key in defaults) || !ctrl.offsetParent) return;
+    values[key] = defaults[key];
+    if (Number(ctrl.slider.value) !== Number(defaults[key])) changed = key;
+  });
+  deApplyVoiceValues(values, container);
+  if (changed) deSendVoiceParamCommit(family, changed, Number(values[changed]), index);
+}
+
 function deBuildInstancePadUnit(cfg) {
   const { inst, container, titleRowEl, axisConfig, logParams, cornersCache, instanceDefaults, padTooltipCount, family } = cfg;
   const padFam = cfg.padFamily || family;   // the key of the pad position (the 909 pad of a card has its own)
@@ -1219,7 +1237,16 @@ function deBuildInstancePadUnit(cfg) {
     deSendMidi('midiNoteOff', inst.note);
   }
 
+  // The end of a pad drag is a knob release: one commit, if the drag changed a knob (the host bakes the sets of the final values).
+  let startValues = '';
+  const axisValues = () => Object.keys(axisConfig).map((key) => (sliders[key] ? sliders[key].value : '')).join();
+  function commitDrag() {
+    const key = Object.keys(axisConfig).find((k) => sliders[k]);
+    if (key && axisValues() !== startValues) deSendVoiceParamCommit(family, key, Number(sliders[key].value), inst.index);
+  }
+
   pad.addEventListener('pointerdown', (e) => {
+    startValues = axisValues();
     dragging = true;
     pad.setPointerCapture(e.pointerId);
     setFromEvent(e);
@@ -1230,8 +1257,7 @@ function deBuildInstancePadUnit(cfg) {
     dragging = false;
     applyToSliders(x, y);   // the position at release counts, also when it is reached between two retriggers
     stopLoop();
-    // The pad of the 909 pots ends a knob drag: the final values are committed like those of a released knob (the cache sets of the final pot state are baked).
-    if (cfg.commitOnRelease) for (const key in axisConfig) if (sliders[key]) deSendVoiceParamCommit(family, key, Number(sliders[key].value), inst.index);
+    commitDrag();
     if (padKey) {
       if (!dePadPositionsCache) dePadPositionsCache = {};
       dePadPositionsCache[padKey] = { x, y, synced: true };
@@ -1240,7 +1266,7 @@ function deBuildInstancePadUnit(cfg) {
       }
     }
   });
-  pad.addEventListener('pointercancel', () => { dragging = false; stopLoop(); });
+  pad.addEventListener('pointercancel', () => { dragging = false; stopLoop(); commitDrag(); });
 
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
@@ -1249,6 +1275,7 @@ function deBuildInstancePadUnit(cfg) {
   resetBtn.dataset.tooltip = 'Reset\nRestores all parameters to the default sound.';
   if (!cfg.noVolume) titleRowEl.appendChild(resetBtn);
   const resetPad = () => {
+    if (!pad.offsetParent) return;   // the pad of the other engine keeps its position, like its knobs
     x = 0.5;
     y = 0.5;
     updateDot();
@@ -1264,18 +1291,7 @@ function deBuildInstancePadUnit(cfg) {
   container.addEventListener('de-reset-pads', resetPad);
   resetBtn.addEventListener('click', () => {
     container.dispatchEvent(new CustomEvent('de-reset-pads'));
-    deApplyVoiceValues(instanceDefaults(inst.index), container);
-    x = 0.5;
-    y = 0.5;
-    updateDot();
-    setSynced(true);
-    if (padKey) {
-      if (!dePadPositionsCache) dePadPositionsCache = {};
-      dePadPositionsCache[padKey] = { x, y, synced: true };
-      if (typeof hostBridge !== 'undefined' && hostBridge.send) {
-        hostBridge.send('setPadPos', { family: padFam, index: inst.index, x, y, synced: true });
-      }
-    }
+    deResetCard(family, inst.index, instanceDefaults(inst.index), container);
   });
 
   function syncInstanceIfFresh() {
@@ -1400,7 +1416,7 @@ const DE_INSTANCED_FAMILIES = {
       axisConfig: KICK_PAD_AXIS, logParams: KICK_PAD_LOG_PARAMS,
       cornersCache: deKickPadCornersCache, instanceDefaults: (index) => deInstanceDefaults('kick', index),
       padTooltipCount: 'all 19',
-      pad909: { axisConfig: DE_FAMILY_PAD909_AXIS.kick, logParams: new Set(), cornersCache: new Map(), padFamily: 'kick909', commitOnRelease: true },
+      pad909: { axisConfig: DE_FAMILY_PAD909_AXIS.kick, logParams: new Set(), cornersCache: new Map(), padFamily: 'kick909' },
     },
   },
   snare: {
@@ -1409,7 +1425,7 @@ const DE_INSTANCED_FAMILIES = {
       axisConfig: SNARE_PAD_AXIS, logParams: SNARE_PAD_LOG_PARAMS,
       cornersCache: deSnarePadCornersCache, instanceDefaults: (index) => deInstanceDefaults('snare', index),
       padTooltipCount: 'all 4',
-      pad909: { axisConfig: DE_FAMILY_PAD909_AXIS.snare, logParams: new Set(), cornersCache: new Map(), padFamily: 'snare909', commitOnRelease: true },
+      pad909: { axisConfig: DE_FAMILY_PAD909_AXIS.snare, logParams: new Set(), cornersCache: new Map(), padFamily: 'snare909' },
     },
   },
 };
