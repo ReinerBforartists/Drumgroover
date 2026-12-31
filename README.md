@@ -39,9 +39,9 @@ And it plays nice with your DAW. Export the song or single parts as MIDI, or (on
 
 | Engine | Listen |
 | :--- | :--- |
-| 808 | [example_808.mp3](audio/example_808.mp3) |
-| 909 | [example_909.mp3](audio/example_909.mp3) |
-| Lo-Fi | [example_lofi.mp3](audio/example_lofi.mp3) |
+| 808 | https://haizytiles.reinerstilesets.de/audio/example_808.mp3 |
+| 909 | https://haizytiles.reinerstilesets.de/audio/example_909.mp3 |
+| Lo-Fi | https://haizytiles.reinerstilesets.de/audio/example_lofi.mp3 |
 
 ## 🎛️ What it does
 
