@@ -35,6 +35,14 @@ And it plays nice with your DAW. Export the song or single parts as MIDI, or (on
 | :---: | :---: |
 | ![Mixer](img/dg_mixer.png) | ![Drum Engine](img/dg_drum_engine.png) |
 
+## 🔊 Sound examples
+
+| Engine | Listen |
+| :--- | :--- |
+| 808 | [example_808.mp3](audio/example_808.mp3) |
+| 909 | [example_909.mp3](audio/example_909.mp3) |
+| Lo-Fi | [example_lofi.mp3](audio/example_lofi.mp3) |
+
 ## 🎛️ What it does
 
 - **Groove generator.** Six instrument groups plus custom percussion, each with knobs for density, variation and grid. Turn a knob and the pattern regenerates; 🎲 rerolls it.
