@@ -65,7 +65,9 @@ And it plays nice with your DAW. Export the song or single parts as MIDI, or (on
 
 ## 💡 How it came about
 
-It started as a small HTML tool that randomized drum patterns for Superior Drummer. Then it became a VST plugin. Since there was a plugin anyway, I put a drum kit on top of it: a TR-808 clone based on the circuit of the Yocto V2.0. I simulated the circuit in NGSpice, tuned it against recordings of the Yocto 2, and rebuilt it in C++. The NGSpice simulation is published as its own repository, [yocto_tr808_ngspice](https://github.com/ReinerBforartists/yocto_tr808_ngspice): the full circuit as one self-contained netlist, with example renders. It is the reference the C++ voices are checked against. Everything runs in real time except the hi-hat, ride and cymbals, which were too slow; they are rendered ahead of time and played from a cache.
+It started as a small HTML tool that randomized drum patterns for Superior Drummer. Then it became a VST plugin. Since there was a plugin anyway, I put a drum kit on top of it: a TR-808 clone based on the circuit of the Yocto V2.0. I simulated the circuit in NGSpice, tuned it against recordings of the Yocto 2, and rebuilt it in C++. The NGSpice simulation is published as its own repository, [yocto_tr808_ngspice](https://github.com/ReinerBforartists/yocto_tr808_ngspice): the full circuit as one self-contained netlist, with example renders. It is the reference the C++ voices are checked against. In the 808, everything runs in real time except the hi-hat, ride and cymbals, which were too slow; they are rendered ahead of time and played from a cache.
+
+The 909 followed the same way: a TR-909 clone based on the circuit of the Nava, simulated in NGSpice and rebuilt in C++. Its NGSpice simulation has its own repository as well, [nava_tr_909_ngspice](https://github.com/ReinerBforartists/nava_tr_909_ngspice): the whole machine as one netlist, plus one netlist per voice. Computing this circuit is too slow for real time, so the bass drum, snare, toms, hand clap, hi-hats, crash and ride are rendered ahead of time and played from a cache; the rim shot is computed live.
 
 ## 📋 Requirements
 
