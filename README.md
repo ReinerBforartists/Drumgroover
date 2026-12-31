@@ -73,6 +73,28 @@ It started as a small HTML tool that randomized drum patterns for Superior Drumm
 - On Windows the Microsoft Edge WebView2 Runtime (included with Windows 11; if it is missing, the plugin says so and offers the download page). The user interface is a web page shown in a WebView2 control; it is compiled into the plugin DLL, so no files besides the `.vst3` are needed.
 - A CPU with AVX2 is not required. A build with `-DDGG_AVX2=ON` is faster at baking.
 
+## 💾 Installation
+
+Download the zip for your system from the [Releases](https://github.com/ReinerBforartists/Drumgroover/releases) page and unpack it.
+
+**Windows**
+
+1. Copy `DrumGroover.vst3` to `C:\Program Files\Common Files\VST3` (needs administrator rights).
+2. Start the DAW, or let it rescan its VST3 plugins.
+
+**macOS**
+
+1. Copy `DrumGroover.vst3` to `~/Library/Audio/Plug-Ins/VST3`.
+2. The plugin is not notarised by Apple, so remove the quarantine mark once:
+
+   ```bash
+   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/DrumGroover.vst3
+   ```
+
+3. Start the DAW, or let it rescan its VST3 plugins.
+
+To update, close the DAW and replace the old `DrumGroover.vst3`.
+
 ## 🚀 First start
 
 Hi-hat, ride and cymbal sounds are rendered once and cached in `%APPDATA%\DrumGroover\Cache` (macOS: `~/Library/Application Support/DrumGroover/Cache`). The first start shows a short "Preparing the sound cache" dialog. On a recent desktop CPU this takes a few seconds. The cache size limit is set in the Drum Engine tab (Cache panel).
@@ -142,12 +164,6 @@ The NGSpice simulation of the circuit that the 808 engine is based on is not par
 
 - Windows 11 VST3: built and used. Beta, feature complete.
 - macOS VST3 (Intel and Apple Silicon, macOS 10.15 or later): built by GitHub Actions, where it passes pluginval, makes sound and loads its interface. **Nobody has used it in a DAW yet**, the author has no Mac. Dragging clips or blocks into the DAW is not available on macOS; use the MIDI export.
-- macOS installation: copy `DrumGroover.vst3` to `~/Library/Audio/Plug-Ins/VST3`. The plugin is not notarised by Apple, so remove the quarantine mark once:
-
-  ```bash
-  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/DrumGroover.vst3
-  ```
-
 - No other plugin formats. Tested with the DAW the author uses; other DAWs should work but haven't been tried.
 - Bug reports and test results from other DAWs are welcome.
 
