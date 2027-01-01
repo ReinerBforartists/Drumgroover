@@ -107,6 +107,10 @@ def log_text():
 
 def drag_chip_out(chip, title, destination):
     """Press on the chip, leave the web view upwards (the title bar), then move to the destination and release."""
+    # Activate the window first: in an inactive one the press only activates it and does not reach the chip.
+    mouse(Quartz.kCGEventLeftMouseDown, title)
+    mouse(Quartz.kCGEventLeftMouseUp, title)
+    time.sleep(1.0)   # longer than the double-click time: a double click on the title bar would zoom
     mouse(Quartz.kCGEventMouseMoved, chip)
     time.sleep(0.5)
     mouse(Quartz.kCGEventLeftMouseDown, chip)
@@ -155,10 +159,6 @@ try:
     destination = tuple(float(v) for v in center.split()[1:3])
     print(f"window {window}  chip {chip}  title {title}  target {destination}")
 
-    mouse(Quartz.kCGEventLeftMouseDown, title)   # activate the window
-    mouse(Quartz.kCGEventLeftMouseUp, title)
-    time.sleep(1.0)
-
     drag_chip_out(chip, title, destination)
     screenshot("after_drop.png")
     if not dropped.exists():
@@ -175,10 +175,14 @@ try:
     lines = (out / "target.txt").read_text().splitlines()
     sources = [Path(line.split(" ", 1)[1]) for line in lines if line.startswith("dropped ")]
     if sources:
+        written = sources[0].stat().st_mtime_ns
         drag_chip_out(chip, title, title)
         screenshot("after_cancel.png")
         if sources[0].exists():
-            failures.append("a drag released over no target did not remove its file")
+            if sources[0].stat().st_mtime_ns == written:
+                failures.append("the second drag did not start (the plugin did not write the file again)")
+            else:
+                failures.append("a drag released over no target did not remove its file")
         else:
             print("released over no target: temporary file removed")
 except Exception as error:
