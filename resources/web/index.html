@@ -31,9 +31,9 @@
           <button class="add-block-menu-item" id="exportSongBtn" data-tooltip="Export Song&#10;Exports the whole assembled song as one .mid file.">⇩ Export Song</button>
           <button class="add-block-menu-item" id="exportBlocksBtn" data-tooltip="Export All Blocks&#10;Exports every block (not just the open one) as its own .mid file — useful before you've built a full song sequence, or to edit parts elsewhere. The name you choose is used as a prefix for each file.">⇩ Export All Blocks</button>
           <div class="add-block-menu-sep"></div>
-          <button class="add-block-menu-item" id="newProjectBtn" data-tooltip="New&#10;Starts a new, empty project. Discards the current one (with confirmation if there are unsaved changes).">🆕 New</button>
-          <button class="add-block-menu-item" id="saveProjectBtn" data-tooltip="Save&#10;Saves blocks, song sequence and tracks as a .json file. Sound settings and mixer are stored by the DAW.">💾 Save</button>
-          <button class="add-block-menu-item" id="loadProjectBtn" data-tooltip="Load&#10;Loads a previously saved .json project file.">📂 Load</button>
+          <button class="add-block-menu-item" id="newProjectBtn" data-tooltip="New Project&#10;Starts a new, empty project. Discards the current one (with confirmation if there are unsaved changes).">🆕 New Project</button>
+          <button class="add-block-menu-item" id="saveProjectBtn" data-tooltip="Save Project&#10;Saves blocks, song sequence and tracks as a .json file. Sound settings and mixer are stored by the DAW.">💾 Save Project</button>
+          <button class="add-block-menu-item" id="loadProjectBtn" data-tooltip="Load Project&#10;Loads a previously saved .json project file.">📂 Load Project</button>
         </div>
         <input type="file" id="loadProjectInput" accept="application/json,.json" style="display:none;">
       </div>
@@ -616,7 +616,7 @@
         </div>
         <div class="ne-section" id="prefsConfirm">
           <div class="ne-sidebar-heading">Confirm Dialogs</div>
-          <label class="ne-ctl-group" data-tooltip="Unsaved Project&#10;Asks before New or Load throws away unsaved changes of the project."><span class="ne-ctl-label">Unsaved Project</span><input type="checkbox" data-confirm="project" checked></label>
+          <label class="ne-ctl-group" data-tooltip="Unsaved Project&#10;Asks before New Project or Load Project throws away unsaved changes of the project."><span class="ne-ctl-label">Unsaved Project</span><input type="checkbox" data-confirm="project" checked></label>
           <label class="ne-ctl-group" data-tooltip="Unsaved Mixer&#10;Asks before a preset or an engine switch replaces unsaved mixer changes."><span class="ne-ctl-label">Unsaved Mixer</span><input type="checkbox" data-confirm="mixer" checked></label>
           <label class="ne-ctl-group" data-tooltip="Mixer Preset Files&#10;Asks before a saved mixer preset is replaced or deleted."><span class="ne-ctl-label">Mixer Preset Files</span><input type="checkbox" data-confirm="preset" checked></label>
           <label class="ne-ctl-group" data-tooltip="Cache and Baking&#10;Asks before cached samples are deleted and before a large or oversized bake."><span class="ne-ctl-label">Cache and Baking</span><input type="checkbox" data-confirm="cache" checked></label>
