@@ -33,6 +33,25 @@
 }
 @end
 
+// AppKit ends a dragging session without delivering the mouse-up to the view the press went to. Without it
+// the web view still takes the button for pressed and drops the next press.
+static void ReleaseMouseInWebView(NSView* view)
+{
+  NSWindow* window = view.window;
+  if (!window) return;
+  NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                   location:[window mouseLocationOutsideOfEventStream]
+                              modifierFlags:0
+                                  timestamp:[[NSProcessInfo processInfo] systemUptime]
+                               windowNumber:window.windowNumber
+                                    context:nil
+                                eventNumber:0
+                                 clickCount:1
+                                   pressure:0.0];
+  NSView* webView = view.subviews.firstObject;   // iPlug2 puts the WKWebView into its editor view
+  if (up) [(webView ? webView : view) mouseUp:up];
+}
+
 // allowedFileTypes (extension-string based) is deprecated in favor of
 // allowedContentTypes (UTType-based) since macOS 11, but still works on
 // every currently shipping macOS version and doesn't require picking a
@@ -109,7 +128,11 @@ bool MacStartFileDrag(void* nsView, const std::string& path, std::function<void(
     [item setDraggingFrame:NSMakeRect(at.x - 16, at.y - 16, 32, 32) contents:[[NSWorkspace sharedWorkspace] iconForFile:file]];
 
     static DrumGrooverFileDragSource* source = [[DrumGrooverFileDragSource alloc] init];
-    source->onEnd = std::move(onEnd);
+    source->onEnd = [view, onEnd](bool accepted)
+    {
+      ReleaseMouseInWebView(view);
+      onEnd(accepted);
+    };
     NSDraggingSession* session = [view beginDraggingSessionWithItems:@[ item ] event:event source:source];
 #if !__has_feature(objc_arc)
     [item release];

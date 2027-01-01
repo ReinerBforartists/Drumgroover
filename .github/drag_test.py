@@ -180,7 +180,10 @@ try:
         screenshot("after_cancel.png")
         if sources[0].exists():
             if sources[0].stat().st_mtime_ns == written:
-                failures.append("the second drag did not start (the plugin did not write the file again)")
+                # Try once more: does only the first press after a drag get lost?
+                drag_chip_out(chip, title, title)
+                again = "did not start either" if sources[0].exists() and sources[0].stat().st_mtime_ns == written else "started"
+                failures.append(f"the second drag did not start (the plugin did not write the file again); a third {again}")
             else:
                 failures.append("a drag released over no target did not remove its file")
         else:
