@@ -271,7 +271,7 @@ hostBridge.on('exportFailed', (payload) => {
   if (status) status.textContent = payload && payload.error ? `Export failed: ${payload.error}` : 'Export failed';
 });
 
-// Drag-out-of-plugin export (native OLE drag, started by C++): dragExportReady / dragExportFailed are status-bar feedback only.
+// Drag-out-of-plugin export (native file drag, started by C++): dragExportReady / dragExportFailed are status-bar feedback only.
 // Both replies arrive only after the OS drag has ended, so neither may leave
 // text behind: a finished or cancelled drag restores the normal status, a real
 // export error is shown briefly.

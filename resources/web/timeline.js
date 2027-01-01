@@ -692,7 +692,7 @@ function pointerLeftPluginWindow(e) {
   return e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth - 1 || e.clientY >= window.innerHeight - 1;
 }
 
-// A timeline drag that leaves the plugin window hands over to the OS drag (DoDragDrop) with the
+// A timeline drag that leaves the plugin window hands over to the OS file drag with the
 // WHOLE song as MIDI, so a DAW target can take it. Single blocks are dragged out of the block palette.
 function startSongDragOut() {
   if (!hostBridge.isEmbedded) return;

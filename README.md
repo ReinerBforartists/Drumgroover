@@ -21,7 +21,7 @@ It is a randomizer. You can randomize every instrument.
 
 It is a drum VST. The 808 engine is a TR-808 clone based on the circuit of the [Yocto V2.0](https://github.com/e-licktronic/Yocto-V2.0) hardware clone, the 909 engine a TR-909 clone based on the circuit of the [Nava](https://github.com/e-licktronic/Nava-v1.0).
 
-And it plays nice with your DAW. Export the song or single parts as MIDI, or (on Windows) drag them straight into your project.
+And it plays nice with your DAW. Export the song or single parts as MIDI, or drag them straight into your project.
 
  ⚠️ **Beta (first beta release).** Feature complete; bugs are still possible. VST3 only: Windows 11, 64 bit, and macOS (untested in a DAW); see [Status](#-status).
 
@@ -176,7 +176,7 @@ The NGSpice simulation behind the 909 engine has its own repository as well: [na
 ## 🧪 Status
 
 - Windows 11 VST3: built and used. Beta, feature complete.
-- macOS VST3 (Intel and Apple Silicon, macOS 10.15 or later): built by GitHub Actions, where it passes pluginval, makes sound and loads its interface. **Nobody has used it in a DAW yet**, the author has no Mac. Dragging clips or blocks into the DAW is not available on macOS; use the MIDI export.
+- macOS VST3 (Intel and Apple Silicon, macOS 10.15 or later): built by GitHub Actions, where it passes pluginval, makes sound and loads its interface. **Nobody has used it in a DAW yet**, the author has no Mac. Dragging clips or blocks out of the plugin is tested there with a simulated mouse onto a test window, not with a DAW; if your DAW does not take the drop, use the MIDI export.
 - No other plugin formats. Tested with the DAW the author uses; other DAWs should work but haven't been tried.
 - Bug reports and test results from other DAWs are welcome.
 
