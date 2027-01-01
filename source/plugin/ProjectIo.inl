@@ -118,9 +118,26 @@ void DrumGroover::HandleExportBlocks(const nlohmann::json& payload)
   else             SendBridgeMessage("exportFailed", { {"error", "MIDI export failed for " + std::to_string(failed) + " block(s)"} });
 }
 
-#ifdef OS_WIN
-bool DrumGroover::RunNativeFileExportDrag(const std::string& path, const char* logPrefix)
+void DrumGroover::RunNativeFileExportDrag(const std::string& path, const std::string& blockId, const char* logPrefix)
 {
+  const auto finish = [this, path, blockId, logPrefix = std::string(logPrefix)](bool dropped)
+  {
+    nlohmann::json reply = nlohmann::json::object();
+    if (!blockId.empty()) reply["blockId"] = blockId;
+    if (dropped)
+    {
+      reply["filename"] = std::filesystem::path(path).filename().string();
+      SendBridgeMessage("dragExportReady", reply);
+      return;
+    }
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    DGG_Log(logPrefix + ": drop not accepted, removed '" + path + "' -> " + (ec ? ("ERROR: " + ec.message()) : "OK"));
+    reply["error"] = "drag cancelled or rejected";
+    SendBridgeMessage("dragExportFailed", reply);
+  };
+
+#ifdef OS_WIN
   using namespace DragAndDropHelpers;
   OleInitialize(nullptr);
 
@@ -139,9 +156,15 @@ bool DrumGroover::RunNativeFileExportDrag(const std::string& path, const char* l
   OleUninitialize();
   ReleaseCapture();
 
-  return hr == DRAGDROP_S_DROP;
-}
+  finish(hr == DRAGDROP_S_DROP);
+#elif defined(OS_MAC)
+  const bool started = MacStartFileDrag(WebViewEditorDelegate::mView, path, finish);
+  DGG_Log(std::string(logPrefix) + ": dragging session " + (started ? "started" : "NOT started"));
+  if (!started) finish(false);
+#else
+  finish(false);
 #endif
+}
 
 void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload)
 {
@@ -151,7 +174,6 @@ void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload
   dgg::Grid grid            = GridFromJson(payload.at("grid"));
   DGG_Log("HandleStartNativeDragExportBlock: block.id='" + block.id + "'");
 
-#ifdef OS_WIN
   std::error_code ec;
   std::filesystem::path exportsDir = std::filesystem::temp_directory_path(ec) / "DrumGrooverExports";
   if (!ec) std::filesystem::create_directories(exportsDir, ec);
@@ -165,20 +187,7 @@ void DrumGroover::HandleStartNativeDragExportBlock(const nlohmann::json& payload
     return;
   }
 
-  if (RunNativeFileExportDrag(path, "HandleStartNativeDragExportBlock"))
-  {
-    SendBridgeMessage("dragExportReady", { {"blockId", block.id}, {"filename", "dgg-drag-" + block.id + ".mid"} });
-  }
-  else
-  {
-    std::error_code ec2;
-    std::filesystem::remove(path, ec2);
-    DGG_Log("HandleStartNativeDragExportBlock: drop not accepted, removed '" + path + "' -> " + (ec2 ? ("ERROR: " + ec2.message()) : "OK"));
-    SendBridgeMessage("dragExportFailed", { {"blockId", block.id}, {"error", "drag cancelled or rejected"} });
-  }
-#else
-  DGG_Log("HandleStartNativeDragExportBlock: not OS_WIN, unsupported");
-#endif
+  RunNativeFileExportDrag(path, block.id, "HandleStartNativeDragExportBlock");
 }
 
 void DrumGroover::HandleStartNativeDragExportSelection(const nlohmann::json& payload)
@@ -189,7 +198,6 @@ void DrumGroover::HandleStartNativeDragExportSelection(const nlohmann::json& pay
   dgg::Grid grid                = GridFromJson(payload.at("grid"));
   DGG_Log("HandleStartNativeDragExportSelection: events=" + std::to_string(fullPattern.events.size()) + " totalBeats=" + std::to_string(fullPattern.totalBeats));
 
-#ifdef OS_WIN
   std::error_code ec;
   std::filesystem::path exportsDir = std::filesystem::temp_directory_path(ec) / "DrumGrooverExports";
   if (!ec) std::filesystem::create_directories(exportsDir, ec);
@@ -203,20 +211,7 @@ void DrumGroover::HandleStartNativeDragExportSelection(const nlohmann::json& pay
     return;
   }
 
-  if (RunNativeFileExportDrag(path, "HandleStartNativeDragExportSelection"))
-  {
-    SendBridgeMessage("dragExportReady", { {"filename", "dgg-drag-selection.mid"} });
-  }
-  else
-  {
-    std::error_code ec2;
-    std::filesystem::remove(path, ec2);
-    DGG_Log("HandleStartNativeDragExportSelection: drop not accepted, removed '" + path + "' -> " + (ec2 ? ("ERROR: " + ec2.message()) : "OK"));
-    SendBridgeMessage("dragExportFailed", { {"error", "drag cancelled or rejected"} });
-  }
-#else
-  DGG_Log("HandleStartNativeDragExportSelection: not OS_WIN, unsupported");
-#endif
+  RunNativeFileExportDrag(path, "", "HandleStartNativeDragExportSelection");
 }
 
 void DrumGroover::HandleSaveProject(const nlohmann::json& payload)

@@ -132,14 +132,13 @@ private:
   void HandleExportSong(const nlohmann::json& payload);
   void HandleExportBlock(const nlohmann::json& payload);
   void HandleExportBlocks(const nlohmann::json& payload);
-  // Exports MIDI via Win32 OLE drag‑drop.
+  // Exports MIDI and drags the file out of the plugin (Windows, macOS).
   void HandleStartNativeDragExportBlock(const nlohmann::json& payload);
   // Multi‑selection variant: exports combined MIDI for all selected clips.
   void HandleStartNativeDragExportSelection(const nlohmann::json& payload);
-#ifdef OS_WIN
-  // Runs OLE DoDragDrop for a file; returns true if dropped. Caller manages file deletion.
-  bool RunNativeFileExportDrag(const std::string& path, const char* logPrefix);
-#endif
+  // Hands the file to the OS drag and reports the outcome to the editor; a file nothing took is removed.
+  // blockId is empty for a selection. Returns when the drag is over on Windows, at once on macOS.
+  void RunNativeFileExportDrag(const std::string& path, const std::string& blockId, const char* logPrefix);
   void HandlePreviewVelocity(const nlohmann::json& payload);
   void UpdateExportTracks();
   void HandleSaveProject(const nlohmann::json& payload);

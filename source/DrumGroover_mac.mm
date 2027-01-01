@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Reiner Prokein
-// macOS NSSavePanel/NSOpenPanel implementation of PlatformFileDialog.h —
+// macOS implementation of PlatformFileDialog.h (save / open panels, file drag) —
 // see that header for the full contract. Only compiled on Mac (see
 // CMakeLists.txt's `if(APPLE)` source guard); OS_MAC is also checked here
 // so this file is inert (compiles to nothing) if it ever gets included in
@@ -10,6 +10,28 @@
 #ifdef OS_MAC
 
 #import <Cocoa/Cocoa.h>
+
+// Source of the file drag. One object for all drags, never released.
+@interface DrumGrooverFileDragSource : NSObject <NSDraggingSource>
+{
+@public
+  std::function<void(bool)> onEnd;
+}
+@end
+
+@implementation DrumGrooverFileDragSource
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context
+{
+  return NSDragOperationCopy;
+}
+
+- (void)draggingSession:(NSDraggingSession*)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation
+{
+  std::function<void(bool)> done;
+  done.swap(onEnd);
+  if (done) done(operation != NSDragOperationNone);
+}
+@end
 
 // allowedFileTypes (extension-string based) is deprecated in favor of
 // allowedContentTypes (UTType-based) since macOS 11, but still works on
@@ -56,6 +78,43 @@ std::string MacOpenFileDialog(void* nsView, const char* extension, const char* t
       if (url) return std::string([[url path] UTF8String]);
     }
     return ""; // cancelled — same convention Win32OpenFileDialog uses
+  }
+}
+
+bool MacStartFileDrag(void* nsView, const std::string& path, std::function<void(bool accepted)> onEnd)
+{
+  @autoreleasepool
+  {
+    NSView* view = (__bridge NSView*) nsView;
+    NSWindow* window = view.window;
+    if (!window || !([NSEvent pressedMouseButtons] & 1)) return false;
+
+    // The request arrives from the web view after the mouse event that caused it, so the
+    // event AppKit asks for is made from the current pointer position.
+    const NSPoint inWindow = [window mouseLocationOutsideOfEventStream];
+    NSEvent* event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                        location:inWindow
+                                   modifierFlags:0
+                                       timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                    windowNumber:window.windowNumber
+                                         context:nil
+                                     eventNumber:0
+                                      clickCount:1
+                                        pressure:1.0];
+    if (!event) return false;
+
+    NSString* file = [NSString stringWithUTF8String:path.c_str()];
+    NSDraggingItem* item = [[NSDraggingItem alloc] initWithPasteboardWriter:[NSURL fileURLWithPath:file]];
+    const NSPoint at = [view convertPoint:inWindow fromView:nil];
+    [item setDraggingFrame:NSMakeRect(at.x - 16, at.y - 16, 32, 32) contents:[[NSWorkspace sharedWorkspace] iconForFile:file]];
+
+    static DrumGrooverFileDragSource* source = [[DrumGrooverFileDragSource alloc] init];
+    source->onEnd = std::move(onEnd);
+    NSDraggingSession* session = [view beginDraggingSessionWithItems:@[ item ] event:event source:source];
+#if !__has_feature(objc_arc)
+    [item release];
+#endif
+    return session != nil;
   }
 }
 

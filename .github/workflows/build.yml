@@ -97,3 +97,21 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: DrumGroover-macOS.zip
+
+      # Last, so that a failure of the simulated mouse input does not hold back the release.
+      - name: Drag test (block chip out of the editor onto a drop target)
+        id: drag
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          pip install -q pedalboard numpy pillow pyobjc-framework-Quartz
+          clang -fobjc-arc -framework Cocoa .github/drag_target.m -o drag_target
+          python .github/drag_test.py build/out/DrumGroover.vst3 ./drag_target drag
+
+      - name: Upload the drag test output
+        if: ${{ !cancelled() && steps.drag.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: drag-test
+          path: drag/
+          overwrite: true
