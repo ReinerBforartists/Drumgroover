@@ -1007,6 +1007,7 @@ function createEmptyOrDuplicateBlock(duplicate) {
   // A copy takes every setting of the block: feel, knobs, locks, zones, seeds, fill, Break or Intro/Outro role.
   const block = src ? JSON.parse(JSON.stringify(src)) : { numerator: g.numerator, length: 1, turnaroundInterval: 0, velocityBuild: 0, totalAccent: 0, data: {} };
   delete block._turnaroundFillCache;
+  if (src) block.presetType = src.presetType || src.id; // for generatorKnobDefault
   Object.assign(block, { id, name, generated: false });
   trackList.forEach(t => { block.data[t.id] = block.data[t.id] || []; });
   blocksList.push(block);
@@ -1065,6 +1066,26 @@ function knobStateForGroup(block, group) {
     }
   }
   return GROUP_KNOB_NEUTRAL_DEFAULTS[group];
+}
+
+// Ctrl+click default of a generator knob in the open block: the preset of its section type (a Break uses its parent's,
+// a copy the one it was copied from) in the current genre, else the neutral value. null for any other slider.
+function generatorKnobDefault(sliderId) {
+  const match = /^(kick|snare|hihat|ride|toms|cymbals|custom)(Subdivision|Density|GhostDensity|Variation|Rim|Open|Phrase)$/.exec(sliderId);
+  const block = findBlock(activeBlockId);
+  if (!match || !block) return null;
+  const [, group, knob] = match;
+  if (knob === 'Phrase') return 1;
+  const source = findBlock(block.breakParentId) || block;
+  const state = group === 'custom' ? { subdivision: 4, density: 50 }
+    : knobStateForGroup({ id: source.presetType || source.id }, group);
+  switch (knob) {
+    case 'Subdivision':  return Math.max(0, SUBDIVISION_KNOB_VALUES.indexOf(state.subdivision));
+    case 'Density':      return state.density;
+    case 'GhostDensity': return state.ghost || 0;
+    case 'Open':         return state.open || 0;
+    default:             return state.variation || 0;
+  }
 }
 
 const PHRASE_SLIDER_IDS = ['kickPhrase','snarePhrase','hihatPhrase','ridePhrase','tomsPhrase','cymbalsPhrase'];
@@ -2956,7 +2977,13 @@ function wireKnob(slider) {
     window.removeEventListener('pointermove',onMove); window.removeEventListener('pointerup',endDrag); window.removeEventListener('pointercancel',endDrag); };
   visual.addEventListener('pointerdown',(e)=>{ e.preventDefault(); if (slider.disabled) return;
     // Ctrl+Click → Reset to default value (audio standard convention).
-    if ((e.ctrlKey || e.metaKey) && ctrlBox.dataset.def != null) { slider.value = ctrlBox.dataset.def; slider.dispatchEvent(new Event('input')); slider.dispatchEvent(new Event('change')); return; }
+    if (e.ctrlKey || e.metaKey) {
+      const def = ctrlBox.dataset.def ?? generatorKnobDefault(slider.id);
+      if (def != null) {
+        if (+slider.value !== +def) { slider.value = def; slider.dispatchEvent(new Event('input')); slider.dispatchEvent(new Event('change')); }
+        return;
+      }
+    }
     dragging=true; startY=e.clientY; startVal=+slider.value;
     ctrlBox.classList.add('active'); document.body.classList.add('knob-dragging'); try{ visual.setPointerCapture(e.pointerId); }catch(_){}
     if (e.shiftKey && ENERGY_KNOB_IDS.includes(slider.id)) beginEnergyMacroGesture();
