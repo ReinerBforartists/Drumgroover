@@ -645,6 +645,12 @@ void DrumGroover::ProcessBlock(sample** inputs, sample** outputs, int nFrames)
       outputs[0][s] = (outputs[0][s] + tmpR[s]) * 0.7071067811865476;
   }
 
+  // Decaying tails end in values the host's float buffers can only hold as subnormals: write silence instead.
+  // 1e-30 is 600 dB below full scale.
+  for (int c = 0; c < MaxNChannels(ERoute::kOutput); c++)
+    for (int s = 0; s < nFrames; ++s)
+      if (std::fabs(outputs[c][s]) < 1e-30) outputs[c][s] = 0.0;
+
   // Mixer meter peaks -> atomics, read by OnIdle() in 'mixerLevels'.
   auto casPeak = [](std::atomic<double>& dst, double v)
   {

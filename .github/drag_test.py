@@ -170,10 +170,17 @@ try:
         if data[:4] != b"MThd" or b"MTrk" not in data:
             failures.append("the dropped file is not a MIDI file")
 
-    drag_chip_out(chip, title, title)
-    screenshot("after_cancel.png")
-    if "drop not accepted, removed" not in log_text():
-        failures.append("a drag released over no target did not remove its file")
+    # The plugin's temporary file (same name for the same block). The first drag leaves it for the target;
+    # the second one writes it again and has to remove it. The release build logs nothing about drags.
+    lines = (out / "target.txt").read_text().splitlines()
+    sources = [Path(line.split(" ", 1)[1]) for line in lines if line.startswith("dropped ")]
+    if sources:
+        drag_chip_out(chip, title, title)
+        screenshot("after_cancel.png")
+        if sources[0].exists():
+            failures.append("a drag released over no target did not remove its file")
+        else:
+            print("released over no target: temporary file removed")
 except Exception as error:
     failures.append(repr(error))
 finally:
