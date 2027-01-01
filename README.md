@@ -75,7 +75,7 @@ And it plays nice with your DAW. Export the song or single parts as MIDI, or (on
 
 It started as a small HTML tool that randomized drum patterns for Superior Drummer. Then it became a VST plugin. Since there was a plugin anyway, I put a drum kit on top of it: a TR-808 clone based on the circuit of the Yocto V2.0. I simulated the circuit in NGSpice, tuned it against recordings of the Yocto 2, and rebuilt it in C++. The NGSpice simulation is published as its own repository, [yocto_tr808_ngspice](https://github.com/ReinerBforartists/yocto_tr808_ngspice): the full circuit as one self-contained netlist, with example renders. It is the reference the C++ voices are checked against. In the 808, everything runs in real time except the hi-hat, ride and cymbals, which were too slow; they are rendered ahead of time and played from a cache.
 
-The 909 followed the same way: a TR-909 clone based on the circuit of the Nava, simulated in NGSpice and rebuilt in C++. Its NGSpice simulation has its own repository as well, [nava_tr_909_ngspice](https://github.com/ReinerBforartists/nava_tr909_ngspice): the whole machine as one netlist, plus one netlist per voice. Computing this circuit is too slow for real time, so the bass drum, snare, toms, hand clap, hi-hats, crash and ride are rendered ahead of time and played from a cache; the rim shot is computed live.
+The 909 followed the same way: a TR-909 clone based on the circuit of the Nava, simulated in NGSpice and rebuilt in C++. Its NGSpice simulation has its own repository as well, [nava_tr909_ngspice](https://github.com/ReinerBforartists/nava_tr909_ngspice): the whole machine as one netlist, plus one netlist per voice. Computing this circuit is too slow for real time, so the bass drum, snare, toms, hand clap, hi-hats, crash and ride are rendered ahead of time and played from a cache; the rim shot is computed live.
 
 ## 📋 Requirements
 
@@ -170,6 +170,8 @@ During development you can point the plugin to the web files on disk instead of 
 
 The NGSpice simulation of the circuit that the 808 engine is based on is not part of this repository. It lives in [yocto_tr808_ngspice](https://github.com/ReinerBforartists/yocto_tr808_ngspice) (one netlist, a script that converts the simulation output to WAV, and example renders). You do not need it to build or use the plugin; it is the physical reference for the voice models in `source/dsp/` and the place to look if you want to see or change the circuit itself.
 
+The NGSpice simulation behind the 909 engine has its own repository as well: [nava_tr909_ngspice](https://github.com/ReinerBforartists/nava_tr909_ngspice) (the whole machine as one netlist, one netlist per voice, a script that converts the simulation output to WAV, and example renders). The same applies: you do not need it to build or use the plugin.
+
 ## 🧪 Status
 
 - Windows 11 VST3: built and used. Beta, feature complete.
@@ -186,6 +188,7 @@ The NGSpice simulation of the circuit that the 808 engine is based on is not par
 - Microsoft Edge WebView2 SDK and WIL: the web view the user interface runs in.
 - Steinberg VST3 SDK (MIT).
 - [Nava](https://github.com/e-licktronic/Nava-v1.0) by e-licktronic: the 909 engine is based on its circuit. No Nava files are part of this repository.
+- [nava_tr909_ngspice](https://github.com/ReinerBforartists/nava_tr909_ngspice): the NGSpice simulation of that circuit, published as a separate repository (MIT).
 
 All third-party components keep their own licenses.
 
