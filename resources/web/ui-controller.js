@@ -3183,20 +3183,20 @@ function applyDevTools(enabled) {
 devToolsToggle.addEventListener('change', (e) => applyDevTools(e.target.checked));
 applyDevTools(devToolsEnabled());
 
-// Render cached samples (offline render / song export): on = cached samples like in the DAW, off = live physics synthesis (default).
-// Same storage as the developer tools flag: plain localStorage, machine-wide; the host gets the value at every start.
-const RENDER_CACHED_KEY = 'dggRenderCachedSamples.v2';
-const renderCachedToggle = document.getElementById('renderCachedToggle');
-function renderCachedEnabled() {
-  try { return localStorage.getItem(RENDER_CACHED_KEY) === '1'; } catch (e) { return false; }
-}
-function applyRenderCached(enabled) {
-  try { localStorage.setItem(RENDER_CACHED_KEY, enabled ? '1' : '0'); } catch (e) {}
-  renderCachedToggle.checked = enabled;
-  hostBridge.send('setRenderCachedSamples', { enabled });
-}
-renderCachedToggle.addEventListener('change', (e) => applyRenderCached(e.target.checked));
-applyRenderCached(renderCachedEnabled());
+// 808 / 909 export (offline render / song export): cached = cached samples like in the DAW (default), live = that engine is computed live.
+// Same storage as the developer tools flag: plain localStorage, machine-wide; the host gets the values at every start.
+[['export808Select', 'dggRender808Live', 'setRender808Live'], ['export909Select', 'dggRender909Live', 'setRender909Live']].forEach(([id, key, message]) => {
+  const select = document.getElementById(id);
+  const apply = (enabled) => {
+    try { localStorage.setItem(key, enabled ? '1' : '0'); } catch (e) {}
+    select.value = enabled ? 'live' : 'cached';
+    hostBridge.send(message, { enabled });
+  };
+  select.addEventListener('change', (e) => apply(e.target.value === 'live'));
+  let stored = false;
+  try { stored = localStorage.getItem(key) === '1'; } catch (e) {}
+  apply(stored);
+});
 
 window.dggShowValueTip = function(text, x, y) {
   let tip = document.getElementById('dggValueTip');

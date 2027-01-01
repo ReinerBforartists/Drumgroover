@@ -169,9 +169,10 @@ bool ReadRebakeOnChange()
 
 void WriteRebakeOnChange(bool on) { WriteSettingsField("rebakeOnValueChange", on); }
 
-// Options > "Render cached samples": on = an offline render (song export) plays the cached samples like the DAW does; off = the
-// offline render synthesises Hi-Hat, Ride and Cymbal live from the physics model. The UI pushes the stored value at startup.
-std::atomic<bool> gRenderCachedSamples{false};
+// Preferences > "Render 808 Live" / "Render 909 Live": off (default) = an offline render (song export) plays the cached samples like the
+// DAW does; on = it computes that engine live (808: Hi-Hat, Ride and Cymbal; 909: every cached voice). The UI pushes the stored values at startup.
+std::atomic<bool> gRender808Live{false};
+std::atomic<bool> gRender909Live{false};
 uintmax_t CacheMaxBytes() { return (uintmax_t)ReadCacheLimitGiB() * 1024ULL * 1024ULL * 1024ULL; }
 
 std::filesystem::path VariantFilePath(const std::string& baseName, int k)

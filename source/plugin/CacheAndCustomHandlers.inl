@@ -169,7 +169,7 @@ void DrumGroover::HandleSetRebakeOnChange(const nlohmann::json& payload)
 }
 
 // Hi-Hat, Ride and Cymbal voices: cache on = play the variant pool, report a miss and synthesise it live; off = no pool
-// lookup, no miss reports, every hit is synthesised live (offline render with "Render cached samples" off).
+// lookup, no miss reports, every hit is synthesised live (offline render with "Render 808 Live").
 void DrumGroover::SetVoiceCacheUse(bool useCache)
 {
   ForEachHiHatPool([useCache](const dgg::InstrumentDef&, auto& pool) {
@@ -181,9 +181,14 @@ void DrumGroover::SetVoiceCacheUse(bool useCache)
     for (auto& v : p.Voices()) { v.diagUseVariantPool = useCache; v.cacheOnly = useCache; }
 }
 
-void DrumGroover::HandleSetRenderCachedSamples(const nlohmann::json& payload)
+void DrumGroover::HandleSetRender808Live(const nlohmann::json& payload)
 {
-  gRenderCachedSamples.store(payload.value("enabled", false), std::memory_order_relaxed);
+  gRender808Live.store(payload.value("enabled", false), std::memory_order_relaxed);
+}
+
+void DrumGroover::HandleSetRender909Live(const nlohmann::json& payload)
+{
+  gRender909Live.store(payload.value("enabled", false), std::memory_order_relaxed);
 }
 
 // Stores the machine-wide cache size limit and applies it right away:

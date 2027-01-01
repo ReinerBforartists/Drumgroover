@@ -597,7 +597,18 @@
             </select>
           </label>
           <label class="ne-ctl-group" data-tooltip="Show Tooltips&#10;Shows the hover tooltips across the whole app. Turn off if they get in the way."><span class="ne-ctl-label">Show Tooltips</span><input type="checkbox" id="tooltipsToggle" checked></label>
-          <label class="ne-ctl-group" data-tooltip="Render Cached Samples&#10;On: exporting a song (offline render) plays the cached samples, exactly as in the DAW. Off: Hi-Hat, Ride and Cymbal are synthesised live from the physics model during the export - slower, but not limited by real time."><span class="ne-ctl-label">Render Cached Samples</span><input type="checkbox" id="renderCachedToggle"></label>
+          <label class="ne-ctl-group" data-tooltip="808 Export&#10;What a song export (offline render) plays for the 808. Cached: the cached samples, as in the DAW. Live: hi-hat, ride and cymbals are computed from the circuit model - every hit is new, the export takes longer."><span class="ne-ctl-label">808 Export</span>
+            <select class="ne-select" id="export808Select">
+              <option value="cached" selected>Cached</option>
+              <option value="live">Live</option>
+            </select>
+          </label>
+          <label class="ne-ctl-group" data-tooltip="909 Export&#10;What a song export (offline render) plays for the 909. Cached: the cached samples, as in the DAW. Live: every hit is computed from the circuit model - every hit is new, up to several seconds per hit, a whole song can take many minutes."><span class="ne-ctl-label">909 Export</span>
+            <select class="ne-select" id="export909Select">
+              <option value="cached" selected>Cached</option>
+              <option value="live">Live (slow)</option>
+            </select>
+          </label>
           <label class="ne-ctl-group" data-tooltip="Developer Tools&#10;Enables right-click Inspect for the web view (debugging). Leave off unless you need it."><span class="ne-ctl-label">Developer Tools</span><input type="checkbox" id="devToolsToggle"></label>
         </div>
         <div class="ne-section">

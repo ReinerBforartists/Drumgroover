@@ -1075,7 +1075,8 @@ bool DrumGroover::OnMessage(int msgTag, int ctrlTag, int dataSize, const void* p
     else if (type == "mixerPresetDefault") HandleMixerPresetDefault(payload);
     else if (type == "setMuted")         HandleSetMuted(payload);
     else if (type == "setDevTools")      HandleSetDevTools(payload);
-    else if (type == "setRenderCachedSamples") HandleSetRenderCachedSamples(payload);
+    else if (type == "setRender808Live") HandleSetRender808Live(payload);
+    else if (type == "setRender909Live") HandleSetRender909Live(payload);
     else if (type == "mixerState")       HandleMixerState(payload);
     else if (type == "setVoiceParam")    HandleSetVoiceParam(payload);
     else if (type == "setPadPos")         HandleSetPadPos(payload);

@@ -235,6 +235,13 @@ public:
         LiveBank909::Instance().Release(mVoice, s, this); mLiveBuf.clear();
       }
     }
+    // Offline export with "Render 909 Live": the hit is computed now, whatever is baked; a failed run falls through to the cache.
+    if (exportRender)
+    {
+      mRate = std::clamp(pitchRatio * basePitch, 0.25, 4.0); mPos = 0; mFrac = 0.0;
+      mBuf = exportRender(k, NoiseStream909::TriggerKnot(mSampleRate));
+      if (mBuf) return;
+    }
     // While a knob is being moved nothing of the cache is played: the hit takes the temporary sample of the current pot state (in memory, one per voice). Otherwise the cache set of the pot state plays, and
     // until it is baked the temporary sample.
     const bool cacheState = !KnobEditing909().load(std::memory_order_relaxed);
@@ -357,6 +364,10 @@ public:
     return pool.GetRandom(k);
   }
   unsigned misses() const { return mMisses; }
+
+  // Set during an offline export that computes every hit (RenderHitLive909, 909CircuitBake.h); blocks the caller for the whole hit.
+  using ExportRender = std::shared_ptr<const std::vector<float>> (*)(const SetKey909&, uint64_t streamKnot);
+  ExportRender exportRender = nullptr;
 
   // Circuit pots of the voice (0..1, 909PotParams.h): a set is baked for one pot state, the state is part of the set key. Level is the output pot of the circuit (VR12 / HC VR20), not a gain.
   double tuneKnob = 0.5, decayKnob = 0.5, attackKnob = 0.5, toneKnob = 0.5, snappyKnob = 0.5, levelKnob = 0.5;

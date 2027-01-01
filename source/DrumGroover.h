@@ -239,7 +239,9 @@ private:
   void HandleSetCacheLimit(const nlohmann::json& payload);
   void HandleSetRebakeOnChange(const nlohmann::json& payload);
   void SetVoiceCacheUse(bool useCache);   // Hi-Hat, Ride and Cymbal voices; flags only (also called from the audio thread)
-  void HandleSetRenderCachedSamples(const nlohmann::json& payload);   // Options > Render cached samples
+  void HandleSetRender808Live(const nlohmann::json& payload);   // Preferences > Render 808 Live
+  void HandleSetRender909Live(const nlohmann::json& payload);   // Preferences > Render 909 Live
+  void SetExportRender909(bool live);   // 909 voices: compute every hit instead of playing the cache (audio thread)
   std::vector<dgg::VariantBakeTarget> CurrentBakeTargets();
   void PollApplyJob();
 
@@ -494,6 +496,7 @@ private:
   void WaitForCacheBeforeOfflineRender();
   bool mOfflineCachePrepared = false;
   std::atomic<bool> mOfflineLiveActive{false};   // audio thread: voices are switched to live synthesis for an offline render
+  bool mOffline909Live = false;   // audio thread: the 909 voices compute every hit (offline render)
 
   // Voice pools for Lo‑Fi engine, one per family.
   std::array<dgg::VoicePool<dgg::LoFiVoice, 4>, 6> mLoFiPools;

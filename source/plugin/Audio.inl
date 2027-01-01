@@ -387,37 +387,40 @@ int DrumGroover::UnserializeState(const IByteChunk& chunk, int startPos)
   return startPos;
 }
 
+void DrumGroover::SetExportRender909(bool live)
+{
+  const auto render = live ? &dgg::RenderHitLive909 : nullptr;
+  for (auto& pool : m909Pools) for (auto& v : pool.Voices()) v.exportRender = render;
+  for (auto& pool : m909CustomPools) for (auto& v : pool.Voices()) v.exportRender = render;
+}
+
 void DrumGroover::WaitForCacheBeforeOfflineRender()
 {
-  if (!GetRenderingOffline())
+  const bool offline = GetRenderingOffline();
+  const bool live808 = offline && gRender808Live.load(std::memory_order_relaxed);
+  const bool live909 = offline && gRender909Live.load(std::memory_order_relaxed);
+
+  if (live808 != mOfflineLiveActive.load())
+  {
+    SetVoiceCacheUse(!live808);
+    mOfflineLiveActive.store(live808);
+  }
+  if (live909 != mOffline909Live)
+  {
+    SetExportRender909(live909);
+    mOffline909Live = live909;
+  }
+
+  if (!offline)
   {
     mOfflineCachePrepared = false;
-    if (mOfflineLiveActive.load())   // the render ended: back to the cache
-    {
-      SetVoiceCacheUse(true);
-      mOfflineLiveActive.store(false);
-    }
     return;
   }
-
-  // Render cached samples off: no waiting for the bake, every hit comes straight from the physics model.
-  if (!gRenderCachedSamples.load(std::memory_order_relaxed))
-  {
-    if (!mOfflineLiveActive.load())
-    {
-      SetVoiceCacheUse(false);
-      mOfflineLiveActive.store(true);
-    }
-    return;
-  }
-  if (mOfflineLiveActive.load())   // switched back on during the same render
-  {
-    SetVoiceCacheUse(true);
-    mOfflineLiveActive.store(false);
-  }
+  // Both engines live: nothing comes from the cache, no waiting for the bake.
+  if (live808 && live909) return;
 
 #if IPLUG_EDITOR
-  if (!mOfflineCachePrepared)
+  if (!live808 && !mOfflineCachePrepared)
   {
     mOfflineCachePrepared = true;
     for (int i = 0; i < dgg::CountInstruments("ride"); i++)  EnqueueRideVariantBake(i);

@@ -6,6 +6,7 @@
 #include "909CircuitRunner.h"
 #include "BakeAbort.h"
 #include <functional>
+#include <memory>
 
 namespace dgg {
 
@@ -31,5 +32,26 @@ public:
 private:
   CircuitRunner909 circuit_, circuitTom_; PcmModelRunner909 pcm_; std::function<void(const std::string&)> log_; bool logged_ = false;
 };
+
+// One hit for the offline export, at the noise stream position of its trigger. The seed (oscillator phases) follows the position too:
+// every hit differs, and a repeated export gives the same samples. nullptr when the hit cannot be run.
+inline std::shared_ptr<const std::vector<float>> RenderHitLive909(const SetKey909& key, uint64_t streamKnot)
+{
+  thread_local std::unique_ptr<BakeRunner909> runner;
+  if (!runner) runner = std::make_unique<BakeRunner909>();
+  AccentRun909 acc[2];
+  const int n = BakeRuns909(key.voice, key.noise, key.accentCode, acc);
+  if (n == 0) return nullptr;
+  std::vector<float> y[2];
+  for (int i = 0; i < n; ++i)
+  {
+    RunRequest909 r = RunRequestFor909(key, acc[i].anchorCode, 1);
+    r.streamKnot = streamKnot; r.noiseSeed = 1 + streamKnot;
+    if (!runner->Run(r, y[i]) || y[i].empty()) return nullptr;
+  }
+  auto out = std::make_shared<std::vector<float>>();
+  MixAccentRuns909(acc, n, y[0], y[1], *out);
+  return out;
+}
 
 }  // namespace dgg
