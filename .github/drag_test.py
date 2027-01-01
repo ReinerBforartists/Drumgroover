@@ -71,6 +71,24 @@ def find_chip(window):
     return None
 
 
+def dialog_button(window):
+    """Right button (Pause, Close, OK) of the bake dialog in the last screenshot of find_chip, in screen points.
+
+    The dialog is centered in the web view, 440 wide; its height follows the text, so its lower edge is
+    searched downwards in the empty left margin.
+    """
+    image = np.asarray(Image.open(out / "search.png").convert("RGB")).astype(int)
+    scale = image.shape[1] / Quartz.CGDisplayBounds(Quartz.CGMainDisplayID()).size.width
+    x, y, w, h = window
+    cx, cy = x + w / 2, y + max(h - PLUGIN_H, 0) + PLUGIN_H / 2
+    column = image[:, int((cx - 210) * scale)]
+    bottom = int(cy * scale)
+    box = column[bottom]
+    while bottom + 1 < len(column) and np.abs(column[bottom + 1] - box).max() <= 3:
+        bottom += 1
+    return cx + 170, bottom / scale - 37
+
+
 def mouse(kind, point):
     event = Quartz.CGEventCreateMouseEvent(None, kind, point, Quartz.kCGMouseButtonLeft)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
@@ -112,7 +130,9 @@ target = subprocess.Popen([target_bin, str(dropped.resolve())], stdout=target_lo
 host = subprocess.Popen([sys.executable, __file__, "--host", plugin_path])
 try:
     window = chip = None
-    deadline = time.time() + 600   # the first start of the editor may bake the sound cache behind a dialog
+    # The first start of the editor bakes the sound cache behind a dialog (about 10 minutes on the runner).
+    # The test does not need the sounds: it ends the bake with the dialog's Pause and Close.
+    deadline = time.time() + 600
     while time.time() < deadline and host.poll() is None:
         time.sleep(5)
         window = plugin_window(host.pid)
@@ -121,6 +141,10 @@ try:
             chip = find_chip(window)
             if chip:
                 break
+            button = dialog_button(window)
+            mouse(Quartz.kCGEventMouseMoved, button)
+            mouse(Quartz.kCGEventLeftMouseDown, button)
+            mouse(Quartz.kCGEventLeftMouseUp, button)
     if not chip:
         screenshot("no_chip.png")
         raise RuntimeError(f"no block chip found (window {window})")
